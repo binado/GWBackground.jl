@@ -9,6 +9,7 @@ using GWBackground:
     Reweighting,
     SkySample,
     cross_correlation_estimator,
+    pair_cross_power_std,
     spectral_density,
     stokes_overlap_reduction_functions
 using GWDistributions: year_to_second
@@ -21,11 +22,13 @@ using GWBackgroundInference:
     amplitude_estimate,
     amplitude_variance,
     amplitude_weights,
+    analysis_mask,
     covariance,
     covariance_components,
     background_moments,
     distribution,
-    mean_cross_power
+    mean_cross_power,
+    observation_vector
 using LinearAlgebra: Diagonal, Symmetric, diag, dot
 using Test
 
@@ -208,4 +211,56 @@ end
     band = [30.0, 60.0]
     _test_μ_gradient(DiagonalNoiseModel(_DETECTORS, band; observation_time = 1.0))
     _test_μ_gradient(DenseNoiseModel(_DETECTORS, band, _sky(0.0); observation_time = 1.0))
+end
+
+@testset "pair-specific analysis masks" begin
+    model = _likelihood_model()
+    frequencies = [30.0, 60.0]
+    m = background_moments(model, _Λ)
+    sky = _sky(0.0)
+    mask = Bool[1 0; 1 1; 0 1]
+    full_diagonal = DiagonalNoiseModel(_DETECTORS, frequencies; observation_time = 1.0)
+    full_dense = DenseNoiseModel(_DETECTORS, frequencies, sky; observation_time = 1.0)
+    full_m = background_moments(model, _Λ, full_dense)
+    # Pair-major position of each counted entry in the flattened (npair, nfreq) matrix.
+    counted = findall(vec(permutedims(mask)))
+
+    diagonal = DiagonalNoiseModel(_DETECTORS, frequencies; observation_time = 1.0, mask)
+    dense = DenseNoiseModel(_DETECTORS, frequencies, sky; observation_time = 1.0, mask)
+    @test analysis_mask(diagonal) == mask
+    @test analysis_mask(dense) == mask
+    @test mean_cross_power(diagonal, m) == mean_cross_power(full_diagonal, m)[counted]
+    @test diag(covariance(diagonal, m)) == diag(covariance(full_diagonal, m))[counted]
+    @test Matrix(covariance(dense, background_moments(model, _Λ, dense))) ≈
+        Matrix(covariance(full_dense, full_m))[counted, counted] rtol = 1.0e-13
+    components = covariance_components(dense, background_moments(model, _Λ, dense))
+    @test sum(components) ≈ covariance(dense, background_moments(model, _Λ, dense)) rtol = 1.0e-13
+
+    matrix = [1.0 2.0; 3.0 4.0; 5.0 6.0]
+    @test observation_vector(diagonal, matrix) == [1.0, 3.0, 4.0, 6.0]
+    @test observation_vector(dense, matrix) == [1.0, 3.0, 4.0, 6.0]
+    @test_throws DimensionMismatch observation_vector(diagonal, ones(2, 3))
+    d = distribution(dense, background_moments(model, _Λ, dense))
+    @test length(d) == 4
+    @test isfinite(logpdf(d, observation_vector(dense, matrix)))
+
+    # A frequency vector applies to every pair; unmasked entries reproduce the full model.
+    band = DiagonalNoiseModel(_DETECTORS, frequencies; observation_time = 1.0, mask = [true, false])
+    @test analysis_mask(band) == Bool[1 0; 1 0; 1 0]
+    @test analysis_mask(DiagonalNoiseModel(_DETECTORS, frequencies; observation_time = 1.0)) == trues(3, 2)
+    @test_throws DimensionMismatch DiagonalNoiseModel(_DETECTORS, frequencies; observation_time = 1.0, mask = [true])
+    @test_throws DimensionMismatch DiagonalNoiseModel(_DETECTORS, frequencies; observation_time = 1.0, mask = trues(2, 2))
+    @test_throws ArgumentError DiagonalNoiseModel(_DETECTORS, frequencies; observation_time = 1.0, mask = falses(2))
+end
+
+@testset "infinite-noise bins leave the data vector" begin
+    # Below the detector band the noise is infinite; Python drops those bins.
+    frequencies = [1.0, 2.0, 3.0, 4.0, 5.0]
+    sigma = pair_cross_power_std(_DETECTORS, frequencies; observation_time = 1.0)
+    in_band = isfinite.(sigma)
+    @test any(in_band) && !all(in_band)
+    obs = DiagonalNoiseModel(_DETECTORS, frequencies; observation_time = 1.0)
+    @test analysis_mask(obs) == in_band
+    @test diag(obs.variance) == vec(permutedims(sigma))[findall(vec(permutedims(in_band)))] .^ 2
+    @test all(isfinite, diag(obs.variance))
 end
