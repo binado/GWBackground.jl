@@ -12,7 +12,7 @@ Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 
 [sources]
 # GravitationalWaves.jl#75 (closes #73). Distributions, including the LAL megaparsec.
-GWDistributions = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWDistributions", rev = "790f4ade68a73afd63d639f0ecd72b4c0833a659"}
+GWDistributions = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWDistributions", rev = "ead7c54adc91ce37d052e6bd78051e6f045221da"}
 
 [compat]
 Distributions = "0.25.123"
