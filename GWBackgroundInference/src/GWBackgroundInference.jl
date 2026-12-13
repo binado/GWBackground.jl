@@ -29,9 +29,9 @@ Load Turing to activate this extension.
 """
 function gwbackground_turing_model end
 
-export AbstractObservation,
-    DiagonalObservation,
-    DenseObservation,
+export AbstractNoiseModel,
+    DiagonalNoiseModel,
+    DenseNoiseModel,
     BackgroundMoments,
     background_moments,
     mean_cross_power,

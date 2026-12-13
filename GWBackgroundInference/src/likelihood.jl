@@ -1,18 +1,18 @@
 """Detector response and noise model for pair-major cross-power vectors."""
-abstract type AbstractObservation end
+abstract type AbstractNoiseModel end
 
 """
-    DiagonalObservation(network, frequencies; observation_time)
+    DiagonalNoiseModel(network, frequencies; observation_time)
 
 Independent detector noise for each detector pair and frequency bin.
 Observation time is in Julian years.
 """
-struct DiagonalObservation <: AbstractObservation
+struct DiagonalNoiseModel <: AbstractNoiseModel
     overlap::Matrix{Float64}
     variance::Diagonal{Float64, Vector{Float64}}
 end
 
-function DiagonalObservation(network::Network, frequencies; observation_time::Real)
+function DiagonalNoiseModel(network::Network, frequencies; observation_time::Real)
     observation_time > 0 || throw(ArgumentError("observation_time must be positive"))
     pair_list = detector_pairs(network)
     isempty(pair_list) &&
@@ -33,25 +33,25 @@ function DiagonalObservation(network::Network, frequencies; observation_time::Re
                 "PSDs over the frequency grid"
         )
     )
-    return DiagonalObservation(overlap, Diagonal(vec(permutedims(sigma)) .^ 2))
+    return DiagonalNoiseModel(overlap, Diagonal(vec(permutedims(sigma)) .^ 2))
 end
 
 """
-    DenseObservation(network, frequencies, sky; observation_time)
+    DenseNoiseModel(network, frequencies, sky; observation_time)
 
 Detector noise and finite-catalog covariance for isotropically oriented quadrupoles.
 The connected overlap is `Γᴵᴵ + (Γᵠᵠ + Γᵁᵁ)/71 + (69/71)Γⱽⱽ`.
 Observation time is in Julian years.
 """
-struct DenseObservation <: AbstractObservation
-    detector::DiagonalObservation
+struct DenseNoiseModel <: AbstractNoiseModel
+    detector::DiagonalNoiseModel
     duration::Float64
     overlaps::@NamedTuple{
         connected::Array{Float64, 4}, intensity::Array{Float64, 4},
         linear::Array{Float64, 4}, circular::Array{Float64, 4},
     }
-    function DenseObservation(network::Network, frequencies, sky::SkySample; observation_time::Real)
-        detector = DiagonalObservation(network, frequencies; observation_time)
+    function DenseNoiseModel(network::Network, frequencies, sky::SkySample; observation_time::Real)
+        detector = DiagonalNoiseModel(network, frequencies; observation_time)
         stokes = stokes_overlap_reduction_functions(network, frequencies, sky)
         # Reuse the four sky integrals for the three physical terms and their sum.
         # The sum is independent of the population and is all the score needs.
@@ -64,29 +64,29 @@ struct DenseObservation <: AbstractObservation
 end
 
 # Keep ESS separate from the physical moments while sharing the catalog integration.
-_evaluate(model::AbstractBackgroundModel, Λ, ::DiagonalObservation; strict = true) =
+_evaluate(model::AbstractBackgroundModel, Λ, ::DiagonalNoiseModel; strict = true) =
     (background_moments(model, Λ), nothing)
-_evaluate(model::CatalogModel, Λ, ::DiagonalObservation; strict = true) =
+_evaluate(model::CatalogModel, Λ, ::DiagonalNoiseModel; strict = true) =
     GWBackground._catalog_moments(model, Λ, Val(false); strict)
-_evaluate(model::CatalogModel, Λ, ::DenseObservation; strict = true) =
+_evaluate(model::CatalogModel, Λ, ::DenseNoiseModel; strict = true) =
     GWBackground._catalog_moments(model, Λ, Val(true); strict)
 
 """Evaluate only the moments needed by the observation, skipping the second moment for diagonal noise."""
-GWBackground.background_moments(model::AbstractBackgroundModel, Λ::NamedTuple, obs::AbstractObservation) =
+GWBackground.background_moments(model::AbstractBackgroundModel, Λ::NamedTuple, obs::AbstractNoiseModel) =
     first(_evaluate(model, Λ, obs))
 
 """Expected cross powers `γ_ab(f) S_h(f)` ordered by detector pair, then frequency."""
-function mean_cross_power(obs::DiagonalObservation, m::BackgroundMoments)
+function mean_cross_power(obs::DiagonalNoiseModel, m::BackgroundMoments)
     length(m.spectral_density) == size(obs.overlap, 2) ||
         throw(DimensionMismatch("spectral density must match the observation frequency grid"))
     return vec(transpose(obs.overlap) .* m.spectral_density)
 end
-mean_cross_power(obs::DenseObservation, m::BackgroundMoments) = mean_cross_power(obs.detector, m)
+mean_cross_power(obs::DenseNoiseModel, m::BackgroundMoments) = mean_cross_power(obs.detector, m)
 
 """Covariance of the pair-major data vector, assembled without allocating each component."""
-covariance(obs::DiagonalObservation, ::BackgroundMoments) = obs.variance
+covariance(obs::DiagonalNoiseModel, ::BackgroundMoments) = obs.variance
 
-function _catalog_covariance(obs::DenseObservation, moment::AbstractMatrix, overlap)
+function _catalog_covariance(obs::DenseNoiseModel, moment::AbstractMatrix, overlap)
     scale = NORMALIZED_ORF_SCALE^2 / obs.duration
     npair, nfreq = size(obs.detector.overlap)
     size(moment) == (nfreq, nfreq) ||
@@ -101,7 +101,7 @@ function _catalog_covariance(obs::DenseObservation, moment::AbstractMatrix, over
     return cov
 end
 
-function covariance(obs::DenseObservation, m::BackgroundMoments)
+function covariance(obs::DenseNoiseModel, m::BackgroundMoments)
     cov = _catalog_covariance(obs, m.intensity_second_moment, obs.overlaps.connected)
     cov[diagind(cov)] .+= obs.detector.variance.diag
     return Symmetric(cov)
@@ -115,9 +115,9 @@ For dense observations the Stokes-I contribution splits into Poisson count
 fluctuations and the remaining intensity covariance. Diagonal observations
 supply only `detector`.
 """
-covariance_components(obs::DiagonalObservation, m::BackgroundMoments) = (; detector = covariance(obs, m))
+covariance_components(obs::DiagonalNoiseModel, m::BackgroundMoments) = (; detector = covariance(obs, m))
 
-function covariance_components(obs::DenseObservation, m::BackgroundMoments)
+function covariance_components(obs::DenseNoiseModel, m::BackgroundMoments)
     overlaps = obs.overlaps
     μ = mean_cross_power(obs, m)
     expected_count = m.total_merger_rate * obs.duration
@@ -138,11 +138,11 @@ end
 Sampling distribution of pair cross powers. Convert a data matrix indexed by
 `[pair, frequency]` with `vec(permutedims(data))` before calling `logpdf`.
 """
-distribution(obs::AbstractObservation, m::BackgroundMoments) =
+distribution(obs::AbstractNoiseModel, m::BackgroundMoments) =
     MvNormal(mean_cross_power(obs, m), covariance(obs, m))
 
 """Inverse-variance weights for an overall amplitude under detector noise alone."""
-function amplitude_weights(obs::DiagonalObservation, m::BackgroundMoments)
+function amplitude_weights(obs::DiagonalNoiseModel, m::BackgroundMoments)
     μ = mean_cross_power(obs, m)
     projected = obs.variance \ μ
     return projected ./ dot(projected, μ)

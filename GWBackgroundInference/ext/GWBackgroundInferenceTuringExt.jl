@@ -1,6 +1,6 @@
 module GWBackgroundInferenceTuringExt
 
-using GWBackgroundInference: GWBackgroundInference, AbstractObservation, _evaluate, distribution
+using GWBackgroundInference: GWBackgroundInference, AbstractNoiseModel, _evaluate, distribution
 using LinearAlgebra: PosDefException
 using Turing
 
@@ -17,7 +17,7 @@ function _proposal(obs, m)
 end
 
 @model function GWBackgroundInference.gwbackground_turing_model(
-        model, obs::AbstractObservation, data::AbstractVector, prior_model
+        model, obs::AbstractNoiseModel, data::AbstractVector, prior_model
     )
     Λ ~ to_submodel(prior_model, false)
     m, ess = _evaluate(model, Λ, obs; strict = false)

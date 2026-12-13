@@ -11,8 +11,8 @@ using GWBackground:
     total_merger_rate
 using GWBackgroundInference:
     GWBackgroundInference,
-    DenseObservation,
-    DiagonalObservation,
+    DenseNoiseModel,
+    DiagonalNoiseModel,
     gwbackground_turing_model,
     background_moments, distribution,
     mean_cross_power
@@ -59,7 +59,7 @@ const _DETECTORS = Network([:H1, :L1])
 
 function _diagonal_setup()
     catalog = _catalog()
-    obs = DiagonalObservation(_DETECTORS, _BAND; observation_time = 1.0)
+    obs = DiagonalNoiseModel(_DETECTORS, _BAND; observation_time = 1.0)
     signal = mean_cross_power(obs, background_moments(catalog, _Λ, obs))
     return catalog, signal, obs
 end
@@ -97,7 +97,7 @@ end
 @testset "dense catalog likelihood scores and samples" begin
     catalog, signal, _ = _diagonal_setup()
     sky = SkySample([0.2, 1.4, 2.6, 4.0], [0.3, -0.4, 0.8, -0.2], fill(0.25, 4))
-    dense = DenseObservation(
+    dense = DenseNoiseModel(
         _DETECTORS, _BAND, sky; observation_time = 1.0
     )
     @test Turing.logjoint(gwbackground_turing_model(catalog, dense, signal, _full_prior()), _Λ) ≈
