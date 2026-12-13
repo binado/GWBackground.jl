@@ -11,7 +11,7 @@ The root repository is organized as a monorepo comprised of different small pack
 | Path | Role |
 |------|------|
 | [`GWBackground/`](GWBackground/) | Core library: redshift and spectral-density evaluation, detector PSDs/ORFs, reference catalogs and the `CatalogModel` spectrum, background simulation (`ForwardDiff` AD hook via package extension) |
-| [`GWBackgroundInference/`](GWBackgroundInference/) | Gaussian pair likelihoods, including polarized shot noise in `DenseObservation`, and Turing model construction |
+| [`GWBackgroundInference/`](GWBackgroundInference/) | Gaussian pair likelihoods, including polarized shot noise in `DenseNoiseModel`, and Turing model construction |
 | [`GWPopulations/`](GWPopulations/) | Intrinsic populations, event-pool draws, and population catalog I/O |
 | [GWDistributions](https://github.com/binado/GravitationalWaves.jl/tree/main/packages/GWDistributions) | Population distributions from `packages/GWDistributions` in GravitationalWaves.jl, pinned at the commit that closed [GravitationalWaves.jl#73](https://github.com/binado/GravitationalWaves.jl/issues/73). Not a workspace member. |
 | [BackgroundCosmology.jl](https://github.com/binado/BackgroundCosmology.jl) | FLRW cosmology (`FlatLCDM`, `FlatWCDM`, `FlatW0WaCDM`). Not a workspace member; declared as a git source. |
@@ -76,7 +76,7 @@ and version aliases when releases are published.
 
 1. Build a [`ReferenceCatalog`](GWBackground/src/catalog/reference.jl) of face-on intensities on a linear frequency grid.
 2. Wrap it in a `CatalogModel`. `H0` scales the spectrum as `φ⁻¹` and `R₀` as `φ`, with the catalog reference distance held fixed.
-3. Choose `DiagonalObservation` for independent detector noise or `DenseObservation` for detector noise and polarized catalog shot noise. Spectrum-only models such as `InspiralBackground` support diagonal observations.
+3. Choose `DiagonalNoiseModel` for independent detector noise or `DenseNoiseModel` for detector noise and polarized catalog shot noise. Spectrum-only models such as `InspiralBackground` support diagonal observations.
 4. The prior `@model` declares every hyperparameter and returns them as a `NamedTuple`. Fixing one is conditioning, `model | (; R₀ = fiducials.R₀)`.
 5. Build `gwbackground_turing_model(model, obs, data, prior)` with a pair-major data vector. Each catalog evaluation records `total_merger_rate` and `importance_relative_ess`.
 6. Sample with Turing NUTS and save chains to netCDF via `InferenceObjects.convert_to_inference_data(chain)` + `InferenceObjects.to_netcdf`.

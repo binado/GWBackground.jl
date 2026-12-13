@@ -14,10 +14,10 @@ using GWBackground:
 using GWDistributions: year_to_second
 using Distributions: MvNormal, logpdf, mean, cov
 using GWBackgroundInference:
-    AbstractObservation,
+    AbstractNoiseModel,
     BackgroundMoments,
-    DenseObservation,
-    DiagonalObservation,
+    DenseNoiseModel,
+    DiagonalNoiseModel,
     amplitude_estimate,
     amplitude_variance,
     amplitude_weights,
@@ -67,8 +67,8 @@ end
     frequencies = [30.0, 60.0]
     observation_time = 0.4
     sky = _sky(0.0)
-    diagonal = DiagonalObservation(_DETECTORS, frequencies; observation_time)
-    dense = DenseObservation(_DETECTORS, frequencies, sky; observation_time)
+    diagonal = DiagonalNoiseModel(_DETECTORS, frequencies; observation_time)
+    dense = DenseNoiseModel(_DETECTORS, frequencies, sky; observation_time)
     m = background_moments(model, _Λ, dense)
     components = covariance_components(dense, m)
     @test keys(components) == (:detector, :count, :intensity, :linear, :circular)
@@ -101,8 +101,8 @@ end
     model = _likelihood_model()
     frequencies = [30.0, 60.0]
     spectrum = spectral_density(model, _Λ)
-    diagonal = DiagonalObservation(_DETECTORS, frequencies; observation_time = 1.0)
-    dense = DenseObservation(_DETECTORS, frequencies, _sky(0.0); observation_time = 1.0)
+    diagonal = DiagonalNoiseModel(_DETECTORS, frequencies; observation_time = 1.0)
+    dense = DenseNoiseModel(_DETECTORS, frequencies, _sky(0.0); observation_time = 1.0)
     m = background_moments(model, _Λ)
     signal = mean_cross_power(diagonal, m)
     @test length(signal) == 6
@@ -111,7 +111,7 @@ end
     single_bin = BackgroundMoments(spectrum[1:1], nothing, nothing)
     for obs in (diagonal, dense)
         @test_throws DimensionMismatch mean_cross_power(obs, single_bin)
-        @test obs isa AbstractObservation
+        @test obs isa AbstractNoiseModel
         d = distribution(obs, m)
         @test d isa MvNormal
         @test mean(d) ≈ signal
@@ -150,7 +150,7 @@ end
     @test_throws MethodError background_moments(inspiral, _Λ, dense)
     @test background_moments(model, _Λ, diagonal).intensity_second_moment === nothing
     @test background_moments(inspiral, _Λ).total_merger_rate === nothing
-    @test_throws ArgumentError DiagonalObservation(Network([:H1]), frequencies; observation_time = 1.0)
+    @test_throws ArgumentError DiagonalNoiseModel(Network([:H1]), frequencies; observation_time = 1.0)
 end
 
 @testset "dense log likelihood is the Gaussian density of its mean and covariance" begin
@@ -158,7 +158,7 @@ end
     # Detector and shot noise both scale as 1/T, so only the rate can make shot noise dominate.
     Λ = merge(_Λ, (; R₀ = 3.0e6))
     frequencies = [30.0, 60.0]
-    dense = DenseObservation(_DETECTORS, frequencies, _sky(0.0); observation_time = 1.0)
+    dense = DenseNoiseModel(_DETECTORS, frequencies, _sky(0.0); observation_time = 1.0)
     m = background_moments(model, Λ)
     μ = mean_cross_power(dense, m)
     observed = 1.3 .* μ
@@ -206,6 +206,6 @@ end
 
 @testset "likelihood gradients follow the importance weights" begin
     band = [30.0, 60.0]
-    _test_μ_gradient(DiagonalObservation(_DETECTORS, band; observation_time = 1.0))
-    _test_μ_gradient(DenseObservation(_DETECTORS, band, _sky(0.0); observation_time = 1.0))
+    _test_μ_gradient(DiagonalNoiseModel(_DETECTORS, band; observation_time = 1.0))
+    _test_μ_gradient(DenseNoiseModel(_DETECTORS, band, _sky(0.0); observation_time = 1.0))
 end

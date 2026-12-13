@@ -4,16 +4,16 @@
 CurrentModule = GWBackgroundInference
 ```
 
-An observation stores the detector response and noise independently of the source
+A noise model stores the detector response and noise independently of the source
 model and measured data. For a catalog with isotropically oriented quadrupoles,
 
 ```julia
 using GWBackgroundInference, Distributions
 
-obs = DenseObservation(network, frequencies, sky; observation_time = 1.0)
-m = background_moments(model, Λ, obs)
-Σ = covariance_components(obs, m)
-d = distribution(obs, m)
+noise = DenseNoiseModel(network, frequencies, sky; observation_time = 1.0)
+m = background_moments(model, Λ, noise)
+Σ = covariance_components(noise, m)
+d = distribution(noise, m)
 data = rand(rng, d)
 score = logpdf(d, data)
 ```
@@ -26,8 +26,8 @@ with `vec(permutedims(Y))`.
 `Σ.linear + Σ.circular` isolates polarization. The distribution uses a precomputed
 sum of overlaps so constructing it does not allocate the separate matrices.
 
-For detector noise alone, use `DiagonalObservation(network, frequencies; observation_time = 1.0)`.
-Passing this observation to `background_moments` skips the catalog second moment.
+For detector noise alone, use `DiagonalNoiseModel(network, frequencies; observation_time = 1.0)`.
+Passing this noise model to `background_moments` skips the catalog second moment.
 The two-argument call `background_moments(model, Λ)` returns all available moments.
 
 ```@autodocs

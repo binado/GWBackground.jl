@@ -61,8 +61,8 @@ begin
         Ωgw
     using GWPopulations: coba, draw_event_pool, OrderedUniformSourceMassPair
     using GWBackgroundInference:
-        DenseObservation,
-        DiagonalObservation,
+        DenseNoiseModel,
+        DiagonalNoiseModel,
         background_moments, gwbackground_turing_model,
         mean_cross_power
     using GWDistributions: RedshiftDistribution, madau_dickinson_rate, second_to_year
@@ -253,9 +253,9 @@ model = CatalogModel(
 # ╔═╡ 1a2b3c4d-0013-4a00-8000-000000000013
 begin
     pair_obs = if likelihood_variant === :diagonal
-        DiagonalObservation(network, frequencies; observation_time)
+        DiagonalNoiseModel(network, frequencies; observation_time)
     elseif likelihood_variant === :dense
-        DenseObservation(network, frequencies, isotropic_sky(response_draws, response_seed); observation_time)
+        DenseNoiseModel(network, frequencies, isotropic_sky(response_draws, response_seed); observation_time)
     else
         throw(ArgumentError("unsupported likelihood_variant $(repr(likelihood_variant))"))
     end
