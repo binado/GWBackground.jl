@@ -2,17 +2,38 @@
 abstract type AbstractNoiseModel end
 
 """
-    DiagonalNoiseModel(network, frequencies; observation_time)
+    DiagonalNoiseModel(network, frequencies; observation_time, mask = nothing)
 
 Independent detector noise for each detector pair and frequency bin.
 Observation time is in Julian years.
+
+The data vector holds the counted `(pair, frequency)` entries in pair-major order.
+An entry is counted when its detector noise is finite and `mask` keeps it, so bins
+outside a detector's band drop out of the likelihood, as in the Python stack. `mask` is
+`nothing`, a `Bool` vector over the frequencies applied to every pair, or a `Bool` matrix
+`(npair, nfreq)` in [`detector_pairs`](@ref) order. Build a data vector from a
+`(npair, nfreq)` matrix with [`observation_vector`](@ref).
 """
 struct DiagonalNoiseModel <: AbstractNoiseModel
     overlap::Matrix{Float64}
+    counted::BitMatrix
+    index::Vector{Int}
     variance::Diagonal{Float64, Vector{Float64}}
 end
 
-function DiagonalNoiseModel(network::Network, frequencies; observation_time::Real)
+_pair_mask(::Nothing, npair, nfreq) = trues(npair, nfreq)
+function _pair_mask(mask::AbstractVector{Bool}, npair, nfreq)
+    length(mask) == nfreq ||
+        throw(DimensionMismatch("a mask vector must have one entry per frequency"))
+    return trues(npair, nfreq) .& transpose(mask)
+end
+function _pair_mask(mask::AbstractMatrix{Bool}, npair, nfreq)
+    size(mask) == (npair, nfreq) ||
+        throw(DimensionMismatch("a mask matrix must be (npair, nfreq) = ($npair, $nfreq)"))
+    return BitMatrix(mask)
+end
+
+function DiagonalNoiseModel(network::Network, frequencies; observation_time::Real, mask = nothing)
     observation_time > 0 || throw(ArgumentError("observation_time must be positive"))
     pair_list = detector_pairs(network)
     isempty(pair_list) &&
@@ -27,20 +48,47 @@ function DiagonalNoiseModel(network::Network, frequencies; observation_time::Rea
         )
     end
     sigma = pair_cross_power_std(network, frequencies; observation_time)
-    all(isfinite, sigma) && all(>(0), sigma) || throw(
+    any(isnan, sigma) && throw(
         ArgumentError(
-            "pair noise standard deviations must be finite and positive; check the detector " *
-                "PSDs over the frequency grid"
+            "pair noise standard deviations must not be NaN; check the detector PSDs over " *
+                "the frequency grid"
         )
     )
-    return DiagonalNoiseModel(overlap, Diagonal(vec(permutedims(sigma)) .^ 2))
+    counted = isfinite.(sigma) .& _pair_mask(mask, npair, nfreq)
+    any(counted) || throw(ArgumentError("no pair has a finite noise level in the analysis band"))
+    all(>(0), sigma[counted]) ||
+        throw(ArgumentError("pair noise standard deviations must be positive"))
+    # Pair-major position of each counted entry in the flattened (npair, nfreq) matrix.
+    index = findall(vec(permutedims(counted)))
+    variance = Diagonal(vec(permutedims(sigma))[index] .^ 2)
+    return DiagonalNoiseModel(overlap, counted, index, variance)
 end
 
 """
-    DenseNoiseModel(network, frequencies, sky; observation_time)
+    observation_vector(obs, data) -> Vector{Float64}
+
+Counted entries of a `(npair, nfreq)` matrix of pair cross powers, in the pair-major
+order of the data vector of `obs`.
+"""
+function observation_vector(obs::DiagonalNoiseModel, data::AbstractMatrix{<:Real})
+    size(data) == size(obs.counted) ||
+        throw(DimensionMismatch("data must be (npair, nfreq) = $(size(obs.counted))"))
+    return Float64.(vec(permutedims(data))[obs.index])
+end
+
+"""
+    analysis_mask(obs) -> BitMatrix
+
+The `(npair, nfreq)` matrix of entries counted in the data vector of `obs`.
+"""
+analysis_mask(obs::DiagonalNoiseModel) = copy(obs.counted)
+
+"""
+    DenseNoiseModel(network, frequencies, sky; observation_time, mask = nothing)
 
 Detector noise and finite-catalog covariance for isotropically oriented quadrupoles.
 The connected overlap is `Γᴵᴵ + (Γᵠᵠ + Γᵁᵁ)/71 + (69/71)Γⱽⱽ`.
+`mask` selects the counted entries as for [`DiagonalNoiseModel`](@ref).
 Observation time is in Julian years.
 """
 struct DenseNoiseModel <: AbstractNoiseModel
@@ -50,8 +98,10 @@ struct DenseNoiseModel <: AbstractNoiseModel
         connected::Array{Float64, 4}, intensity::Array{Float64, 4},
         linear::Array{Float64, 4}, circular::Array{Float64, 4},
     }
-    function DenseNoiseModel(network::Network, frequencies, sky::SkySample; observation_time::Real)
-        detector = DiagonalNoiseModel(network, frequencies; observation_time)
+    function DenseNoiseModel(
+            network::Network, frequencies, sky::SkySample; observation_time::Real, mask = nothing
+        )
+        detector = DiagonalNoiseModel(network, frequencies; observation_time, mask)
         stokes = stokes_overlap_reduction_functions(network, frequencies, sky)
         # Reuse the four sky integrals for the three physical terms and their sum.
         # The sum is independent of the population and is all the score needs.
@@ -62,6 +112,10 @@ struct DenseNoiseModel <: AbstractNoiseModel
         return new(detector, year_to_second(observation_time), (; connected, intensity, linear, circular))
     end
 end
+
+observation_vector(obs::DenseNoiseModel, data::AbstractMatrix{<:Real}) =
+    observation_vector(obs.detector, data)
+analysis_mask(obs::DenseNoiseModel) = analysis_mask(obs.detector)
 
 # Keep ESS separate from the physical moments while sharing the catalog integration.
 _evaluate(model::AbstractBackgroundModel, Λ, ::DiagonalNoiseModel; strict = true) =
@@ -79,7 +133,7 @@ GWBackground.background_moments(model::AbstractBackgroundModel, Λ::NamedTuple, 
 function mean_cross_power(obs::DiagonalNoiseModel, m::BackgroundMoments)
     length(m.spectral_density) == size(obs.overlap, 2) ||
         throw(DimensionMismatch("spectral density must match the observation frequency grid"))
-    return vec(transpose(obs.overlap) .* m.spectral_density)
+    return vec(transpose(obs.overlap) .* m.spectral_density)[obs.index]
 end
 mean_cross_power(obs::DenseNoiseModel, m::BackgroundMoments) = mean_cross_power(obs.detector, m)
 
@@ -92,11 +146,15 @@ function _catalog_covariance(obs::DenseNoiseModel, moment::AbstractMatrix, overl
     size(moment) == (nfreq, nfreq) ||
         throw(DimensionMismatch("intensity second moment must match the frequency grid"))
     T = promote_type(Float64, eltype(moment))
-    cov = Matrix{T}(undef, npair * nfreq, npair * nfreq)
-    @inbounds for other in 1:npair, other_bin in 1:nfreq, pair in 1:npair, bin in 1:nfreq
-        column = (other - 1) * nfreq + other_bin
-        row = (pair - 1) * nfreq + bin
-        cov[row, column] = scale * overlap[pair, bin, other, other_bin] * moment[bin, other_bin]
+    index = obs.detector.index
+    n = length(index)
+    cov = Matrix{T}(undef, n, n)
+    @inbounds for (column, flat_column) in enumerate(index)
+        other, other_bin = fldmod1(flat_column, nfreq)
+        for (row, flat_row) in enumerate(index)
+            pair, bin = fldmod1(flat_row, nfreq)
+            cov[row, column] = scale * overlap[pair, bin, other, other_bin] * moment[bin, other_bin]
+        end
     end
     return cov
 end

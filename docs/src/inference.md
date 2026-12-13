@@ -30,6 +30,12 @@ For detector noise alone, use `DiagonalNoiseModel(network, frequencies; observat
 Passing this noise model to `background_moments` skips the catalog second moment.
 The two-argument call `background_moments(model, Λ)` returns all available moments.
 
+Both noise models take `mask`, a `Bool` vector over frequencies or an `(npair, nfreq)` matrix, to
+restrict each pair to its analysis band. Bins of infinite detector noise are dropped as well, as in
+the Python stack, so the data vector holds the counted entries in pair-major order. Build it from a
+`(npair, nfreq)` matrix with `observation_vector(obs, matrix)`. Noise levels use per-bin widths, so
+geometric frequency grids are supported.
+
 ```@autodocs
 Modules = [GWBackgroundInference]
 ```

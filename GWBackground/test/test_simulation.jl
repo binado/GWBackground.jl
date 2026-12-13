@@ -93,7 +93,7 @@ end
     @test Base.get_extension(GWBackground, :GWBackgroundHDF5Ext) !== nothing
     @test which(write, (String, BackgroundDraw)).module === GWBackground
     @test which(read, (String, Type{BackgroundDraw})).module === GWBackground
-    draw = BackgroundDraw([10.0, 20.0], [1.0 2.0; 3.0 4.0], [2, 0, 5])
+    draw = BackgroundDraw([10.0, 20.0, 30.0], [1.0 2.0 3.0; 4.0 5.0 6.0], [2, 0, 5])
     path = tempname() * ".h5"
     @test write(path, draw) == path
     recovered = read(path, BackgroundDraw)
@@ -102,6 +102,8 @@ end
     @test recovered.segment_counts == draw.segment_counts
     h5open(path, "r") do file
         @test attrs(file)["format_version"] == GWBackground.BACKGROUND_FORMAT_VERSION
+        # HDF5.jl reverses the C layout, so the file's (pairs, frequencies) is (nfreq, npair) here.
+        @test size(file["pair_spectral_density"]) == (3, 2)
     end
 
     h5open(path, "r+") do file

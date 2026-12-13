@@ -19,7 +19,9 @@ function _read_hdf5 end
 
 Write `draw` to the HDF5 file `path`, overwriting it. Format version 2
 ([`BACKGROUND_FORMAT_VERSION`](@ref)): the root attribute `format_version` and the
-datasets `frequencies`, `segment_counts` and `pair_spectral_density`.
+datasets `frequencies`, `segment_counts` and `pair_spectral_density`. The file stores
+`pair_spectral_density` as `(pairs, frequencies)`, the layout of the Python `astrogwb`
+writer; Julia holds the same array as `(npair, nfreq)`.
 
 Requires `using HDF5`, which loads the `GWBackgroundHDF5Ext` extension. Without it
 this throws a `MethodError` and leaves `path` untouched.

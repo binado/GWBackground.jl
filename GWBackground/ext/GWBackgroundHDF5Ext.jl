@@ -3,12 +3,15 @@ module GWBackgroundHDF5Ext
 using GWBackground: GWBackground, BackgroundDraw, BACKGROUND_FORMAT_VERSION
 using HDF5: attrs, h5open
 
+# HDF5.jl reverses dimension order against the file's C layout. The file stores
+# `pair_spectral_density` as `(pairs, frequencies)` as the Python writer does, so Julia
+# holds the transpose `(frequencies, pairs)` while reading and writing.
 function GWBackground._write_hdf5(path::AbstractString, draw::BackgroundDraw)
     h5open(path, "w") do file
         attrs(file)["format_version"] = BACKGROUND_FORMAT_VERSION
         file["frequencies"] = draw.frequencies
         file["segment_counts"] = draw.segment_counts
-        file["pair_spectral_density"] = draw.pair_spectral_density
+        file["pair_spectral_density"] = permutedims(draw.pair_spectral_density)
     end
     return path
 end
@@ -27,11 +30,15 @@ function GWBackground._read_hdf5(path::AbstractString, ::Type{BackgroundDraw})
             haskey(file, key) ||
                 throw(ArgumentError("$path is missing dataset $(repr(key))"))
         end
-        BackgroundDraw(
-            Float64.(read(file, "frequencies")),
-            Float64.(read(file, "pair_spectral_density")),
-            Int.(read(file, "segment_counts"))
+        frequencies = Float64.(read(file, "frequencies"))
+        stored = Float64.(read(file, "pair_spectral_density"))
+        size(stored, 1) == length(frequencies) || throw(
+            ArgumentError(
+                "$path: pair_spectral_density must be (pairs, frequencies) with " *
+                    "$(length(frequencies)) frequencies, found size $(reverse(size(stored)))"
+            )
         )
+        BackgroundDraw(frequencies, Matrix(permutedims(stored)), Int.(read(file, "segment_counts")))
     end
 end
 

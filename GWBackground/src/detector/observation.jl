@@ -38,7 +38,9 @@ end
 """
     pair_cross_power_std(psd_a, psd_b, frequencies; observation_time) -> Vector{Float64}
 
-``\\sigma_{ab,i} = \\sqrt{S_a S_b} / ((2/5) \\sqrt{2 T \\Delta f})``. `observation_time` is in years.
+``\\sigma_{ab,i} = \\sqrt{S_a S_b} / ((2/5) \\sqrt{2 T \\Delta f_i})``, with `Δf_i` from
+[`bin_widths`](@ref), so geometric grids are allowed. Pass the whole grid and mask afterwards.
+`observation_time` is in years.
 """
 function pair_cross_power_std(
         psd_a::AbstractVector{<:Real},
@@ -47,9 +49,9 @@ function pair_cross_power_std(
         observation_time::Real
     )
     observation_time > 0 || throw(ArgumentError("observation_time must be positive"))
-    df = frequency_bin_width(frequencies)
+    df = bin_widths(frequencies)
     duration = year_to_second(observation_time)
-    scale = (2 / 5) * sqrt(2 * duration * df)
+    scale = @. (2 / 5) * sqrt(2 * duration * df)
     return @. sqrt(psd_a * psd_b) / scale
 end
 

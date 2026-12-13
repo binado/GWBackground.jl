@@ -32,6 +32,8 @@ function gwbackground_turing_model end
 export AbstractNoiseModel,
     DiagonalNoiseModel,
     DenseNoiseModel,
+    observation_vector,
+    analysis_mask,
     BackgroundMoments,
     background_moments,
     mean_cross_power,
