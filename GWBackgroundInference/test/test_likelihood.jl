@@ -8,10 +8,8 @@ using GWBackground:
     ReferenceCatalog,
     Reweighting,
     SkySample,
-    bin_widths,
     cross_correlation_estimator,
     pair_cross_power_std,
-    psd,
     spectral_density,
     stokes_overlap_reduction_functions
 using GWDistributions: year_to_second
@@ -265,18 +263,4 @@ end
     @test analysis_mask(obs) == in_band
     @test diag(obs.variance) == vec(permutedims(sigma))[findall(vec(permutedims(in_band)))] .^ 2
     @test all(isfinite, diag(obs.variance))
-end
-
-@testset "noise scale follows per-bin widths on a geometric grid" begin
-    frequencies = exp.(range(log(30.0), log(100.0); length = 12))
-    sigma = pair_cross_power_std(_DETECTORS, frequencies; observation_time = 1.0)
-    widths = bin_widths(frequencies)
-    @test widths[1] ≈ frequencies[2] - frequencies[1]
-    @test widths[end] ≈ frequencies[end] - frequencies[end - 1]
-    @test widths[5] ≈ (frequencies[6] - frequencies[4]) / 2
-    h1, l1 = _DETECTORS[:H1], _DETECTORS[:L1]
-    scale = @. (2 / 5) * sqrt(2 * year_to_second(1.0) * widths)
-    expected = @. sqrt(psd(frequencies, h1.psd; outside = :inf) * psd(frequencies, l1.psd; outside = :inf)) / scale
-    @test sigma[1, :] ≈ expected rtol = 1.0e-13
-    @test all(isfinite, sigma)
 end

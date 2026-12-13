@@ -33,8 +33,7 @@ The two-argument call `background_moments(model, Λ)` returns all available mome
 Both noise models take `mask`, a `Bool` vector over frequencies or an `(npair, nfreq)` matrix, to
 restrict each pair to its analysis band. Bins of infinite detector noise are dropped as well, as in
 the Python stack, so the data vector holds the counted entries in pair-major order. Build it from a
-`(npair, nfreq)` matrix with `observation_vector(obs, matrix)`. Noise levels use per-bin widths, so
-geometric frequency grids are supported.
+`(npair, nfreq)` matrix with `observation_vector(obs, matrix)`.
 
 ```@autodocs
 Modules = [GWBackgroundInference]
