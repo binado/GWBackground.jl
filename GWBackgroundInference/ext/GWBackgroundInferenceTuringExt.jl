@@ -1,13 +1,12 @@
 module GWBackgroundInferenceTuringExt
 
-using GWBackgroundInference: GWBackgroundInference, AbstractNoiseModel, _evaluate, distribution
+using GWBackgroundInference: GWBackgroundInference, AbstractNoiseModel, _evaluate, _finite_moments, distribution
 using LinearAlgebra: PosDefException
 using Turing
 
 # Reject invalid proposals without hiding unrelated model errors.
 function _proposal(obs, m)
-    all(isfinite, m.spectral_density) || return nothing
-    isnothing(m.intensity_second_moment) || all(isfinite, m.intensity_second_moment) || return nothing
+    _finite_moments(m) || return nothing
     try
         return distribution(obs, m)
     catch err

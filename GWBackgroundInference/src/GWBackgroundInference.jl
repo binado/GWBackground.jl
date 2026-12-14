@@ -1,14 +1,17 @@
 """Gaussian detector-pair observation models and optional Turing inference."""
 module GWBackgroundInference
 
-using Distributions: MvNormal
+using Distributions: Distributions, AbstractMvNormal, MvNormal
 using LinearAlgebra
 using PDMats: PDMat
+using Random: AbstractRNG
 using GWBackground:
     GWBackground,
     AbstractBackgroundModel,
     CatalogModel,
     BackgroundMoments,
+    INCLINATION_MEAN,
+    INCLINATION_RAW_SECOND_MOMENT,
     NORMALIZED_ORF_SCALE,
     Network,
     SkySample,
@@ -20,6 +23,7 @@ using GWBackground:
 using GWDistributions: year_to_second
 
 include("likelihood.jl")
+include("projected_shot_noise.jl")
 
 """
     gwbackground_turing_model(model, obs, data, prior_model)
@@ -35,6 +39,7 @@ export AbstractNoiseModel,
     DetectorAndShotNoise,
     PopulationDependentShotNoise,
     FixedShotNoise,
+    ShotNoise,
     fix_shot_noise,
     observation_vector,
     analysis_mask,

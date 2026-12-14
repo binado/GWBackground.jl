@@ -15,6 +15,7 @@ using GWBackgroundInference:
     GWBackgroundInference,
     DetectorAndShotNoise,
     DetectorNoise,
+    ShotNoise,
     covariance,
     fix_shot_noise,
     gwbackground_turing_model,
@@ -35,7 +36,7 @@ end
 
 const _BAND = range(30.0; step = 30.0, length = 3)
 
-function _catalog(weighting = UniformWeights())
+function _catalog(weighting = UniformWeights(); merger_rate = (z, Λ) -> Λ.R₀)
     cosmology = FlatLCDM(67.66, 0.3)
     frequencies = range(20.0; step = 20.0, length = 6)
     intensity = fill(1.0e-43, length(frequencies), 2)
@@ -51,7 +52,7 @@ function _catalog(weighting = UniformWeights())
         catalog;
         weighting, frequencies = _BAND,
         num_redshift_nodes = 6,
-        merger_rate = (z, Λ) -> Λ.R₀,
+        merger_rate,
         minimum_redshift = 0.05,
         maximum_redshift = 1.0
     )
@@ -156,6 +157,32 @@ end
     invalid_proposal = merge(_Λ, (; R₀ = 50.0))
     @test_throws ArgumentError background_moments(invalid_catalog, invalid_proposal, invalid_fixed)
     @test Turing.logjoint(gwbackground_turing_model(invalid_catalog, invalid_fixed, data, _full_prior()), invalid_proposal) == -Inf
+end
+
+@testset "Turing projected shot noise scores the same Gaussian and rejects invalid proposals" begin
+    catalog = _catalog(; merger_rate = (z, Λ) -> Λ.R₀ > 40 ? NaN : Λ.R₀ * (1 + z)^Λ.Ωm)
+    sky = SkySample([0.2, 1.4, 2.6, 4.0], [0.3, -0.4, 0.8, -0.2], fill(0.25, 4))
+    obs = DetectorAndShotNoise(
+        _DETECTORS, _BAND, sky; observation_time = 1.0,
+        shot_noise = ShotNoise.Projected(catalog, _Λ; rank = 2)
+    )
+    m₀ = background_moments(catalog, _Λ, obs)
+    data = mean_cross_power(obs, m₀) + [0.4, -0.5, 0.7] .* sqrt.(diag(covariance(obs, m₀)))
+    tm = gwbackground_turing_model(catalog, obs, data, _full_prior())
+    parameters(x) = (; H0 = x[1], Ωm = x[2], R₀ = x[3])
+    score(x) = Turing.logjoint(tm, parameters(x))
+    function reference(x)
+        m = background_moments(catalog, parameters(x), obs)
+        return _PRIOR_DENSITY + logpdf(distribution(obs, m), data)
+    end
+    x = [72.0, 0.34, 33.0]
+    @test score(x) ≈ reference(x) atol = 1.0e-12 rtol = 0
+    @test ForwardDiff.gradient(score, x) ≈ ForwardDiff.gradient(reference, x) rtol = 1.0e-11
+    proposal = parameters(x)
+    recorded = DynamicPPL.ParamsWithStats(DynamicPPL.InitFromParams(proposal), tm).params
+    @test recorded[@varname(total_merger_rate)] ≈ total_merger_rate(catalog, proposal)
+    @test recorded[@varname(importance_relative_ess)] == 1.0
+    @test Turing.logjoint(tm, merge(proposal, (; R₀ = 50.0))) == -Inf
 end
 
 @testset "InspiralBackground also works in gwbackground_turing_model" begin

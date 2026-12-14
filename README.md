@@ -76,7 +76,7 @@ and version aliases when releases are published.
 
 1. Build a [`ReferenceCatalog`](GWBackground/src/catalog/reference.jl) of face-on intensities on a linear frequency grid.
 2. Wrap it in a `CatalogModel`. `H0` scales the spectrum as `φ⁻¹` and `R₀` as `φ`, with the catalog reference distance held fixed.
-3. Choose `DetectorNoise` for independent detector noise or `DetectorAndShotNoise` for detector noise and polarized catalog shot noise. Call `fix_shot_noise(noise, model, Λ₀)` to hold the full covariance at a reference population while the mean varies. Spectrum-only models such as `InspiralBackground` support detector-only observations.
+3. Choose `DetectorNoise` for independent detector noise or `DetectorAndShotNoise` for detector noise and polarized catalog shot noise. Set `shot_noise` to `ShotNoise.Full()` (the default), `ShotNoise.Fixed(model, Λ₀)` for a fiducial covariance, or `ShotNoise.Projected(model, Λ₀; rank = 40)` for a varying covariance in a fixed subspace with uniform catalog weights. Spectrum-only models such as `InspiralBackground` support detector-only observations.
 4. The prior `@model` declares every hyperparameter and returns them as a `NamedTuple`. Fixing one is conditioning, `model | (; R₀ = fiducials.R₀)`.
 5. Build `gwbackground_turing_model(model, obs, data, prior)` with a pair-major data vector. Each catalog evaluation records `total_merger_rate` and `importance_relative_ess`.
 6. Sample with Turing NUTS and save chains to netCDF via `InferenceObjects.convert_to_inference_data(chain)` + `InferenceObjects.to_netcdf`.
