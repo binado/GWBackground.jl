@@ -31,24 +31,10 @@ include("compressed_likelihood.jl")
 
 Turing model for a pair-major data vector and a caller-supplied hyperprior.
 Catalog evaluations record `total_merger_rate` and `importance_relative_ess`.
-For a uniform catalog with detector-only, fixed, or projected noise, compress the
-observed data and mean response once when constructing the model. The compressed
-score contributes to the model's log likelihood directly, without a separate
-`data` observation site.
-
-Let ``a`` be the redshift quadrature weights and ``F`` the matrix of mean
-responses, so the proposal mean is ``Fa``. For detector-only and fixed noise,
-``d`` and ``F`` are whitened by the covariance factor ``L``. A thin QR
-``L^{-1}F = Q_1 R`` gives the squared residual norm
-
-```math
-\lVert Q_1^{\mathsf{T}}L^{-1}d - Ra \rVert^2
-+ \lVert Q_2^{\mathsf{T}}L^{-1}d \rVert^2,
-```
-
-where ``[Q_1\;Q_2]`` is orthogonal and the last term is constant.
-Projected shot noise applies the same compression in the complement of the
-retained modes and uses the proposal's reduced covariance within those modes.
+For a uniform catalog with detector-only, fixed, or projected noise, the observed data
+and mean response are compressed once when constructing the model, and the compressed
+score contributes to the log likelihood directly, without a separate `data` site. See
+the "Noise models" page of the user guide for the derivation and its conditions.
 Load Turing to activate this extension.
 """ function gwbackground_turing_model end
 

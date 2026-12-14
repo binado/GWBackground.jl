@@ -4,25 +4,34 @@ struct _CompressedMean{M <: AbstractMatrix, V <: AbstractVector, T <: Real}
     residual_norm2::T
 end
 
-struct _CompressedLikelihood{M <: _CompressedMean, P, T <: Real}
+# Prepared once per observation; `model` is the catalog the node responses came from.
+struct _CompressedLikelihood{C <: CatalogModel, M <: _CompressedMean, T <: Real}
+    model::C
     mean::M
+    normalization::T
+end
+
+struct _CompressedProjectedLikelihood{C <: CatalogModel, M <: _CompressedMean, S <: ProjectedShotNoise, P, T <: Real}
+    model::C
+    mean::M
+    shot::S
     projected::P
     normalization::T
 end
+
+# Catalogs whose intensity average does not depend on the hyperparameters.
+const _UniformCatalog = CatalogModel{<:Any, <:Any, <:Any, <:GWBackground._UniformContraction}
+# Observations whose covariance factor does not depend on the hyperparameters.
+const _CompressibleNoise = Union{
+    DetectorNoise, DetectorAndShotNoise{<:FixedShotNoise}, DetectorAndShotNoise{<:ProjectedShotNoise},
+}
 
 @doc raw"""
     _compress_mean(W, b)
 
 Store the whitened mean-node matrix ``W`` and data ``b`` in coordinates from a
-Householder QR. With ``W = Q_1 R`` and ``Q = [Q_1\; Q_2]`` orthogonal,
-
-```math
-\lVert b - Wa \rVert^2 =
-\lVert Q_1^{\mathsf{T}} b - Ra \rVert^2 + \lVert Q_2^{\mathsf{T}} b \rVert^2.
-```
-
-Apply the implicit ``Q^{\mathsf{T}}`` once and keep the last term as a scalar.
-The two squared norms avoid cancellation from expanding the residual as a quadratic.
+Householder QR, so that ``\lVert b - Wa \rVert^2`` costs ``O(K^2)`` per proposal.
+See the "Noise models" page of the user guide for the derivation.
 """ function _compress_mean(W, b)
     factor = qr(W)
     R = factor.R
@@ -38,12 +47,7 @@ end
 
 _prepare_likelihood(model, obs, data) = nothing
 
-function _prepare_likelihood(
-        model::CatalogModel,
-        obs::Union{DetectorNoise, DetectorAndShotNoise{<:FixedShotNoise}, DetectorAndShotNoise{<:ProjectedShotNoise}},
-        data
-    )
-    model.weighting isa GWBackground._UniformContraction || return nothing
+function _prepare_likelihood(model::_UniformCatalog, obs::_CompressibleNoise, data)
     detector = obs isa DetectorNoise ? obs : obs.detector
     length(data) == length(detector.index) ||
         throw(DimensionMismatch("data must have one entry per counted pair and frequency"))
@@ -57,56 +61,29 @@ function _prepare_likelihood(
     for k in axes(nodes, 2)
         response[:, k] = _mean_cross_power(detector, view(nodes, :, k))
     end
-    return _prepare_compressed(obs, response, data)
+    return _prepare_compressed(model, obs, response, data)
 end
 
-@doc raw"""
-    _prepare_compressed(obs, F, data)
-
-For detector-only or fixed noise, the total covariance is ``LL^{\mathsf{T}}``.
-Whiten the observation and each mean-node response once. If ``a`` holds the
-proposal's redshift quadrature weights, then
-
-```math
-\begin{aligned}
-b &= L^{-1} d, & W &= L^{-1} F, \\
--2\ell(a) &= \lVert b - Wa \rVert^2 + c, &
-c &= \log\det(LL^{\mathsf{T}}) + n\log(2\pi).
-\end{aligned}
-```
-
-Compress the whitened residual with the QR of ``W``.
-""" function _prepare_compressed(obs::DetectorNoise, F, data)
+# For detector-only or fixed noise the covariance is ``LL^T``; whiten the data and each
+# mean-node response once so that ``-2 loglike = |b - W a|^2 + c``.
+function _prepare_compressed(model, obs::DetectorNoise, F, data)
     σ = sqrt.(obs.variance.diag)
     mean = _compress_mean(F ./ σ, data ./ σ)
     normalization = sum(log, obs.variance.diag) + length(data) * log(2π)
-    return _CompressedLikelihood(mean, nothing, normalization)
+    return _CompressedLikelihood(model, mean, normalization)
 end
 
-function _prepare_compressed(obs::DetectorAndShotNoise{<:FixedShotNoise}, F, data)
+function _prepare_compressed(model, obs::DetectorAndShotNoise{<:FixedShotNoise}, F, data)
     covariance = obs.shot.covariance
     L = cholesky(covariance).L
     mean = _compress_mean(L \ F, L \ data)
     normalization = logdet(covariance) + length(data) * log(2π)
-    return _CompressedLikelihood(mean, nothing, normalization)
+    return _CompressedLikelihood(model, mean, normalization)
 end
 
-@doc raw"""
-    _prepare_compressed(obs::DetectorAndShotNoise{<:ProjectedShotNoise}, F, data)
-
-Whiten by detector noise and split ``b - Wa`` into the fiducial basis ``U`` and
-its orthogonal complement. With ``P = UU^{\mathsf{T}}``, retain
-
-```math
-\begin{aligned}
-y(a) &= U^{\mathsf{T}} b - (U^{\mathsf{T}} W)a, \\
-x_\perp(a) &= (I - P)b - (I-P)Wa.
-\end{aligned}
-```
-
-Store the projected data and response directly. QR-compress the complementary
-data and response once to evaluate ``\lVert x_\perp(a)\rVert^2`` at each proposal.
-""" function _prepare_compressed(obs::DetectorAndShotNoise{<:ProjectedShotNoise}, F, data)
+# Whiten by detector noise, keep the retained modes `U' * W` and `U' * b` as they are, and
+# compress only the complement of the basis.
+function _prepare_compressed(model, obs::DetectorAndShotNoise{<:ProjectedShotNoise}, F, data)
     shot = obs.shot
     W = F ./ shot.detector_std
     b = data ./ shot.detector_std
@@ -114,56 +91,39 @@ data and response once to evaluate ``\lVert x_\perp(a)\rVert^2`` at each proposa
     projected = (; nodes = U' * W, data = U' * b)
     mean = _compress_mean(W - U * projected.nodes, b - U * projected.data)
     normalization = shot.detector_logdet + length(data) * log(2π)
-    return _CompressedLikelihood(mean, projected, normalization)
+    return _CompressedProjectedLikelihood(model, mean, shot, projected, normalization)
 end
 
-_evaluate(model, Λ, obs, ::Nothing; strict = true) = _evaluate(model, Λ, obs; strict)
+const _Compressed = Union{_CompressedLikelihood, _CompressedProjectedLikelihood}
 
-function _evaluate(model::CatalogModel, Λ, obs, likelihood::_CompressedLikelihood; strict = true)
+# Returns `(; total_merger_rate, loglikelihood)` and the importance ESS for one proposal.
+function _evaluate_compressed(likelihood::_Compressed, Λ; strict = true)
+    model = likelihood.model
     cosmo, rate, ratio, a = GWBackground._kernel_state(model, Λ)
     merger_rate = GWBackground._total_merger_rate(model, cosmo, rate)
     ess = GWBackground._relative_ess(model.weighting, nothing; strict)
-    score = all(isfinite, a) ? _compressed_logpdf(likelihood, obs, model, cosmo, ratio, a) : -Inf
+    score = all(isfinite, a) ? _compressed_logpdf(likelihood, cosmo, ratio, a) : -Inf
     return (; total_merger_rate = merger_rate, loglikelihood = isfinite(score) ? score : -Inf), ess
 end
 
-function _compressed_logpdf(
-        likelihood::_CompressedLikelihood, ::Union{DetectorNoise, DetectorAndShotNoise{<:FixedShotNoise}},
-        model, cosmo, ratio, a
-    )
+function _compressed_logpdf(likelihood::_CompressedLikelihood, cosmo, ratio, a)
     norm2 = _residual_norm2(likelihood.mean, a)
     return -0.5 * (norm2 + likelihood.normalization)
 end
 
 @doc raw"""
-    _compressed_logpdf(likelihood, obs, model, cosmo, ratio, a)
+    _compressed_logpdf(likelihood, cosmo, ratio, a)
 
-For projected shot noise, let ``K(\Lambda) = I + B(\Lambda)`` be the covariance along the
-retained modes and ``L_K`` its Cholesky factor. The normalized log density is
-
-```math
-\begin{aligned}
--2\ell(\Lambda) &= \lVert x_\perp(a) \rVert^2 + \lVert L_K^{-1} y(a) \rVert^2 \\
-                &\quad + \log\det K(\Lambda) + c_N, \\
-c_N             &= \log\det N + n\log(2\pi).
-\end{aligned}
-```
-
-Here ``a = a(\Lambda)`` holds the mean redshift weights. The retained covariance
-also depends on the distance factors in the shot weights.
-""" function _compressed_logpdf(
-        likelihood::_CompressedLikelihood, obs::DetectorAndShotNoise{<:ProjectedShotNoise},
-        model, cosmo, ratio, a
-    )
+Normalized log density for projected shot noise. With ``K(\Lambda) = I + B(\Lambda)`` the
+covariance along the retained modes, ``-2\ell = \lVert x_\perp\rVert^2 +
+\lVert L_K^{-1} y\rVert^2 + \log\det K + c``. See the "Noise models" page of the user guide.
+""" function _compressed_logpdf(likelihood::_CompressedProjectedLikelihood, cosmo, ratio, a)
+    model = likelihood.model
     weights = GWBackground._second_moment_weights(model, cosmo, a, ratio)
-    B = _reduced_shot_covariance(obs.shot, weights)
+    B = _reduced_shot_covariance(likelihood.shot, weights)
     all(isfinite, B) || return -Inf
-    factor = try
-        cholesky(B + I)
-    catch err
-        err isa PosDefException || rethrow()
-        return -Inf
-    end
+    factor = cholesky(B + I; check = false)
+    issuccess(factor) || return -Inf
     projected = likelihood.projected
     y = projected.data - GWBackground._contract_intensity(projected.nodes, a)
     norm2 = _residual_norm2(likelihood.mean, a) + sum(abs2, factor.L \ y)
