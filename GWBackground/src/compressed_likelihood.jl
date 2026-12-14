@@ -5,13 +5,13 @@ struct _CompressedMean{M <: AbstractMatrix, V <: AbstractVector, T <: Real}
 end
 
 # Prepared once per observation; `model` is the catalog the node responses came from.
-struct _CompressedLikelihood{C <: CatalogModel, M <: _CompressedMean, T <: Real}
+struct _CompressedLikelihood{C <: CompactBinaryBackground, M <: _CompressedMean, T <: Real}
     model::C
     mean::M
     normalization::T
 end
 
-struct _CompressedProjectedLikelihood{C <: CatalogModel, M <: _CompressedMean, S <: ProjectedShotNoise, P, T <: Real}
+struct _CompressedProjectedLikelihood{C <: CompactBinaryBackground, M <: _CompressedMean, S <: ProjectedShotNoise, P, T <: Real}
     model::C
     mean::M
     shot::S
@@ -20,7 +20,7 @@ struct _CompressedProjectedLikelihood{C <: CatalogModel, M <: _CompressedMean, S
 end
 
 # Catalogs whose intensity average does not depend on the hyperparameters.
-const _UniformCatalog = CatalogModel{<:Any, <:Any, <:Any, <:_UniformContraction}
+const _UniformCatalog = CompactBinaryBackground{<:Any, <:Any, <:Any, <:_UniformContraction}
 # Observations whose covariance factor does not depend on the hyperparameters.
 const _CompressibleNoise = Union{
     DetectorNoise, DetectorAndShotNoise{<:FixedShotNoise}, DetectorAndShotNoise{<:ProjectedShotNoise},
@@ -55,7 +55,7 @@ function _prepare_likelihood(model::_UniformCatalog, obs::_CompressibleNoise, da
         _check_projected_model(obs.shot, model)
         obs.shot.mean_nodes
     else
-        _mean_spectrum_nodes(model)
+        _mean_spectrum_nodes(_prepare_background(model, detector.frequencies))
     end
     response = Matrix{Float64}(undef, length(data), size(nodes, 2))
     for k in axes(nodes, 2)

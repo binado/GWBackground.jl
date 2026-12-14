@@ -5,8 +5,8 @@ Astrophysical stochastic gravitational-wave background modeling: reference catal
 redshift grids, detector networks, spectral-density models, Gaussian likelihoods, and
 optional Turing inference.
 
-Production catalogs are [`ReferenceCatalog`](@ref)s built from `FrequencyDomainWaveforms`
-and scored through [`CatalogModel`](@ref). Inference state is a flat hyperparameter
+Production catalogs are [`ReferenceIntensityCatalog`](@ref)s built from `FrequencyDomainWaveforms`
+and scored through [`CompactBinaryBackground`](@ref). Inference state is a flat hyperparameter
 `NamedTuple`.
 """
 module GWBackground
@@ -22,7 +22,7 @@ using GWDetectors: Detector, detector_tensor, antenna_pattern, time_delay_from_g
 import GWDetectors
 using GWNoise: TabulatedPSD, psd
 using GWDistributions
-# `total_merger_rate` gains a `CatalogModel` method, so it is re-exported as model API.
+# `total_merger_rate` gains a `CompactBinaryBackground` method, so it is re-exported as model API.
 import GWDistributions: total_merger_rate
 using BackgroundCosmology
 # Both packages export `luminosity_distance`; internal code means the cosmology one.
@@ -60,9 +60,9 @@ Load Turing to activate this extension.
 """ function gwbackground_turing_model end
 
 # Catalog I/O
-export ReferenceCatalog,
-    AbstractBackgroundModel,
-    CatalogModel,
+export ReferenceIntensityCatalog,
+    AbstractBackground,
+    CompactBinaryBackground,
     AbstractWeighting,
     UniformWeights,
     Reweighting,

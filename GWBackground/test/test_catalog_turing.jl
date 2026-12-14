@@ -4,12 +4,12 @@ using LinearAlgebra: diag
 using BackgroundCosmology: FlatLCDM, luminosity_distance
 using GWBackground:
     GWBackground,
-    CatalogModel,
+    CompactBinaryBackground,
     DetectorAndShotNoise,
     DetectorNoise,
     InspiralBackground,
     Network,
-    ReferenceCatalog,
+    ReferenceIntensityCatalog,
     Reweighting,
     ShotNoise,
     SkySample,
@@ -38,11 +38,11 @@ end
 
 const _BAND = range(30.0; step = 30.0, length = 3)
 
-function _catalog(weighting = UniformWeights(); frequencies = _BAND, merger_rate = (z, Λ) -> Λ.R₀)
+function _catalog(weighting = UniformWeights(); merger_rate = (z, Λ) -> Λ.R₀)
     cosmology = FlatLCDM(67.66, 0.3)
     reference_frequencies = range(20.0; step = 20.0, length = 6)
     intensity = fill(1.0e-43, length(reference_frequencies), 2)
-    catalog = ReferenceCatalog(;
+    catalog = ReferenceIntensityCatalog(;
         frequencies = reference_frequencies,
         intensity,
         intrinsic = (mass_1 = [30.0, 36.0], mass_2 = [20.0, 29.0]),
@@ -50,9 +50,9 @@ function _catalog(weighting = UniformWeights(); frequencies = _BAND, merger_rate
         reference_redshift = 0.05,
         reference_distance = luminosity_distance(cosmology, 0.05)
     )
-    return CatalogModel(
+    return CompactBinaryBackground(
         catalog;
-        weighting, frequencies,
+        weighting,
         num_redshift_nodes = 6,
         merger_rate,
         minimum_redshift = 0.05,
@@ -79,9 +79,9 @@ const _PRIOR_DENSITY = logpdf(Uniform(40.0, 100.0), _Λ.H0) +
 
 @testset "catalog spectrum scales in R₀ and 1/H0" begin
     catalog = _catalog()
-    spectrum = spectral_density(catalog, _Λ)
-    @test spectral_density(catalog, merge(_Λ, (; R₀ = 2 * _Λ.R₀))) ≈ 2 .* spectrum
-    @test spectral_density(catalog, merge(_Λ, (; H0 = 2 * _Λ.H0))) ≈ spectrum ./ 2
+    spectrum = spectral_density(catalog, _BAND, _Λ)
+    @test spectral_density(catalog, _BAND, merge(_Λ, (; R₀ = 2 * _Λ.R₀))) ≈ 2 .* spectrum
+    @test spectral_density(catalog, _BAND, merge(_Λ, (; H0 = 2 * _Λ.H0))) ≈ spectrum ./ 2
 end
 
 @testset "diagonal catalog logjoint is prior plus likelihood" begin
@@ -163,7 +163,7 @@ end
 
 @testset "compressed catalog likelihoods preserve scores and gradients" begin
     frequencies = range(25.0; step = 5.0, length = 12)
-    catalog = _catalog(; frequencies, merger_rate = (z, Λ) -> Λ.R₀ * (1 + z)^(5Λ.Ωm))
+    catalog = _catalog(; merger_rate = (z, Λ) -> Λ.R₀ * (1 + z)^(5Λ.Ωm))
     network = Network([:H1, :L1, :V1])
     sky = SkySample([0.2, 1.4, 2.6, 4.0], [0.3, -0.4, 0.8, -0.2], fill(0.25, 4))
     mask = [!iszero(mod(pair + bin, 3)) for pair in 1:3, bin in eachindex(frequencies)]
@@ -178,7 +178,7 @@ end
     )
     full = DetectorAndShotNoise(network, frequencies, sky; observation_time = 1.0, mask)
     @test GWBackground._prepare_likelihood(catalog, full, zeros(count(mask))) === nothing
-    reweighted = _catalog(Reweighting((intrinsic, Λ) -> [0.0, Λ.Ωm]); frequencies)
+    reweighted = _catalog(Reweighting((intrinsic, Λ) -> [0.0, Λ.Ωm]))
     @test GWBackground._prepare_likelihood(reweighted, fixed, zeros(count(mask))) === nothing
 
     parameters(x) = (; H0 = x[1], Ωm = x[2], R₀ = x[3])
@@ -244,7 +244,6 @@ end
     _, signal, obs = _diagonal_setup()
     inspiral = InspiralBackground(
         (z, Λ) -> Λ.R₀;
-        frequencies = _BAND,
         minimum_redshift = 0.0,
         maximum_redshift = 1.0,
         minimum_component_mass = 10.0,

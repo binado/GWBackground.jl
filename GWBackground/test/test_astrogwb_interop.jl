@@ -1,5 +1,5 @@
 using BackgroundCosmology: FlatLCDM, luminosity_distance
-using GWBackground: GWBackground, CrossCorrelationMeasurement, ReferenceCatalog
+using GWBackground: GWBackground, CrossCorrelationMeasurement, ReferenceIntensityCatalog
 using HDF5: HDF5, attrs, h5open
 using Test
 
@@ -51,7 +51,7 @@ end
 @testset "astrogwb reference catalog orientation and units" begin
     h5open(joinpath(_FIXTURES, "astrogwb_catalog.h5"), "r") do file
         # The file holds intensity as (frequencies, sources); HDF5.jl reverses it, so a reader
-        # must transpose before building a ReferenceCatalog.
+        # must transpose before building a ReferenceIntensityCatalog.
         stored = read(file, "intensity")
         @test size(stored) == (4, 6)
         intensity = Matrix(permutedims(stored))
@@ -61,7 +61,7 @@ end
         distance = read(file, "reference_distance")
         # The distance is the gravitational-wave luminosity distance in Mpc.
         @test distance ≈ luminosity_distance(FlatLCDM(67.66, 0.3096), redshift) rtol = 1.0e-12
-        catalog = ReferenceCatalog(;
+        catalog = ReferenceIntensityCatalog(;
             frequencies = read(file, "frequencies"),
             intensity,
             intrinsic = (

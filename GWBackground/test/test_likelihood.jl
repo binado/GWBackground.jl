@@ -4,7 +4,7 @@ using GWBackground:
     GWBackground,
     AbstractNoiseModel,
     BackgroundMoments,
-    CatalogModel,
+    CompactBinaryBackground,
     DetectorAndShotNoise,
     DetectorNoise,
     FixedShotNoise,
@@ -12,7 +12,7 @@ using GWBackground:
     NORMALIZED_ORF_SCALE,
     Network,
     PopulationDependentShotNoise,
-    ReferenceCatalog,
+    ReferenceIntensityCatalog,
     Reweighting,
     ShotNoise,
     SkySample,
@@ -40,7 +40,7 @@ function _likelihood_model()
     cosmology = FlatLCDM(67.66, 0.3)
     frequencies = [10.0, 30.0, 60.0, 120.0]
     intensity = hcat(fill(1.0e-46, 4), fill(2.0e-46, 4))
-    catalog = ReferenceCatalog(;
+    catalog = ReferenceIntensityCatalog(;
         frequencies,
         intensity,
         intrinsic = (mass_1 = [30.0, 36.0], mass_2 = [20.0, 29.0]),
@@ -48,9 +48,8 @@ function _likelihood_model()
         reference_redshift = 0.05,
         reference_distance = luminosity_distance(cosmology, 0.05)
     )
-    return CatalogModel(
+    return CompactBinaryBackground(
         catalog;
-        frequencies = [30.0, 60.0],
         num_redshift_nodes = 6,
         merger_rate = (z, Λ) -> Λ.R₀,
         minimum_redshift = 0.05,
@@ -79,7 +78,7 @@ end
     m = background_moments(model, _Λ, dense)
     components = covariance_components(dense, m)
     @test keys(components) == (:detector, :count, :intensity, :linear, :circular)
-    @test components == covariance_components(dense, background_moments(model, _Λ))
+    @test components == covariance_components(dense, background_moments(model, frequencies, _Λ))
     @test components.detector == covariance(diagonal, m)
     @test sum(components) ≈ covariance(dense, m) rtol = 1.0e-13
 
@@ -99,7 +98,7 @@ end
     @test components.linear ≈ term((overlaps.QQ + overlaps.UU) / 71) rtol = 1.0e-13
     @test components.circular ≈ term((69 / 71) * overlaps.VV) rtol = 1.0e-13
 
-    no_mergers = covariance_components(dense, background_moments(model, merge(_Λ, (; R₀ = 0.0))))
+    no_mergers = covariance_components(dense, background_moments(model, frequencies, merge(_Λ, (; R₀ = 0.0))))
     @test sum(no_mergers) == no_mergers.detector
     @test all(iszero, (no_mergers.count, no_mergers.intensity, no_mergers.linear, no_mergers.circular))
 end
@@ -107,10 +106,10 @@ end
 @testset "three-detector Gaussian likelihoods" begin
     model = _likelihood_model()
     frequencies = [30.0, 60.0]
-    spectrum = spectral_density(model, _Λ)
+    spectrum = spectral_density(model, frequencies, _Λ)
     diagonal = DetectorNoise(_DETECTORS, frequencies; observation_time = 1.0)
     dense = DetectorAndShotNoise(_DETECTORS, frequencies, _sky(0.0); observation_time = 1.0)
-    m = background_moments(model, _Λ)
+    m = background_moments(model, frequencies, _Λ)
     signal = mean_cross_power(diagonal, m)
     @test length(signal) == 6
     @test mean_cross_power(dense, m) ≈ signal
@@ -132,13 +131,13 @@ end
     @test logpdf(distribution(diagonal, m), signal) ≈ expected
     dense_covariance = covariance(dense, m)
     @test !iszero(dense_covariance - Diagonal(diag(dense_covariance)))
-    @test expected > logpdf(distribution(diagonal, background_moments(model, merge(_Λ, (; R₀ = 90.0)))), signal)
+    @test expected > logpdf(distribution(diagonal, background_moments(model, frequencies, merge(_Λ, (; R₀ = 90.0)))), signal)
     weights = amplitude_weights(diagonal, m)
     @test amplitude_estimate(weights, signal) ≈ 1
     @test amplitude_variance(weights, diagonal_covariance) ≈ 1 / sum(signal .^ 2 ./ variance)
     @test_throws MethodError amplitude_weights(dense, m)
 
-    score(Λ) = logpdf(distribution(dense, background_moments(model, Λ)), signal)
+    score(Λ) = logpdf(distribution(dense, background_moments(model, frequencies, Λ)), signal)
     dR0 = ForwardDiff.derivative(r -> score(merge(_Λ, (; R₀ = r))), 40.0)
     @test isfinite(dR0) && !iszero(dR0)
     dH0 = ForwardDiff.derivative(h -> score(merge(_Λ, (; H0 = h))), 70.0)
@@ -146,17 +145,16 @@ end
 
     inspiral = InspiralBackground(
         (z, Λ) -> Λ.R₀;
-        frequencies,
         minimum_redshift = 0.0,
         maximum_redshift = 1.0,
         minimum_component_mass = 10.0,
         maximum_component_mass = 30.0,
         redshift_quadrature_order = 8
     )
-    @test isfinite(logpdf(distribution(diagonal, background_moments(inspiral, _Λ)), signal))
+    @test isfinite(logpdf(distribution(diagonal, background_moments(inspiral, frequencies, _Λ)), signal))
     @test_throws MethodError background_moments(inspiral, _Λ, dense)
     @test background_moments(model, _Λ, diagonal).intensity_second_moment === nothing
-    @test background_moments(inspiral, _Λ).total_merger_rate === nothing
+    @test background_moments(inspiral, frequencies, _Λ).total_merger_rate === nothing
     @test_throws ArgumentError DetectorNoise(Network([:H1]), frequencies; observation_time = 1.0)
 end
 
@@ -166,7 +164,7 @@ end
     Λ = merge(_Λ, (; R₀ = 3.0e6))
     frequencies = [30.0, 60.0]
     dense = DetectorAndShotNoise(_DETECTORS, frequencies, _sky(0.0); observation_time = 1.0)
-    m = background_moments(model, Λ)
+    m = background_moments(model, frequencies, Λ)
     μ = mean_cross_power(dense, m)
     observed = 1.3 .* μ
     components = covariance_components(dense, m)
@@ -176,7 +174,7 @@ end
 end
 
 function _reweighted_model()
-    catalog = ReferenceCatalog(;
+    catalog = ReferenceIntensityCatalog(;
         frequencies = [10.0, 30.0, 60.0, 120.0],
         intensity = hcat(fill(1.0e-46, 4), fill(4.0e-46, 4)),
         intrinsic = (mass_1 = [30.0, 36.0], mass_2 = [20.0, 29.0]),
@@ -187,9 +185,8 @@ function _reweighted_model()
     function log_prob(intrinsic, Λ)
         return [-0.5 * ((intrinsic.mass_1[i] - Λ.μ) / 2.0)^2 for i in 1:2]
     end
-    return CatalogModel(
+    return CompactBinaryBackground(
         catalog;
-        frequencies = [30.0, 60.0],
         num_redshift_nodes = 6,
         merger_rate = (z, Λ) -> Λ.R₀,
         minimum_redshift = 0.05,
@@ -220,7 +217,7 @@ end
 @testset "pair-specific analysis masks" begin
     model = _likelihood_model()
     frequencies = [30.0, 60.0]
-    m = background_moments(model, _Λ)
+    m = background_moments(model, frequencies, _Λ)
     sky = _sky(0.0)
     mask = Bool[1 0; 1 1; 0 1]
     full_diagonal = DetectorNoise(_DETECTORS, frequencies; observation_time = 1.0)
@@ -301,8 +298,8 @@ end
     @test sum(components) ≈ Σ₀ rtol = 1.0e-13
 end
 
-function _projection_catalog(frequencies)
-    reference = ReferenceCatalog(;
+function _projection_catalog()
+    reference = ReferenceIntensityCatalog(;
         frequencies = [10.0, 20.0, 45.0, 65.0, 85.0, 120.0],
         intensity = 1.0e-42 .* [4 2; 2 4; 3 2; 2 1; 1 2; 0.1 1],
         intrinsic = (mass_1 = [30.0, 36.0], mass_2 = [20.0, 29.0]),
@@ -310,8 +307,8 @@ function _projection_catalog(frequencies)
         reference_redshift = 0.05,
         reference_distance = luminosity_distance(FlatLCDM(67.66, 0.3), 0.05)
     )
-    return CatalogModel(
-        reference; frequencies, num_redshift_nodes = 6,
+    return CompactBinaryBackground(
+        reference; num_redshift_nodes = 6,
         merger_rate = (z, Λ) -> Λ.R₀ * (1 + z)^Λ.γ,
         minimum_redshift = 0.05, maximum_redshift = 1.4
     )
@@ -319,7 +316,7 @@ end
 
 @testset "projected shot noise on a pair-specific mask" begin
     frequencies = [30.0, 60.0, 90.0]
-    model = _projection_catalog(frequencies)
+    model = _projection_catalog()
     sky = _sky(0.0)
     mask = Bool[1 0 1; 0 1 1; 1 1 0]
     Λ₀ = merge(_Λ, (; γ = 1.6, Ξ₀ = 1.0, Ξₙ = 2.0))
@@ -376,15 +373,15 @@ end
     @test_throws ArgumentError projected(0)
     @test_throws ArgumentError projected(count(mask) + 1)
     @test_throws ArgumentError projected(1.5)
-    @test_throws ArgumentError background_moments(_projection_catalog(frequencies), Λ, obs)
+    @test_throws ArgumentError background_moments(_projection_catalog(), Λ, obs)
     @test_throws ArgumentError distribution(projected(2), m)
     @test_throws ArgumentError covariance(projected(2), m)
     @test_throws ArgumentError DetectorAndShotNoise(
-        _DETECTORS, [35.0, 65.0, 95.0], sky; observation_time = 1.0, mask,
+        _DETECTORS, [5.0, 65.0, 95.0], sky; observation_time = 1.0, mask,
         shot_noise = ShotNoise.Projected(model, Λ₀; rank = 2)
     )
     @test_throws ArgumentError DetectorAndShotNoise(
-        _DETECTORS, [35.0, 65.0, 95.0], sky; observation_time = 1.0, mask,
+        _DETECTORS, [5.0, 65.0, 95.0], sky; observation_time = 1.0, mask,
         shot_noise = ShotNoise.Fixed(model, Λ₀)
     )
     @test_throws ArgumentError DetectorAndShotNoise(

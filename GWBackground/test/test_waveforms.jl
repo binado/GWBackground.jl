@@ -1,7 +1,7 @@
 using FrequencyDomainWaveforms: IMRPhenomD, IMRPhenomXAS, IMRPhenomXAS_NRTidalv3, TaylorF2, hphc_fd
 using BackgroundCosmology: FlatLCDM
 using GWBackground:
-    ReferenceCatalog, polarization_power, supports_tidal_parameters, waveform_parameters
+    ReferenceIntensityCatalog, polarization_power, supports_tidal_parameters, waveform_parameters
 using Test
 
 const _FREQUENCIES = range(20.0; step = 4.0, length = 16)
@@ -92,7 +92,7 @@ end
         inclination = [1.0], redshift = [0.8],
     )
     proposal_log_prob = [-1.0]
-    catalog = ReferenceCatalog(
+    catalog = ReferenceIntensityCatalog(
         _FREQUENCIES, generator, samples;
         proposal_log_prob, reference_redshift, cosmology = FlatLCDM(67.66, 0.3)
     )

@@ -4,8 +4,7 @@ function _prepare_shot_noise(
     model = strategy.model
     model.weighting isa _UniformContraction ||
         throw(ArgumentError("ShotNoise.Projected requires a catalog with UniformWeights()"))
-    model.frequencies == frequencies ||
-        throw(ArgumentError("ShotNoise.Projected requires the same observed frequencies as its catalog model"))
+    prepared = _prepare_background(model, frequencies; need_gram = Val(true))
     n = length(detector.index)
     r = strategy.rank
     1 <= r <= n || throw(ArgumentError("projection rank must be between 1 and $n, got $r"))
@@ -14,10 +13,10 @@ function _prepare_shot_noise(
     overlap = full.shot.overlaps.connected
     std = sqrt.(detector.variance.diag)
     whitening = inv.(std)
-    gram = _gram(model.weighting, model, nothing)
+    gram = _gram(prepared, nothing)
     cosmo, _, ratio, kernel = _kernel_state(model, strategy.fiducials)
     weights = _second_moment_weights(model, cosmo, kernel, ratio)
-    moment = _second_moment_from_gram(model, gram, weights)
+    moment = _second_moment_from_gram(prepared, gram, weights)
     scratch = _catalog_covariance(full, moment, overlap)
     scratch .*= whitening .* transpose(whitening)
     all(isfinite, scratch) || throw(ArgumentError("fiducial whitened shot covariance must be finite"))
@@ -30,14 +29,14 @@ function _prepare_shot_noise(
     applied = similar(basis)
     for node in eachindex(weights)
         fill!(moment, 0)
-        _add_node_second_moment!(moment, model, gram, node, INCLINATION_RAW_SECOND_MOMENT)
+        _add_node_second_moment!(moment, prepared, gram, node, INCLINATION_RAW_SECOND_MOMENT)
         _catalog_covariance!(scratch, full, moment, overlap)
         scratch .*= whitening .* transpose(whitening)
         mul!(applied, scratch, basis)
         mul!(reshape(view(nodes, :, node), r, r), transpose(basis), applied)
     end
 
-    shot = ProjectedShotNoise(model, basis, nodes, _mean_spectrum_nodes(model), std, sum(log, detector.variance.diag))
+    shot = ProjectedShotNoise(model, basis, nodes, _mean_spectrum_nodes(prepared), std, sum(log, detector.variance.diag))
     return DetectorAndShotNoise(detector, shot)
 end
 
@@ -49,8 +48,8 @@ struct _ProjectedMoments{S <: AbstractVector, M <: Symmetric, R <: Real}
     basis::Matrix{Float64}
 end
 
-_mean_spectrum_nodes(model) = INCLINATION_MEAN .*
-    _node_intensity(model, _mean_intensity(model.weighting, model, nothing))
+_mean_spectrum_nodes(prepared::_PreparedCompactBinaryBackground) =
+    INCLINATION_MEAN .* prepared.node_intensity
 
 function _check_projected_model(shot::ProjectedShotNoise, model)
     model === shot.model || throw(ArgumentError("use the same catalog model that prepared ShotNoise.Projected"))
@@ -62,7 +61,7 @@ function _reduced_shot_covariance(shot::ProjectedShotNoise, weights)
     return Symmetric(reshape(_contract_intensity(shot.nodes, weights), r, r))
 end
 
-function _evaluate(model::AbstractBackgroundModel, Λ, obs::DetectorAndShotNoise{<:ProjectedShotNoise}; strict = true)
+function _evaluate(model::AbstractBackground, Λ, obs::DetectorAndShotNoise{<:ProjectedShotNoise}; strict = true)
     shot = obs.shot
     _check_projected_model(shot, model)
 

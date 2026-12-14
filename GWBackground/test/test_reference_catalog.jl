@@ -4,10 +4,10 @@ using BackgroundCosmology: E, FlatLCDM, FlatWCDM, hubble_distance, luminosity_di
 using GWDistributions: JULIAN_YEAR_SEC, OrderedUniformSourceMassPair
 using GWBackground:
     GWBackground,
-    CatalogModel,
+    CompactBinaryBackground,
     Reweighting,
     UniformWeights,
-    ReferenceCatalog,
+    ReferenceIntensityCatalog,
     background_moments,
     phinney_kernel,
     propagation_distance_ratio,
@@ -24,7 +24,7 @@ const _COSMOLOGY = FlatLCDM(67.66, 0.3)
 function _catalog(first, second)
     frequencies = [10.0, 20.0, 40.0, 80.0, 160.0]
     intensity = hcat(first, second)
-    return ReferenceCatalog(;
+    return ReferenceIntensityCatalog(;
         frequencies,
         intensity,
         intrinsic = (
@@ -39,10 +39,11 @@ end
 
 _rate(z, Λ) = Λ.R₀
 
+const _FREQS = [20.0, 40.0, 80.0]
+
 function _model(catalog; weighting = UniformWeights())
-    return CatalogModel(
+    return CompactBinaryBackground(
         catalog;
-        frequencies = [20.0, 40.0, 80.0],
         num_redshift_nodes = 8,
         merger_rate = _rate,
         minimum_redshift = 0.1,
@@ -59,38 +60,30 @@ const _Λ = (; H0 = 67.66, Ωm = 0.3, R₀ = 100.0)
         (f -> 4.0e-46 * f^(-7 / 3)).([10.0, 20.0, 40.0, 80.0, 160.0])
     )
     matched = _model(catalog)
-    spectrum = spectral_density(matched, _Λ)
-    moment = intensity_second_moment(matched, _Λ)
+    spectrum = spectral_density(matched, _FREQS, _Λ)
+    moment = intensity_second_moment(matched, _FREQS, _Λ)
     @test importance_relative_ess(matched, _Λ) ≈ 1.0
     @test all(spectrum .> 0)
     @test moment ≈ transpose(moment)
     @test total_merger_rate(matched, _Λ) > 0
     louder = merge(_Λ, (; R₀ = 200.0))
-    @test spectral_density(matched, louder) ≈ 2 .* spectrum
+    @test spectral_density(matched, _FREQS, louder) ≈ 2 .* spectrum
     @test total_merger_rate(matched, louder) ≈ 2 * total_merger_rate(matched, _Λ)
     farther = merge(_Λ, (; H0 = 2 * _Λ.H0))
-    @test spectral_density(matched, farther) ≈ spectrum ./ 2
+    @test spectral_density(matched, _FREQS, farther) ≈ spectrum ./ 2
     # Ξ(0) = 1 for any Ξ₀; a nonzero Ξₙ moves Ξ away from one across the window.
     modified = merge(_Λ, (; Ξ₀ = 2.0, Ξₙ = 1.0))
-    @test all(spectral_density(matched, modified) .< spectrum)
-    @test_throws ArgumentError CatalogModel(
+    @test all(spectral_density(matched, _FREQS, modified) .< spectrum)
+    @test_throws ArgumentError CompactBinaryBackground(
         catalog;
-        frequencies = [20.0, 40.0],
         num_redshift_nodes = 4,
         merger_rate = _rate,
         minimum_redshift = 0.0,
         maximum_redshift = 1.0
     )
     # Observed frequency below catalog minimum throws, as do duplicate/1-element reference frequencies.
-    @test_throws ArgumentError CatalogModel(
-        catalog;
-        frequencies = [5.0, 20.0],
-        num_redshift_nodes = 4,
-        merger_rate = _rate,
-        minimum_redshift = 0.1,
-        maximum_redshift = 1.0
-    )
-    @test_throws ArgumentError ReferenceCatalog(;
+    @test_throws ArgumentError spectral_density(matched, [5.0, 20.0], _Λ)
+    @test_throws ArgumentError ReferenceIntensityCatalog(;
         frequencies = [10.0],
         intensity = fill(1.0e-46, 1, 1),
         intrinsic = (mass_1 = [1.4],),
@@ -98,7 +91,7 @@ const _Λ = (; H0 = 67.66, Ωm = 0.3, R₀ = 100.0)
         reference_redshift = 0.1,
         reference_distance = 100.0
     )
-    @test_throws ArgumentError ReferenceCatalog(;
+    @test_throws ArgumentError ReferenceIntensityCatalog(;
         frequencies = [10.0, 10.0],
         intensity = fill(1.0e-46, 2, 1),
         intrinsic = (mass_1 = [1.4],),
@@ -108,45 +101,42 @@ const _Λ = (; H0 = 67.66, Ωm = 0.3, R₀ = 100.0)
     )
     @test relative_ess([-Inf, -Inf]) == 0.0
 
-    wcdm_model = CatalogModel(
+    wcdm_model = CompactBinaryBackground(
         catalog;
-        frequencies = [20.0, 40.0, 80.0],
         num_redshift_nodes = 8,
         merger_rate = _rate,
         minimum_redshift = 0.1,
         maximum_redshift = 2.0,
         cosmology = FlatWCDM
     )
-    @test spectral_density(wcdm_model, merge(_Λ, (; w0 = -0.8))) ≉ spectrum
+    @test spectral_density(wcdm_model, _FREQS, merge(_Λ, (; w0 = -0.8))) ≉ spectrum
 
     # A callable reparametrises the cosmology; a type is built from `Λ` without dynamic
     # dispatch, and a callable that does not return a cosmology is rejected.
-    reduced = CatalogModel(
+    reduced = CompactBinaryBackground(
         catalog;
-        frequencies = [20.0, 40.0, 80.0],
         num_redshift_nodes = 8,
         merger_rate = _rate,
         minimum_redshift = 0.1,
         maximum_redshift = 2.0,
         cosmology = Λ -> FlatLCDM(100 * Λ.h, Λ.Ωm)
     )
-    @test spectral_density(reduced, (; h = _Λ.H0 / 100, Ωm = _Λ.Ωm, R₀ = _Λ.R₀)) ≈ spectrum
-    @inferred spectral_density(matched, _Λ)
-    not_a_cosmology = CatalogModel(
+    @test spectral_density(reduced, _FREQS, (; h = _Λ.H0 / 100, Ωm = _Λ.Ωm, R₀ = _Λ.R₀)) ≈ spectrum
+    @inferred spectral_density(matched, _FREQS, _Λ)
+    not_a_cosmology = CompactBinaryBackground(
         catalog;
-        frequencies = [20.0, 40.0],
         num_redshift_nodes = 4,
         merger_rate = _rate,
         minimum_redshift = 0.1,
         maximum_redshift = 1.0,
         cosmology = Λ -> Λ.H0
     )
-    @test_throws TypeError spectral_density(not_a_cosmology, _Λ)
+    @test_throws TypeError spectral_density(not_a_cosmology, [20.0, 40.0], _Λ)
 
-    # Differentiating intensity_second_moment w.r.t. R₀ or H0 when target_matches_proposal = true.
+    # Differentiating intensity_second_moment w.r.t. R₀ or H0.
     dR0 = ForwardDiff.derivative(
         r -> intensity_second_moment(
-            matched, merge(
+            matched, _FREQS, merge(
                 _Λ, (;
                     R₀ = r,
                 )
@@ -156,7 +146,7 @@ const _Λ = (; H0 = 67.66, Ωm = 0.3, R₀ = 100.0)
     @test isfinite(dR0) && !iszero(dR0)
     dH0 = ForwardDiff.derivative(
         h -> intensity_second_moment(
-            matched, merge(
+            matched, _FREQS, merge(
                 _Λ, (;
                     H0 = h,
                 )
@@ -178,7 +168,7 @@ end
         )
             for i in 1:2
     ]
-    catalog = ReferenceCatalog(;
+    catalog = ReferenceIntensityCatalog(;
         frequencies = [10.0, 20.0, 40.0, 80.0, 160.0],
         intensity = hcat(fill(1.0e-48, 5), fill(3.0e-48, 5)),
         intrinsic = masses,
@@ -198,7 +188,7 @@ end
     end
     shifted = _model(catalog; weighting = Reweighting(log_prob))
     @test importance_relative_ess(shifted, _Λ) ≈ 0.5
-    @test spectral_density(shifted, _Λ) ≉ spectral_density(_model(catalog), _Λ)
+    @test spectral_density(shifted, _FREQS, _Λ) ≉ spectral_density(_model(catalog), _FREQS, _Λ)
 end
 
 @testset "parameter-dependent importance weights are differentiable" begin
@@ -213,23 +203,23 @@ end
         ]
     end
     model = _model(catalog; weighting = Reweighting(log_prob))
-    spectrum_at(μ) = spectral_density(model, merge(_Λ, (; μ)))[2]
+    spectrum_at(μ) = spectral_density(model, _FREQS, merge(_Λ, (; μ)))[2]
     μ0 = 1.7
     gradient = ForwardDiff.derivative(spectrum_at, μ0)
     step = 1.0e-5
     finite = (spectrum_at(μ0 + step) - spectrum_at(μ0 - step)) / (2 * step)
     @test isfinite(gradient)
     @test gradient ≈ finite rtol = 1.0e-4
-    moment_at(μ) = intensity_second_moment(model, merge(_Λ, (; μ)))[1, 2]
+    moment_at(μ) = intensity_second_moment(model, _FREQS, merge(_Λ, (; μ)))[1, 2]
     moment_gradient = ForwardDiff.derivative(moment_at, μ0)
     moment_finite = (moment_at(μ0 + step) - moment_at(μ0 - step)) / (2 * step)
     @test moment_gradient ≈ moment_finite rtol = 1.0e-4
 end
 
-@testset "ReferenceCatalog generates face-on intensity" begin
+@testset "ReferenceIntensityCatalog generates face-on intensity" begin
     frequencies = range(20.0; step = 10.0, length = 8)
     samples = (mass_1 = [30.0, 36.0], mass_2 = [25.0, 29.0], phase = [0.0, 0.1])
-    catalog = ReferenceCatalog(
+    catalog = ReferenceIntensityCatalog(
         frequencies, TaylorF2(), samples;
         proposal_log_prob = zeros(2),
         reference_redshift = 0.2,
@@ -247,45 +237,38 @@ end
     @test_throws ArgumentError _catalog([flat[1:4]; NaN], flat)
     @test_throws ArgumentError _catalog([flat[1:4]; -1.0], flat)
     # The positional constructor validates too, so it cannot bypass the checks.
-    @test_throws ArgumentError ReferenceCatalog(
+    @test_throws ArgumentError ReferenceIntensityCatalog(
         [10.0, 5.0], ones(2, 1), (; m = [1.0]), zeros(1), 0.1, 100.0
     )
     # Observed band above the catalog band.
-    @test_throws ArgumentError CatalogModel(
-        catalog; frequencies = [20.0, 320.0], num_redshift_nodes = 4,
-        merger_rate = _rate, minimum_redshift = 0.1, maximum_redshift = 1.0
-    )
+    @test_throws ArgumentError spectral_density(_model(catalog), [20.0, 320.0], _Λ)
     # A wrong-length or NaN target density is an error, not a silent broadcast.
     @test_throws DimensionMismatch spectral_density(
-        _model(catalog; weighting = Reweighting((x, Λ) -> zeros(3))), _Λ
+        _model(catalog; weighting = Reweighting((x, Λ) -> zeros(3))), _FREQS, _Λ
     )
     @test_throws ArgumentError spectral_density(
-        _model(catalog; weighting = Reweighting((x, Λ) -> [NaN, 0.0])), _Λ
+        _model(catalog; weighting = Reweighting((x, Λ) -> [NaN, 0.0])), _FREQS, _Λ
     )
     @test_throws ArgumentError relative_ess([0.0, NaN])
     @test isnan(relative_ess([0.0, NaN]; strict = false))
     @test_throws ArgumentError relative_ess([0.0, Inf])
     # The rate is a scalar per redshift; a vector-valued callable is caught.
-    bad_rate = CatalogModel(
-        catalog; frequencies = [20.0, 40.0], num_redshift_nodes = 4,
+    bad_rate = CompactBinaryBackground(
+        catalog; num_redshift_nodes = 4,
         merger_rate = (z, Λ) -> [1.0], minimum_redshift = 0.1, maximum_redshift = 1.0
     )
-    @test_throws TypeError spectral_density(bad_rate, _Λ)
+    @test_throws TypeError spectral_density(bad_rate, [20.0, 40.0], _Λ)
 end
 
-@testset "Unweighted CatalogModel caches the contraction" begin
+@testset "Unweighted CompactBinaryBackground caches the contraction" begin
     catalog = _catalog(fill(1.0e-46, 5), 2.0e-46 .* [1.0, 0.9, 0.7, 0.4, 0.1])
     plain = _model(catalog)
-    cached = _model(catalog; weighting = UniformWeights(; cache_second_moment = true))
     zero_weights = _model(catalog; weighting = Reweighting((x, Λ) -> zeros(2)))
     @test plain.weighting.mean_intensity isa Vector{Float64}
-    @test plain.weighting.gram === nothing
-    @test cached.weighting.gram isa Matrix{Float64}
     @test zero_weights.weighting isa Reweighting
     # Uniform weights and an explicit zero log-weight reweighting agree exactly.
-    @test spectral_density(plain, _Λ) ≈ spectral_density(zero_weights, _Λ) rtol = 1.0e-13
-    @test intensity_second_moment(plain, _Λ) ≈ intensity_second_moment(zero_weights, _Λ) rtol = 1.0e-12
-    @test intensity_second_moment(cached, _Λ) == intensity_second_moment(plain, _Λ)
+    @test spectral_density(plain, _FREQS, _Λ) ≈ spectral_density(zero_weights, _FREQS, _Λ) rtol = 1.0e-13
+    @test intensity_second_moment(plain, _FREQS, _Λ) ≈ intensity_second_moment(zero_weights, _FREQS, _Λ) rtol = 1.0e-12
     @test importance_relative_ess(plain, _Λ) == 1.0
     @test importance_relative_ess(zero_weights, _Λ) ≈ 1.0
 end
@@ -333,8 +316,8 @@ end
     @test Base.get_extension(GWBackground, :GWBackgroundForwardDiffExt) !== nothing
     catalog = _catalog(fill(1.0e-46, 5), fill(2.0e-46, 5))
     model = _model(catalog)
-    m = background_moments(model, _Λ)
-    @test m.spectral_density ≈ spectral_density(model, _Λ)
-    @test m.intensity_second_moment ≈ intensity_second_moment(model, _Λ)
+    m = background_moments(model, _FREQS, _Λ)
+    @test m.spectral_density ≈ spectral_density(model, _FREQS, _Λ)
+    @test m.intensity_second_moment ≈ intensity_second_moment(model, _FREQS, _Λ)
     @test m.total_merger_rate ≈ total_merger_rate(model, _Λ)
 end

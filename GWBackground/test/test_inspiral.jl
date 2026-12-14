@@ -108,7 +108,6 @@ end
     end
     background = InspiralBackground(
         (z, Λ) -> Λ.R₀;
-        frequencies,
         minimum_redshift = 0.0,
         maximum_redshift = 2.0,
         minimum_component_mass = _MMIN,
@@ -116,10 +115,10 @@ end
         redshift_quadrature_order = 8
     )
     Λ = (; H0 = 67.66, Ωm = 0.3, R₀ = 30.0)
-    spectrum = spectral_density(background, Λ)
+    spectrum = spectral_density(background, frequencies, Λ)
     @test all(spectrum .> 0)
-    @test spectral_density(background, merge(Λ, (; R₀ = 60.0))) ≈ 2 .* spectrum
-    @test spectral_density(background, merge(Λ, (; H0 = 2 * Λ.H0))) ≈
+    @test spectral_density(background, frequencies, merge(Λ, (; R₀ = 60.0))) ≈ 2 .* spectrum
+    @test spectral_density(background, frequencies, merge(Λ, (; H0 = 2 * Λ.H0))) ≈
         spectrum ./ 2
     coefficient = let
         gigaparsec = 1000 * MEGAPARSEC
@@ -144,7 +143,6 @@ end
 
     wcdm_bg = InspiralBackground(
         (z, Λ) -> Λ.R₀;
-        frequencies,
         minimum_redshift = 0.0,
         maximum_redshift = 2.0,
         minimum_component_mass = _MMIN,
@@ -152,12 +150,11 @@ end
         redshift_quadrature_order = 8,
         cosmology = FlatWCDM
     )
-    @test spectral_density(wcdm_bg, merge(Λ, (; w0 = -0.8))) ≉ spectrum
+    @test spectral_density(wcdm_bg, frequencies, merge(Λ, (; w0 = -0.8))) ≉ spectrum
 
     # The Hubble constant comes from the cosmology, so a reparametrised one needs no `Λ.H0`.
     reduced_bg = InspiralBackground(
         (z, Λ) -> Λ.R₀;
-        frequencies,
         minimum_redshift = 0.0,
         maximum_redshift = 2.0,
         minimum_component_mass = _MMIN,
@@ -165,20 +162,12 @@ end
         redshift_quadrature_order = 8,
         cosmology = Λ -> FlatLCDM(100 * Λ.h, Λ.Ωm)
     )
-    @test spectral_density(reduced_bg, (; h = Λ.H0 / 100, Ωm = Λ.Ωm, R₀ = Λ.R₀)) ≈ spectrum
-    @inferred spectral_density(background, Λ)
+    @test spectral_density(reduced_bg, frequencies, (; h = Λ.H0 / 100, Ωm = Λ.Ωm, R₀ = Λ.R₀)) ≈ spectrum
+    @inferred spectral_density(background, frequencies, Λ)
 
+    @test_throws ArgumentError spectral_density(background, Float64[], Λ)
     @test_throws ArgumentError InspiralBackground(
         (z, Λ) -> Λ.R₀;
-        frequencies = Float64[],
-        minimum_redshift = 0.0,
-        maximum_redshift = 1.0,
-        minimum_component_mass = 10.0,
-        maximum_component_mass = 30.0
-    )
-    @test_throws ArgumentError InspiralBackground(
-        (z, Λ) -> Λ.R₀;
-        frequencies,
         minimum_redshift = 0.0,
         maximum_redshift = 1.0,
         minimum_component_mass = -1.0,

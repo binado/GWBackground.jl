@@ -125,26 +125,28 @@ function uniform_prior_mass_moments(
 end
 
 """
-    InspiralBackground(merger_rate; frequencies, minimum_redshift, maximum_redshift,
+    InspiralBackground(merger_rate; minimum_redshift, maximum_redshift,
         minimum_component_mass, maximum_component_mass, alpha=ISCO_ALPHA,
         redshift_quadrature_order=64, cosmology=FlatLCDM)
 
-Closed-form inspiral spectrum for a uniform ordered component-mass population on
-`frequencies`. `merger_rate(z, Λ)` returns the source-frame rate density at one redshift,
-in Gpc⁻³ yr⁻¹. `cosmology(Λ)` returns the cosmology, as for [`CatalogModel`](@ref).
+Closed-form inspiral spectrum for a uniform ordered component-mass population,
+independent of any observed frequency grid.
+`merger_rate(z, Λ)` returns the source-frame rate density at one redshift,
+in Gpc⁻³ yr⁻¹. `cosmology(Λ)` returns the cosmology, as for
+[`CompactBinaryBackground`](@ref).
 """
-struct InspiralBackground{K, F} <: AbstractBackgroundModel
+struct InspiralBackground{K, F} <: AbstractBackground
     merger_rate::F
     cosmology::K
-    frequencies::Vector{Float64}
     redshift::Vector{Float64}
     redshift_weights::Vector{Float64}
-    moments::Matrix{Float64}
+    minimum_component_mass::Float64
+    maximum_component_mass::Float64
+    alpha::Float64
 end
 
 function InspiralBackground(
         merger_rate;
-        frequencies::AbstractVector{<:Real},
         minimum_redshift::Real,
         maximum_redshift::Real,
         minimum_component_mass::Real,
@@ -153,9 +155,6 @@ function InspiralBackground(
         redshift_quadrature_order::Integer = 64,
         cosmology = FlatLCDM
     )
-    freq_vec = Float64.(collect(frequencies))
-    !isempty(freq_vec) && all(>(0), freq_vec) ||
-        throw(ArgumentError("frequencies must be non-empty and positive"))
     minimum_component_mass >= 0 ||
         throw(ArgumentError("minimum_component_mass must be non-negative"))
     maximum_component_mass > minimum_component_mass ||
@@ -164,37 +163,70 @@ function InspiralBackground(
     redshift, weights = _redshift_quadrature(
         minimum_redshift, maximum_redshift, redshift_quadrature_order
     )
-    cutoff = [
-        alpha / (frequency * (1 + z) * SOLAR_MASS_IN_SECONDS)
-            for frequency in freq_vec, z in redshift
-    ]
-    moments = Float64.(
-        uniform_cumulative_mass_moment(
-            cutoff; minimum_component_mass, maximum_component_mass
-        )
-    )
     cosmology_map = _cosmology_map(cosmology)
     return InspiralBackground{typeof(cosmology_map), typeof(merger_rate)}(
-        merger_rate, cosmology_map, freq_vec, redshift, weights, moments
+        merger_rate,
+        cosmology_map,
+        redshift,
+        weights,
+        Float64(minimum_component_mass),
+        Float64(maximum_component_mass),
+        Float64(alpha)
     )
 end
 
-"""
-    spectral_density(model::InspiralBackground, Λ) -> Vector
+struct _PreparedInspiralBackground{B <: InspiralBackground}
+    background::B
+    frequencies::Vector{Float64}
+    moments::Matrix{Float64}
+    f_factor::Vector{Float64}
+end
 
-One-sided strain spectral density in Hz⁻¹,
-
-`S_h(f) = C_astro / H0_si * f^(-7/3) * Σ_a w_a R(z_a) / (E(z_a) (1+z_a)^(4/3)) * C(U_fa)`.
-"""
-function spectral_density(model::InspiralBackground, Λ::NamedTuple)
-    cosmo = _cosmology(model, Λ)
-    rate = _merger_rate(model, Λ)
-    integrand = [
-        model.redshift_weights[node] * rate[node] /
-            (E(cosmo, model.redshift[node]) * (1 + model.redshift[node])^(4 / 3))
-            for node in eachindex(model.redshift)
+function _prepare_background(bg::InspiralBackground, frequencies::AbstractVector{<:Real})
+    freq_vec = Float64.(collect(frequencies))
+    !isempty(freq_vec) && all(>(0), freq_vec) ||
+        throw(ArgumentError("frequencies must be non-empty and positive"))
+    cutoff = [
+        bg.alpha / (frequency * (1 + z) * SOLAR_MASS_IN_SECONDS)
+            for frequency in freq_vec, z in bg.redshift
     ]
-    contracted = model.moments * integrand
+    moments = Float64.(
+        uniform_cumulative_mass_moment(
+            cutoff;
+            minimum_component_mass = bg.minimum_component_mass,
+            maximum_component_mass = bg.maximum_component_mass
+        )
+    )
+    f_factor = freq_vec .^ (-7 / 3)
+    return _PreparedInspiralBackground(bg, freq_vec, moments, f_factor)
+end
+
+function spectral_density(prepared::_PreparedInspiralBackground, Λ::NamedTuple)
+    bg = prepared.background
+    cosmo = _cosmology(bg, Λ)
+    rate = _merger_rate(bg, Λ)
+    integrand = [
+        bg.redshift_weights[node] * rate[node] /
+            (E(cosmo, bg.redshift[node]) * (1 + bg.redshift[node])^(4 / 3))
+            for node in eachindex(bg.redshift)
+    ]
+    contracted = prepared.moments * integrand
     coefficient = _ASTROPHYSICAL_STRAIN_COEFFICIENT / hubble_constant_si(H0(cosmo))
-    return coefficient .* model.frequencies .^ (-7 / 3) .* contracted
+    return coefficient .* prepared.f_factor .* contracted
+end
+
+function spectral_density(bg::InspiralBackground, frequencies::AbstractVector{<:Real})
+    prepared = _prepare_background(bg, frequencies)
+    return Λ -> spectral_density(prepared, Λ)
+end
+
+function spectral_density(
+        bg::InspiralBackground, frequencies::AbstractVector{<:Real}, Λ::NamedTuple
+    )
+    return spectral_density(_prepare_background(bg, frequencies), Λ)
+end
+
+function background_moments(bg::InspiralBackground, frequencies::AbstractVector{<:Real})
+    spec = spectral_density(bg, frequencies)
+    return Λ -> BackgroundMoments(spec(Λ), nothing, nothing)
 end
