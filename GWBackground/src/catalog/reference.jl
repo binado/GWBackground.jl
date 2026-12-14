@@ -280,6 +280,7 @@ Build the catalog at the lower edge of the window to include it.
 struct CatalogModel{K, S <: NamedTuple, R, W <: AbstractWeighting} <:
     AbstractBackgroundModel
     intensity::Matrix{Float64}
+    frequencies::Vector{Float64}
     intrinsic::S
     proposal_log_prob::Vector{Float64}
     interp_index::Matrix{Int}
@@ -292,7 +293,7 @@ struct CatalogModel{K, S <: NamedTuple, R, W <: AbstractWeighting} <:
     cosmology::K
     weighting::W
     function CatalogModel(
-            intensity::Matrix{Float64}, intrinsic::S, proposal_log_prob::Vector{Float64},
+            intensity::Matrix{Float64}, frequencies::Vector{Float64}, intrinsic::S, proposal_log_prob::Vector{Float64},
             interp_index::Matrix{Int}, interp_fraction::Matrix{Float64},
             amplitude::Vector{Float64}, redshift::Vector{Float64},
             redshift_weights::Vector{Float64}, reference_distance::Float64,
@@ -300,6 +301,8 @@ struct CatalogModel{K, S <: NamedTuple, R, W <: AbstractWeighting} <:
         ) where {K, S <: NamedTuple, R}
         nsource = size(intensity, 2)
         nfreq, nnode = size(interp_index)
+        length(frequencies) == nfreq ||
+            throw(DimensionMismatch("frequencies must match the interpolation grid"))
         length(proposal_log_prob) == nsource || throw(
             DimensionMismatch(
                 "proposal_log_prob has $(length(proposal_log_prob)) entries for $nsource catalog draws"
@@ -320,7 +323,7 @@ struct CatalogModel{K, S <: NamedTuple, R, W <: AbstractWeighting} <:
             throw(ArgumentError("reference_distance must be positive"))
         resolved = _resolve(weighting, intensity)
         return new{K, S, R, typeof(resolved)}(
-            intensity, intrinsic, proposal_log_prob, interp_index, interp_fraction,
+            intensity, frequencies, intrinsic, proposal_log_prob, interp_index, interp_fraction,
             amplitude, redshift, redshift_weights, reference_distance, merger_rate,
             cosmology, resolved
         )
@@ -364,6 +367,7 @@ function CatalogModel(
     interp_index, interp_fraction = _precompute_log_interp(query, log_ref)
     return CatalogModel(
         catalog.intensity,
+        observed,
         catalog.intrinsic,
         catalog.proposal_log_prob,
         interp_index,
@@ -462,43 +466,57 @@ function _node_intensity(model::CatalogModel, mean_intensity)
     return out
 end
 
-function _second_moment_from_weights(
+function _second_moment_weights(
         model::CatalogModel,
         cosmo::AbstractCosmology,
         kernel::AbstractVector{<:Real},
-        ratio::AbstractVector{<:Real},
-        weights
+        ratio::AbstractVector{<:Real}
     )
-    gram = _gram(model.weighting, model, weights)
-    nfreq, nnode = size(model.interp_index)
     gw_distance = ratio .* [luminosity_distance(cosmo, z) for z in model.redshift]
     distance_factor = @. (model.reference_distance / gw_distance)^2
-    variance_kernel = kernel .* distance_factor
-    T = promote_type(eltype(gram), eltype(variance_kernel))
-    moment = zeros(T, nfreq, nfreq)
-    @inbounds for node in 1:nnode
-        coeff = variance_kernel[node] * model.amplitude[node]^2
-        for b2 in 1:nfreq
-            j = model.interp_index[b2, node]
-            j == 0 && continue
-            f2 = model.interp_fraction[b2, node]
-            w2_0 = 1 - f2
-            w2_1 = f2
-            for b1 in 1:b2
-                i = model.interp_index[b1, node]
-                i == 0 && continue
-                f1 = model.interp_fraction[b1, node]
-                w1_0 = 1 - f1
-                w1_1 = f1
-                val = w1_0 * (w2_0 * gram[i, j] + w2_1 * gram[i, j + 1]) +
-                    w1_1 * (w2_0 * gram[i + 1, j] + w2_1 * gram[i + 1, j + 1])
-                contrib = coeff * val
-                moment[b1, b2] += contrib
-                if b1 != b2
-                    moment[b2, b1] += contrib
-                end
+    return kernel .* distance_factor
+end
+
+# Add an interpolated node Gram, including the node's squared amplitude.
+function _add_node_second_moment!(moment, model::CatalogModel, gram, node, weight)
+    nfreq = size(model.interp_index, 1)
+    coeff = weight * model.amplitude[node]^2
+    @inbounds for b2 in 1:nfreq
+        j = model.interp_index[b2, node]
+        j == 0 && continue
+        f2 = model.interp_fraction[b2, node]
+        w2_0 = 1 - f2
+        w2_1 = f2
+        for b1 in 1:b2
+            i = model.interp_index[b1, node]
+            i == 0 && continue
+            f1 = model.interp_fraction[b1, node]
+            w1_0 = 1 - f1
+            w1_1 = f1
+            val = w1_0 * (w2_0 * gram[i, j] + w2_1 * gram[i, j + 1]) +
+                w1_1 * (w2_0 * gram[i + 1, j] + w2_1 * gram[i + 1, j + 1])
+            contrib = coeff * val
+            moment[b1, b2] += contrib
+            if b1 != b2
+                moment[b2, b1] += contrib
             end
         end
+    end
+    return moment
+end
+
+function _second_moment_from_weights(model::CatalogModel, cosmo, kernel, ratio, weights)
+    gram = _gram(model.weighting, model, weights)
+    variance_kernel = _second_moment_weights(model, cosmo, kernel, ratio)
+    return _second_moment_from_gram(model, gram, variance_kernel)
+end
+
+function _second_moment_from_gram(model::CatalogModel, gram, variance_kernel)
+    nfreq, nnode = size(model.interp_index)
+    T = promote_type(eltype(gram), eltype(variance_kernel))
+    moment = zeros(T, nfreq, nfreq)
+    for node in 1:nnode
+        _add_node_second_moment!(moment, model, gram, node, variance_kernel[node])
     end
     return INCLINATION_RAW_SECOND_MOMENT .* moment
 end

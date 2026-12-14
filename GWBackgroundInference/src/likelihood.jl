@@ -83,6 +83,45 @@ The `(npair, nfreq)` matrix of entries counted in the data vector of `obs`.
 """
 analysis_mask(obs::DetectorNoise) = copy(obs.counted)
 
+"""Preparation strategies for catalog shot noise in a detector-pair observation."""
+module ShotNoise
+
+    using GWBackground: CatalogModel
+
+    """Evaluate the full population-dependent shot covariance at every proposal."""
+    struct Full end
+
+    """
+        Fixed(model, fiducials)
+
+    Evaluate and factorize the detector-plus-shot covariance at `fiducials`.
+    The mean continues to vary with the population.
+    """
+    struct Fixed{M <: CatalogModel, P <: NamedTuple}
+        model::M
+        fiducials::P
+    end
+
+    """
+        Projected(model, fiducials; rank = 40)
+
+    Project the population-dependent covariance onto the leading `rank` modes of
+    the detector-whitened shot covariance at `fiducials`. Use the same uniformly
+    weighted catalog model and observed frequency grid throughout inference.
+    """
+    struct Projected{M <: CatalogModel, P <: NamedTuple}
+        model::M
+        fiducials::P
+        rank::Int
+    end
+
+    function Projected(model, fiducials; rank = 40)
+        rank isa Integer || throw(ArgumentError("projection rank must be an integer"))
+        return Projected(model, fiducials, Int(rank))
+    end
+
+end
+
 """Observation duration in seconds and Stokes overlaps for population-dependent shot noise."""
 struct PopulationDependentShotNoise
     duration::Float64
@@ -98,23 +137,40 @@ struct FixedShotNoise{T <: Real, P <: PDMat{T}}
     shot_diagonal::Vector{T}
 end
 
+struct ProjectedShotNoise{M <: CatalogModel}
+    model::M
+    basis::Matrix{Float64}
+    nodes::Matrix{Float64}
+    mean_nodes::Matrix{Float64}
+    detector_std::Vector{Float64}
+    detector_logdet::Float64
+end
+
 """
-    DetectorAndShotNoise(network, frequencies, sky; observation_time, mask = nothing)
+    DetectorAndShotNoise(network, frequencies, sky; observation_time, mask = nothing,
+        shot_noise = ShotNoise.Full())
 
 Detector noise and finite-catalog covariance for isotropically oriented quadrupoles.
 The connected overlap is `Γᴵᴵ + (Γᵠᵠ + Γᵁᵁ)/71 + (69/71)Γⱽⱽ`.
+`shot_noise` selects full, fixed, or projected shot covariance.
 `mask` selects the counted entries as for [`DetectorNoise`](@ref).
 Observation time is in Julian years.
 """
-struct DetectorAndShotNoise{S <: Union{PopulationDependentShotNoise, FixedShotNoise}} <: AbstractNoiseModel
+struct DetectorAndShotNoise{S <: Union{PopulationDependentShotNoise, FixedShotNoise, ProjectedShotNoise}} <: AbstractNoiseModel
     detector::DetectorNoise
     shot::S
 end
 
 function DetectorAndShotNoise(
-        network::Network, frequencies, sky::SkySample; observation_time::Real, mask = nothing
+        network::Network, frequencies, sky::SkySample;
+        observation_time::Real, mask = nothing, shot_noise = ShotNoise.Full()
     )
+    frequencies = Float64.(collect(frequencies))
     detector = DetectorNoise(network, frequencies; observation_time, mask)
+    return _prepare_shot_noise(shot_noise, detector, network, frequencies, sky, observation_time)
+end
+
+function _prepare_shot_noise(::ShotNoise.Full, detector, network, frequencies, sky, observation_time)
     stokes = stokes_overlap_reduction_functions(network, frequencies, sky)
     # Reuse the four sky integrals for the three physical terms and their sum.
     intensity, linear, connected, circular = stokes.II, stokes.QQ, stokes.UU, stokes.VV
@@ -123,6 +179,13 @@ function DetectorAndShotNoise(
     @. connected = intensity + linear + circular
     shot = PopulationDependentShotNoise(year_to_second(observation_time), (; connected, intensity, linear, circular))
     return DetectorAndShotNoise(detector, shot)
+end
+
+function _prepare_shot_noise(strategy::ShotNoise.Fixed, detector, network, frequencies, sky, observation_time)
+    strategy.model.frequencies == frequencies ||
+        throw(ArgumentError("ShotNoise.Fixed requires the same observed frequencies as its catalog model"))
+    full = _prepare_shot_noise(ShotNoise.Full(), detector, network, frequencies, sky, observation_time)
+    return fix_shot_noise(full, strategy.model, strategy.fiducials)
 end
 
 observation_vector(obs::DetectorAndShotNoise, data::AbstractMatrix{<:Real}) =
@@ -139,23 +202,27 @@ _evaluate(model::CatalogModel, Λ, ::DetectorAndShotNoise{PopulationDependentSho
 _evaluate(model::AbstractBackgroundModel, Λ, obs::DetectorAndShotNoise{<:FixedShotNoise}; strict = true) =
     _evaluate(model, Λ, obs.detector; strict)
 
-"""Evaluate only the moments needed by the observation, skipping the second moment for detector-only and fixed noise."""
+"""Evaluate only the moments needed by the observation, using reduced shot covariance for projected noise."""
 GWBackground.background_moments(model::AbstractBackgroundModel, Λ::NamedTuple, obs::AbstractNoiseModel) =
     first(_evaluate(model, Λ, obs))
 
+_finite_moments(m::BackgroundMoments) = all(isfinite, m.spectral_density) &&
+    (isnothing(m.intensity_second_moment) || all(isfinite, m.intensity_second_moment))
+
 """Expected cross powers `γ_ab(f) S_h(f)` ordered by detector pair, then frequency."""
-function mean_cross_power(obs::DetectorNoise, m::BackgroundMoments)
-    length(m.spectral_density) == size(obs.overlap, 2) ||
-        throw(DimensionMismatch("spectral density must match the observation frequency grid"))
-    return vec(transpose(obs.overlap) .* m.spectral_density)[obs.index]
-end
+mean_cross_power(obs::DetectorNoise, m::BackgroundMoments) = _mean_cross_power(obs, m.spectral_density)
 mean_cross_power(obs::DetectorAndShotNoise, m::BackgroundMoments) = mean_cross_power(obs.detector, m)
+
+function _mean_cross_power(obs::DetectorNoise, spectrum)
+    length(spectrum) == size(obs.overlap, 2) ||
+        throw(DimensionMismatch("spectral density must match the observation frequency grid"))
+    return vec(transpose(obs.overlap) .* spectrum)[obs.index]
+end
 
 """Covariance of the pair-major data vector, assembled without allocating each component."""
 covariance(obs::DetectorNoise, ::BackgroundMoments) = obs.variance
 
 function _catalog_covariance(obs::DetectorAndShotNoise{PopulationDependentShotNoise}, moment::AbstractMatrix, overlap)
-    scale = NORMALIZED_ORF_SCALE^2 / obs.shot.duration
     nfreq = size(obs.detector.overlap, 2)
     size(moment) == (nfreq, nfreq) ||
         throw(DimensionMismatch("intensity second moment must match the frequency grid"))
@@ -163,6 +230,13 @@ function _catalog_covariance(obs::DetectorAndShotNoise{PopulationDependentShotNo
     index = obs.detector.index
     n = length(index)
     cov = Matrix{T}(undef, n, n)
+    return _catalog_covariance!(cov, obs, moment, overlap)
+end
+
+function _catalog_covariance!(cov, obs, moment, overlap)
+    scale = NORMALIZED_ORF_SCALE^2 / obs.shot.duration
+    nfreq = size(obs.detector.overlap, 2)
+    index = obs.detector.index
     @inbounds for (column, flat_column) in enumerate(index)
         other, other_bin = fldmod1(flat_column, nfreq)
         for (row, flat_row) in enumerate(index)
@@ -235,10 +309,13 @@ function covariance_components(obs::DetectorAndShotNoise{<:FixedShotNoise}, m::B
 end
 
 """
-    distribution(obs, m) -> MvNormal
+    distribution(obs, m)
 
-Sampling distribution of pair cross powers. Convert a data matrix indexed by
+Multivariate Gaussian distribution of pair cross powers. Convert a data matrix indexed by
 `[pair, frequency]` with [`observation_vector`](@ref) before calling `logpdf`.
+For projected shot noise, `logpdf` and `rand` work in the reduced representation.
+Call `cov(distribution(obs, m))` or [`covariance(obs, m)`](@ref) to reconstruct its
+dense covariance for diagnostics.
 """
 distribution(obs::AbstractNoiseModel, m::BackgroundMoments) =
     MvNormal(mean_cross_power(obs, m), covariance(obs, m))

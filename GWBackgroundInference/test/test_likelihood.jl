@@ -13,7 +13,7 @@ using GWBackground:
     spectral_density,
     stokes_overlap_reduction_functions
 using GWDistributions: year_to_second
-using Distributions: MvNormal, logpdf, mean, cov
+using Distributions: MvNormal, logpdf, mean, cov, var
 using GWBackgroundInference:
     AbstractNoiseModel,
     BackgroundMoments,
@@ -21,6 +21,7 @@ using GWBackgroundInference:
     DetectorNoise,
     FixedShotNoise,
     PopulationDependentShotNoise,
+    ShotNoise,
     amplitude_estimate,
     amplitude_variance,
     amplitude_weights,
@@ -32,7 +33,7 @@ using GWBackgroundInference:
     fix_shot_noise,
     mean_cross_power,
     observation_vector
-using LinearAlgebra: Diagonal, Symmetric, diag, dot
+using LinearAlgebra: Diagonal, Symmetric, I, diag, dot, eigen, logdet
 using Test
 
 function _likelihood_model()
@@ -263,6 +264,10 @@ end
     variable = DetectorAndShotNoise(_DETECTORS, frequencies, _sky(0.0); observation_time = 1.0, mask)
     Λ₀ = merge(_Λ, (; R₀ = 3.0e6))
     fixed = fix_shot_noise(variable, model, Λ₀)
+    named_fixed = DetectorAndShotNoise(
+        _DETECTORS, frequencies, _sky(0.0); observation_time = 1.0, mask,
+        shot_noise = ShotNoise.Fixed(model, Λ₀)
+    )
     @test variable.shot isa PopulationDependentShotNoise
     @test fixed.shot isa FixedShotNoise
     @test fixed.detector === variable.detector
@@ -279,6 +284,7 @@ end
 
     Σ₀ = covariance(fixed, fixed_m₀)
     @test Σ₀ ≈ covariance(variable, m₀) rtol = 1.0e-13
+    @test covariance(named_fixed, fixed_m₀) == Σ₀
     @test !iszero(Σ₀[1, 3])
     m = background_moments(model, merge(Λ₀, (; R₀ = Λ₀.R₀ / 2)), fixed)
     @test m.intensity_second_moment === nothing
@@ -295,6 +301,98 @@ end
     @test sum(components) ≈ Σ₀ rtol = 1.0e-13
 end
 
+function _projection_catalog(frequencies)
+    reference = ReferenceCatalog(;
+        frequencies = [10.0, 20.0, 45.0, 65.0, 85.0, 120.0],
+        intensity = 1.0e-42 .* [4 2; 2 4; 3 2; 2 1; 1 2; 0.1 1],
+        intrinsic = (mass_1 = [30.0, 36.0], mass_2 = [20.0, 29.0]),
+        proposal_log_prob = zeros(2),
+        reference_redshift = 0.05,
+        reference_distance = luminosity_distance(FlatLCDM(67.66, 0.3), 0.05)
+    )
+    return CatalogModel(
+        reference; frequencies, num_redshift_nodes = 6,
+        merger_rate = (z, Λ) -> Λ.R₀ * (1 + z)^Λ.γ,
+        minimum_redshift = 0.05, maximum_redshift = 1.4
+    )
+end
+
+@testset "projected shot noise on a pair-specific mask" begin
+    frequencies = [30.0, 60.0, 90.0]
+    model = _projection_catalog(frequencies)
+    sky = _sky(0.0)
+    mask = Bool[1 0 1; 0 1 1; 1 1 0]
+    Λ₀ = merge(_Λ, (; γ = 1.6, Ξ₀ = 1.0, Ξₙ = 2.0))
+    Λ = merge(Λ₀, (; H0 = 72.0, R₀ = 35.0, γ = 2.3, Ξ₀ = 0.92))
+    full = DetectorAndShotNoise(_DETECTORS, frequencies, sky; observation_time = 1.0, mask, shot_noise = ShotNoise.Full())
+    projected(rank) = DetectorAndShotNoise(
+        _DETECTORS, frequencies, sky; observation_time = 1.0, mask,
+        shot_noise = ShotNoise.Projected(model, Λ₀; rank)
+    )
+    obs = projected(2)
+    @test analysis_mask(obs) == mask
+    @test observation_vector(obs, [1 2 3; 4 5 6; 7 8 9]) == [1, 3, 5, 6, 7, 8]
+
+    full_m₀ = background_moments(model, Λ₀, full)
+    full_m = background_moments(model, Λ, full)
+    N = full.detector.variance
+    std = sqrt.(diag(N))
+    D = Diagonal(inv.(std))
+    A₀ = D * (covariance(full, full_m₀) - N) * D
+    A = D * (covariance(full, full_m) - N) * D
+    U = eigen(Symmetric(A₀)).vectors[:, end:-1:(end - 1)]
+    P = U * U'
+    expected = Symmetric(N + Diagonal(std) * P * A * P * Diagonal(std))
+
+    m = background_moments(model, Λ, obs)
+    μ = mean_cross_power(obs, m)
+    data = μ + std .* [0.3, -0.6, 1.0, 1.4, -1.5, 0.7]
+    @test μ ≈ mean_cross_power(full, full_m) rtol = 1.0e-13
+    @test m.total_merger_rate ≈ full_m.total_merger_rate
+    @test covariance(obs, m) ≈ expected rtol = 1.0e-12
+    @test sum(covariance_components(obs, m)) ≈ expected rtol = 1.0e-12
+    @test !isapprox(covariance(obs, m), covariance(obs, background_moments(model, Λ₀, obs)); rtol = 1.0e-3)
+    @test abs((U' * A * U)[1, 2]) > 1.0e-6
+
+    d = distribution(obs, m)
+    reference = MvNormal(μ, expected)
+    @test cov(d) ≈ expected rtol = 1.0e-12
+    @test var(d) ≈ diag(expected) rtol = 1.0e-12
+    @test mean(d) == μ
+    @test logpdf(d, data) ≈ logpdf(reference, data) atol = 1.0e-12 rtol = 0
+    @test logpdf(d, μ) ≈ -0.5 * (length(μ) * log(2π) + sum(log, diag(N)) + logdet(I + U' * A * U))
+    @test logpdf(d, hcat(μ, data)) ≈ logpdf(reference, hcat(μ, data))
+    @test isfinite(logpdf(d, rand(d)))
+    @test size(rand(d, 4)) == (length(data), 4)
+
+    full_rank = projected(count(mask))
+    parameters(x) = merge(Λ, (; H0 = x[1], γ = x[2], Ξ₀ = x[3]))
+    score(obs, x) = logpdf(distribution(obs, background_moments(model, parameters(x), obs)), data)
+    x = [Λ.H0, Λ.γ, Λ.Ξ₀]
+    @test score(full_rank, x) ≈ score(full, x) atol = 1.0e-12 rtol = 0
+    @test ForwardDiff.gradient(x -> score(full_rank, x), x) ≈
+        ForwardDiff.gradient(x -> score(full, x), x) rtol = 1.0e-10
+
+    @test_throws ArgumentError projected(0)
+    @test_throws ArgumentError projected(count(mask) + 1)
+    @test_throws ArgumentError projected(1.5)
+    @test_throws ArgumentError background_moments(_projection_catalog(frequencies), Λ, obs)
+    @test_throws ArgumentError distribution(projected(2), m)
+    @test_throws ArgumentError covariance(projected(2), m)
+    @test_throws ArgumentError DetectorAndShotNoise(
+        _DETECTORS, [35.0, 65.0, 95.0], sky; observation_time = 1.0, mask,
+        shot_noise = ShotNoise.Projected(model, Λ₀; rank = 2)
+    )
+    @test_throws ArgumentError DetectorAndShotNoise(
+        _DETECTORS, [35.0, 65.0, 95.0], sky; observation_time = 1.0, mask,
+        shot_noise = ShotNoise.Fixed(model, Λ₀)
+    )
+    @test_throws ArgumentError DetectorAndShotNoise(
+        _DETECTORS, [30.0, 60.0], sky; observation_time = 1.0,
+        shot_noise = ShotNoise.Projected(_reweighted_model(), Λ₀; rank = 2)
+    )
+end
+
 @testset "infinite-noise bins leave the data vector" begin
     # Below the detector band the noise is infinite; Python drops those bins.
     frequencies = [1.0, 2.0, 3.0, 4.0, 5.0]
@@ -305,4 +403,12 @@ end
     @test analysis_mask(obs) == in_band
     @test diag(obs.variance) == vec(permutedims(sigma))[findall(vec(permutedims(in_band)))] .^ 2
     @test all(isfinite, diag(obs.variance))
+end
+
+@testset "QR mean compression resolves a small residual near a large signal" begin
+    W = 1.0e8 .* [1.0 0.0; 0.0 1.0; 1.0 1.0; 1.0 -1.0]
+    a = [2.0, 3.0]
+    b = W * a + [0.002, -0.003, 0.005, -0.004]
+    mean = GWBackgroundInference._compress_mean(W, b)
+    @test GWBackgroundInference._residual_norm2(mean, a) ≈ sum(abs2, b - W * a) rtol = 1.0e-4
 end
