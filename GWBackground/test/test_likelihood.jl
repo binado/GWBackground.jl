@@ -23,12 +23,12 @@ using GWBackground:
     background_moments,
     covariance,
     covariance_components,
-    cross_correlation_estimator,
+    network_spectral_density_estimator,
     distribution,
     fix_shot_noise,
     mean_cross_power,
     observation_vector,
-    pair_cross_power_std,
+    cross_correlation_standard_deviation,
     spectral_density,
     stokes_overlap_reduction_functions
 using GWDistributions: year_to_second
@@ -114,7 +114,7 @@ end
     signal = mean_cross_power(diagonal, m)
     @test length(signal) == 6
     @test mean_cross_power(dense, m) ≈ signal
-    @test cross_correlation_estimator(permutedims(reshape(signal, 2, 3)), _DETECTORS, frequencies) ≈ spectrum rtol = 1.0e-8
+    @test network_spectral_density_estimator(permutedims(reshape(signal, 2, 3)), _DETECTORS, frequencies) ≈ spectrum rtol = 1.0e-8
     single_bin = BackgroundMoments(spectrum[1:1], nothing, nothing)
     for obs in (diagonal, dense)
         @test_throws DimensionMismatch mean_cross_power(obs, single_bin)
@@ -396,7 +396,7 @@ end
 @testset "infinite-noise bins leave the data vector" begin
     # Below the detector band the noise is infinite; Python drops those bins.
     frequencies = [1.0, 2.0, 3.0, 4.0, 5.0]
-    sigma = pair_cross_power_std(_DETECTORS, frequencies; observation_time = 1.0)
+    sigma = cross_correlation_standard_deviation(_DETECTORS, frequencies; observation_time = 1.0)
     in_band = isfinite.(sigma)
     @test any(in_band) && !all(in_band)
     obs = DetectorNoise(_DETECTORS, frequencies; observation_time = 1.0)

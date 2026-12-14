@@ -84,7 +84,7 @@ and version aliases when releases are published.
 
 `GWPopulations.draw_event_pool` draws physical events and their observer-frame
 rate from a shared redshift distribution. Pass the columns and rate to
-`GWBackground.simulate_background` with a waveform generator, network,
+`GWBackground.simulate_cross_correlation` with a waveform generator, network,
 frequency grid, segment count, and segment duration. The simulator draws
 mergers into segments, projects their coherent strain, and optionally adds
 detector noise. Segment duration is in seconds and likelihood observation time

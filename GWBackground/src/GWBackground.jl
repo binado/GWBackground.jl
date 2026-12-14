@@ -74,13 +74,13 @@ export ReferenceCatalog,
     total_merger_rate,
     intensity_second_moment,
     importance_relative_ess,
-    cross_correlation_estimator,
+    network_spectral_density_estimator,
     InspiralBackground,
     uniform_cumulative_mass_moment,
     uniform_prior_mass_moments,
-    BackgroundDraw,
+    CrossCorrelationMeasurement,
     project_background,
-    simulate_background,
+    simulate_cross_correlation,
     BACKGROUND_FORMAT_VERSION
 
 # Detector network. Detector geometry is GWDetectors.Detector and noise curves are
@@ -98,7 +98,7 @@ export Network,
     detector_pairs,
     effective_psd,
     gaussian_bin_scale,
-    pair_cross_power_std,
+    cross_correlation_standard_deviation,
     network_cross_power_std,
     frequency_bin_width
 

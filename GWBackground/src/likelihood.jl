@@ -47,7 +47,7 @@ function DetectorNoise(network::Network, frequencies; observation_time::Real, ma
             network[first].detector, network[second].detector, frequencies
         )
     end
-    sigma = pair_cross_power_std(network, frequencies; observation_time)
+    sigma = cross_correlation_standard_deviation(network, frequencies; observation_time)
     any(isnan, sigma) && throw(
         ArgumentError(
             "pair noise standard deviations must not be NaN; check the detector PSDs over " *
