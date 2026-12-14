@@ -4,7 +4,7 @@ using GWBackground:
     Detector,
     Network,
     SkySample,
-    cross_correlation_estimator,
+    network_spectral_density_estimator,
     detector_pairs,
     effective_psd,
     frequency_bin_width,
@@ -13,10 +13,10 @@ using GWBackground:
     isotropic_overlap_reduction_function,
     network_cross_power_std,
     overlap_reduction_function,
-    pair_cross_power_std,
+    cross_correlation_standard_deviation,
     pairwise_overlap_reduction_function,
     select_network,
-    simulate_background,
+    simulate_cross_correlation,
     stokes_overlap_reduction_functions
 using NPZ
 using Test
@@ -167,7 +167,7 @@ end
     f = [20.0, 40.0, 60.0]
     h1, l1 = pair[:H1], pair[:L1]
     γ = overlap_reduction_function(h1.detector, l1.detector, f)
-    σ_pair = pair_cross_power_std(GWBackground.psd.(f, h1.psd; outside = :inf), GWBackground.psd.(f, l1.psd; outside = :inf), f; observation_time = 1.0)
+    σ_pair = cross_correlation_standard_deviation(GWBackground.psd.(f, h1.psd; outside = :inf), GWBackground.psd.(f, l1.psd; outside = :inf), f; observation_time = 1.0)
     σ_network = network_cross_power_std(effective_psd(pair, f), f; observation_time = 1.0)
     @test σ_network ≈ σ_pair ./ abs.(γ) rtol = 1.0e-10
     @test σ_network ≈ gaussian_bin_scale(;
@@ -176,26 +176,48 @@ end
         observation_time = 1.0
     )
 
-    sigma_matrix = pair_cross_power_std(network, f; observation_time = 1.0)
+    sigma_matrix = cross_correlation_standard_deviation(network, f; observation_time = 1.0)
     @test size(sigma_matrix) == (3, length(f))
     for (idx, (first, second)) in enumerate(detector_pairs(network))
-        @test sigma_matrix[idx, :] ≈ pair_cross_power_std(
+        @test sigma_matrix[idx, :] ≈ cross_correlation_standard_deviation(
             GWBackground.psd.(f, network[first].psd; outside = :inf),
             GWBackground.psd.(f, network[second].psd; outside = :inf),
             f;
             observation_time = 1.0
         )
     end
-    @test_throws ArgumentError pair_cross_power_std(Network([:H1]), f; observation_time = 1.0)
+    @test_throws ArgumentError cross_correlation_standard_deviation(Network([:H1]), f; observation_time = 1.0)
 
     spectrum = [1.0e-48, 4.0e-49, 1.0e-49]
-    draw = simulate_background(
+    measurement = simulate_cross_correlation(
         spectrum, network, f; observation_time = 1.0, simulate_detector_noise = false
     )
-    @test cross_correlation_estimator(draw.pair_spectral_density, network, f) ≈ spectrum rtol = 1.0e-8
-    @test_throws DimensionMismatch cross_correlation_estimator(
+    @test network_spectral_density_estimator(
+        measurement.cross_correlation_estimator, network, f
+    ) ≈ spectrum rtol = 1.0e-8
+    @test_throws DimensionMismatch network_spectral_density_estimator(
         zeros(3, 1), network, f
     )
+
+    # Zero-overlap pair: co-located L-shaped detectors rotated by pi/4 have gamma ≈ 0.
+    psd_curve = pair[:H1].psd
+    d1 = Detector(;
+        latitude = 0.6, longitude = 1.1, elevation = 20.0,
+        xarm_azimuth = 0.2, yarm_azimuth = 0.2 + π / 2, arm_lengths = (4000.0, 4000.0),
+    )
+    d2 = Detector(;
+        latitude = 0.6, longitude = 1.1, elevation = 20.0,
+        xarm_azimuth = 0.2 + π / 4, yarm_azimuth = 0.2 + 3π / 4, arm_lengths = (4000.0, 4000.0),
+    )
+    three_det = Network([:A, :B, :H1], [d1, d2, pair[:H1].detector], [psd_curve, psd_curve, psd_curve])
+    @test overlap_reduction_function(d1, d2, f) ≈ zeros(length(f)) atol = 1.0e-12
+    orth_measurement = simulate_cross_correlation(
+        spectrum, three_det, f; observation_time = 1.0, simulate_detector_noise = false
+    )
+    @test orth_measurement.cross_correlation_estimator[1, :] ≈ zeros(length(f)) atol = 1.0e-60
+    @test network_spectral_density_estimator(
+        orth_measurement.cross_correlation_estimator, three_det, f
+    ) ≈ spectrum rtol = 1.0e-8
 end
 
 @testset "generalized overlaps follow the sky sample" begin

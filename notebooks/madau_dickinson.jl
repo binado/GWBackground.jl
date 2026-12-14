@@ -53,7 +53,7 @@ begin
         DetectorNoise,
         Network,
         ReferenceCatalog,
-        simulate_background,
+        simulate_cross_correlation,
         SkySample,
         UniformWeights,
         background_moments,
@@ -266,7 +266,7 @@ begin
             minimum_redshift, maximum_redshift,
         )
         pool = draw_event_pool(rng, _population, redshifts, observation.pool_size)
-        draw = simulate_background(
+        draw = simulate_cross_correlation(
             rng, pool.sources, _generator, network, frequencies;
             observer_rate_hz = pool.observer_rate_hz,
             num_segments = observation.num_segments,
@@ -274,7 +274,7 @@ begin
             simulate_detector_noise = observation.detector_noise,
         )
         @info "simulated mock observation" events = sum(draw.segment_counts)
-        vec(permutedims(draw.pair_spectral_density))
+        vec(permutedims(draw.cross_correlation_estimator))
     else
         mean_cross_power(pair_obs, background_moments(model, fiducials, pair_obs))
     end

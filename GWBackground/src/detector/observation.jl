@@ -36,11 +36,12 @@ function gaussian_bin_scale(;
 end
 
 """
-    pair_cross_power_std(psd_a, psd_b, frequencies; observation_time) -> Vector{Float64}
+    cross_correlation_standard_deviation(psd_a, psd_b, frequencies; observation_time) -> Vector{Float64}
 
+Detector-only cross-correlation noise standard deviation
 ``\\sigma_{ab,i} = \\sqrt{S_a S_b} / ((2/5) \\sqrt{2 T \\Delta f})``. `observation_time` is in years.
 """
-function pair_cross_power_std(
+function cross_correlation_standard_deviation(
         psd_a::AbstractVector{<:Real},
         psd_b::AbstractVector{<:Real},
         frequencies::AbstractVector{<:Real};
@@ -54,12 +55,12 @@ function pair_cross_power_std(
 end
 
 """
-    pair_cross_power_std(network, frequencies; observation_time) -> Matrix{Float64}
+    cross_correlation_standard_deviation(network, frequencies; observation_time) -> Matrix{Float64}
 
-Per-pair cross-power noise standard deviations with shape `(npair, nfreq)` in
-[`detector_pairs`](@ref) order. `observation_time` is in years.
+Detector-only per-pair cross-correlation noise standard deviations with shape
+`(npair, nfreq)` in [`detector_pairs`](@ref) order. `observation_time` is in years.
 """
-function pair_cross_power_std(
+function cross_correlation_standard_deviation(
         network::Network,
         frequencies::AbstractVector{<:Real};
         observation_time::Real
@@ -67,13 +68,13 @@ function pair_cross_power_std(
     observation_time > 0 || throw(ArgumentError("observation_time must be positive"))
     pair_list = detector_pairs(network)
     isempty(pair_list) &&
-        throw(ArgumentError("pair_cross_power_std requires at least two detectors"))
+        throw(ArgumentError("cross_correlation_standard_deviation requires at least two detectors"))
     f = Float64.(collect(frequencies))
     sigma = Matrix{Float64}(undef, length(pair_list), length(f))
     for (index, (first, second)) in enumerate(pair_list)
         detector_1 = network[first]
         detector_2 = network[second]
-        sigma[index, :] = pair_cross_power_std(
+        sigma[index, :] = cross_correlation_standard_deviation(
             psd.(f, detector_1.psd; outside = :inf),
             psd.(f, detector_2.psd; outside = :inf),
             f;
@@ -84,22 +85,24 @@ function pair_cross_power_std(
 end
 
 """
-    cross_correlation_estimator(pair_spectral_density, network, frequencies)
+    network_spectral_density_estimator(cross_correlation_estimator, network, frequencies) -> Vector{Float64}
 
-Inverse-variance combination of pair spectra. Its mean is `S_h` when each pair
-measures `γ_ab S_h`.
+Inverse-variance combination of per-pair cross-correlation estimators
+``X_{ab}(f) = \\Gamma_{ab}(f)\\,\\bar{C}^{\\mathrm{draft}}_{ab}(f)``. Its mean is
+``S_h(f\\mid\\Lambda)`` when ``\\mathbb{E}[X_{ab}(f)\\mid\\Lambda] = \\Gamma_{ab}(f) S_h(f\\mid\\Lambda)``.
+Bins where every pair has ``\\Gamma_{ab}(f) = 0`` return `0.0`.
 """
-function cross_correlation_estimator(
-        pair_spectral_density::AbstractMatrix{<:Real},
+function network_spectral_density_estimator(
+        cross_correlation_estimator::AbstractMatrix{<:Real},
         network::Network,
         frequencies::AbstractVector{<:Real}
     )
     pair_list = detector_pairs(network)
     isempty(pair_list) &&
-        throw(ArgumentError("cross_correlation_estimator requires at least two detectors"))
+        throw(ArgumentError("network_spectral_density_estimator requires at least two detectors"))
     frequencies = Float64.(collect(frequencies))
-    size(pair_spectral_density) == (length(pair_list), length(frequencies)) ||
-        throw(DimensionMismatch("pair_spectral_density must have shape (npair, nfreq)"))
+    size(cross_correlation_estimator) == (length(pair_list), length(frequencies)) ||
+        throw(DimensionMismatch("cross_correlation_estimator must have shape (npair, nfreq)"))
     numerator = zeros(length(frequencies))
     denominator = zeros(length(frequencies))
     for (index, (first, second)) in enumerate(pair_list)
@@ -108,7 +111,7 @@ function cross_correlation_estimator(
         overlap = overlap_reduction_function(detector_1.detector, detector_2.detector, frequencies)
         product = psd.(frequencies, detector_1.psd; outside = :inf) .* psd.(frequencies, detector_2.psd; outside = :inf)
         weight = overlap ./ product
-        numerator .+= weight .* pair_spectral_density[index, :]
+        numerator .+= weight .* cross_correlation_estimator[index, :]
         denominator .+= weight .* overlap
     end
     spectrum = zeros(length(frequencies))

@@ -1,22 +1,24 @@
 module GWBackgroundHDF5Ext
 
-using GWBackground: GWBackground, BackgroundDraw, BACKGROUND_FORMAT_VERSION
+using GWBackground: GWBackground, CrossCorrelationMeasurement, BACKGROUND_FORMAT_VERSION
 using HDF5: attrs, h5open
 
 # HDF5.jl reverses dimension order against the file's C layout. The file stores
 # `pair_spectral_density` as `(pairs, frequencies)` as the Python writer does, so Julia
 # holds the transpose `(frequencies, pairs)` while reading and writing.
-function GWBackground._write_hdf5(path::AbstractString, draw::BackgroundDraw)
+function GWBackground._write_hdf5(
+        path::AbstractString, measurement::CrossCorrelationMeasurement
+    )
     h5open(path, "w") do file
         attrs(file)["format_version"] = BACKGROUND_FORMAT_VERSION
-        file["frequencies"] = draw.frequencies
-        file["segment_counts"] = draw.segment_counts
-        file["pair_spectral_density"] = permutedims(draw.pair_spectral_density)
+        file["frequencies"] = measurement.frequencies
+        file["segment_counts"] = measurement.segment_counts
+        file["pair_spectral_density"] = permutedims(measurement.cross_correlation_estimator)
     end
     return path
 end
 
-function GWBackground._read_hdf5(path::AbstractString, ::Type{BackgroundDraw})
+function GWBackground._read_hdf5(path::AbstractString, ::Type{CrossCorrelationMeasurement})
     return h5open(path, "r") do file
         haskey(attrs(file), "format_version") ||
             throw(ArgumentError("$path is missing the format_version attribute"))
@@ -38,7 +40,9 @@ function GWBackground._read_hdf5(path::AbstractString, ::Type{BackgroundDraw})
                     "$(length(frequencies)) frequencies, found size $(reverse(size(stored)))"
             )
         )
-        BackgroundDraw(frequencies, Matrix(permutedims(stored)), Int.(read(file, "segment_counts")))
+        CrossCorrelationMeasurement(
+            frequencies, Matrix(permutedims(stored)), Int.(read(file, "segment_counts"))
+        )
     end
 end
 

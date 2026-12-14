@@ -1,5 +1,5 @@
 using BackgroundCosmology: FlatLCDM, luminosity_distance
-using GWBackground: GWBackground, BackgroundDraw, ReferenceCatalog
+using GWBackground: GWBackground, CrossCorrelationMeasurement, ReferenceCatalog
 using HDF5: HDF5, attrs, h5open
 using Test
 
@@ -8,18 +8,29 @@ using Test
 const _FIXTURES = joinpath(@__DIR__, "fixtures")
 
 @testset "astrogwb background file orientation" begin
-    draw = read(joinpath(_FIXTURES, "astrogwb_background.h5"), BackgroundDraw)
-    @test draw.frequencies == [10.0, 20.0, 40.0, 80.0, 160.0]
-    @test draw.segment_counts == [3, 1, 4, 1]
-    @test size(draw.pair_spectral_density) == (3, 5)
+    fixture_path = joinpath(_FIXTURES, "astrogwb_background.h5")
+    h5open(fixture_path, "r") do fixture
+        @test attrs(fixture)["format_version"] == 2
+        @test haskey(fixture, "pair_spectral_density")
+        @test haskey(fixture, "frequencies")
+        @test haskey(fixture, "segment_counts")
+        @test size(fixture["pair_spectral_density"]) == (5, 3)
+    end
+
+    measurement = read(fixture_path, CrossCorrelationMeasurement)
+    @test measurement.frequencies == [10.0, 20.0, 40.0, 80.0, 160.0]
+    @test measurement.segment_counts == [3, 1, 4, 1]
+    @test size(measurement.cross_correlation_estimator) == (3, 5)
     expected = [1.0e-3 * pair + 1.0e-5 * bin for pair in 1:3, bin in 1:5]
-    @test draw.pair_spectral_density ≈ expected rtol = 1.0e-14
+    @test measurement.cross_correlation_estimator ≈ expected rtol = 1.0e-14
 
     path = tempname() * ".h5"
-    write(path, draw)
-    @test read(path, BackgroundDraw).pair_spectral_density == draw.pair_spectral_density
+    write(path, measurement)
+    @test read(path, CrossCorrelationMeasurement).cross_correlation_estimator ==
+        measurement.cross_correlation_estimator
     h5open(path, "r") do written
-        h5open(joinpath(_FIXTURES, "astrogwb_background.h5"), "r") do fixture
+        @test attrs(written)["format_version"] == 2
+        h5open(fixture_path, "r") do fixture
             @test size(written["pair_spectral_density"]) == size(fixture["pair_spectral_density"])
             @test read(written["pair_spectral_density"]) == read(fixture["pair_spectral_density"])
         end
@@ -33,7 +44,7 @@ const _FIXTURES = joinpath(@__DIR__, "fixtures")
         file["segment_counts"] = [1]
         file["pair_spectral_density"] = ones(3, 3)
     end
-    @test_throws ArgumentError read(path, BackgroundDraw)
+    @test_throws ArgumentError read(path, CrossCorrelationMeasurement)
     rm(path)
 end
 

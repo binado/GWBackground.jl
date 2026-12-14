@@ -3,19 +3,29 @@
 # (`γ = 5/2 ΣFF`). It multiplies the spectrum; it is not a divisor.
 const _PAIR_RESPONSE_SCALE = 2 * NORMALIZED_ORF_SCALE
 
-"""One realized background on a detector network."""
-struct BackgroundDraw
+"""
+    CrossCorrelationMeasurement(frequencies, cross_correlation_estimator, segment_counts)
+
+One realized cross-correlation measurement on a detector network.
+
+`cross_correlation_estimator` holds the unnormalized per-pair estimator
+``X_{ab}(f) = \\Gamma_{ab}(f)\\,\\bar{C}^{\\mathrm{draft}}_{ab}(f)`` in
+[`detector_pairs`](@ref) order with shape `(npair, nfreq)`, where
+``\\mathbb{E}[X_{ab}(f)\\mid\\Lambda] = \\Gamma_{ab}(f) S_h(f\\mid\\Lambda)``.
+Retaining the unnormalized ``X_{ab}(f)`` preserves bins where ``\\Gamma_{ab}(f) = 0``.
+"""
+struct CrossCorrelationMeasurement
     frequencies::Vector{Float64}
-    pair_spectral_density::Matrix{Float64}
+    cross_correlation_estimator::Matrix{Float64}
     segment_counts::Vector{Int}
-    function BackgroundDraw(
+    function CrossCorrelationMeasurement(
             frequencies::Vector{Float64},
-            pair_spectral_density::Matrix{Float64},
+            cross_correlation_estimator::Matrix{Float64},
             segment_counts::Vector{Int}
         )
-        size(pair_spectral_density, 2) == length(frequencies) ||
-            throw(DimensionMismatch("pair_spectral_density columns must match frequencies"))
-        return new(frequencies, pair_spectral_density, segment_counts)
+        size(cross_correlation_estimator, 2) == length(frequencies) ||
+            throw(DimensionMismatch("cross_correlation_estimator columns must match frequencies"))
+        return new(frequencies, cross_correlation_estimator, segment_counts)
     end
 end
 
@@ -68,11 +78,16 @@ function _projection_frequencies(frequencies::AbstractRange{<:Real})
 end
 
 """
-    project_background(sources, generator, network, frequencies; observation_time)
+    project_background(sources, generator, network, frequencies; observation_time) -> CrossCorrelationMeasurement
 
-Incoherent pair spectra of the supplied event rows, in Hz⁻¹, divided by
-`observation_time` (in years). No random numbers are drawn. `segment_counts` is
-one entry, the number of events.
+Incoherent pair cross-correlation estimator of the supplied event rows, in Hz⁻¹,
+divided by `observation_time` (in years). No random numbers are drawn. `segment_counts`
+is one entry, the number of events.
+
+Returns a [`CrossCorrelationMeasurement`](@ref) whose `cross_correlation_estimator` holds
+``X_{ab}(f) = \\Gamma_{ab}(f)\\,\\bar{C}^{\\mathrm{draft}}_{ab}(f)`` with
+``\\mathbb{E}[X_{ab}(f)\\mid\\Lambda] = \\Gamma_{ab}(f) S_h(f\\mid\\Lambda)``, retaining
+unnormalized ``X_{ab}(f)`` at ``\\Gamma_{ab}(f) = 0``.
 """
 function project_background(
         sources,
@@ -92,7 +107,7 @@ function project_background(
         _add_pair_power!(power, strain, pairs)
     end
     spectrum = _PAIR_RESPONSE_SCALE .* permutedims(power) ./ duration
-    return BackgroundDraw(collect(grid), spectrum, [length(sources)])
+    return CrossCorrelationMeasurement(collect(grid), spectrum, [length(sources)])
 end
 
 function _detector_noise_amplitudes(network, frequencies, segment_duration, outside)
@@ -110,27 +125,30 @@ function _add_detector_noise!(strain, rng, amplitudes)
 end
 
 """
-    simulate_background([rng], sources, generator, network, frequencies;
+    simulate_cross_correlation([rng], sources, generator, network, frequencies;
         observer_rate_hz, num_segments, segment_duration, simulate_detector_noise=false,
-        outside=:error)
+        outside=:error) -> CrossCorrelationMeasurement
 
-Simulate a background from an event pool of named columns. Each segment gets a
-Poisson count with mean `observer_rate_hz * segment_duration`. The rate is in
-mergers per second and must describe the same population and redshift window
-as the pool. Draws select distinct rows across all segments. Event arrival times
-are uniform relative to the segment center and detector geometry is fixed at
-GMST zero. Each waveform is projected entirely into its assigned segment.
+Simulate a [`CrossCorrelationMeasurement`](@ref) from an event pool of named columns.
+Each segment gets a Poisson count with mean `observer_rate_hz * segment_duration`. The
+rate is in mergers per second and must describe the same population and redshift window
+as the pool. Draws select distinct rows across all segments. Event arrival times are
+uniform relative to the segment center and detector geometry is fixed at GMST zero. Each
+waveform is projected entirely into its assigned segment.
 
-The returned pair spectra blend the incoherent event power with the coherent
-segment power, including detector noise when enabled. The weight on the
-coherent term is `1 / sqrt(segment_duration * Δf)`. Each bin must hold a
-positive whole number of segment Fourier modes. `segment_duration` is in
-seconds and rows follow [`detector_pairs`](@ref) order.
+The returned `cross_correlation_estimator` blends the incoherent event power with the
+coherent segment power, including detector noise when enabled, yielding the unnormalized
+per-pair estimator ``X_{ab}(f) = \\Gamma_{ab}(f)\\,\\bar{C}^{\\mathrm{draft}}_{ab}(f)``
+with ``\\mathbb{E}[X_{ab}(f)\\mid\\Lambda] = \\Gamma_{ab}(f) S_h(f\\mid\\Lambda)`` and
+retaining unnormalized ``X_{ab}(f)`` at ``\\Gamma_{ab}(f) = 0``. The weight on the
+coherent term is `1 / sqrt(segment_duration * Δf)`. Each bin must hold a positive whole
+number of segment Fourier modes. `segment_duration` is in seconds and rows follow
+[`detector_pairs`](@ref) order.
 
 `outside` is passed to `psd` for detector noise at frequencies a PSD table does
 not cover. `:error` throws and `:zero` leaves that detector noiseless there.
 """
-function simulate_background(
+function simulate_cross_correlation(
         rng::AbstractRNG,
         sources::NamedTuple,
         generator::AbstractWaveformGenerator,
@@ -200,31 +218,36 @@ function simulate_background(
     duration = num_segments * segment_duration
     power = @. (1 - ratio) * incoherent + ratio * coherent
     spectrum = _PAIR_RESPONSE_SCALE .* permutedims(power) ./ duration
-    return BackgroundDraw(collect(grid), spectrum, counts)
+    return CrossCorrelationMeasurement(collect(grid), spectrum, counts)
 end
 
-function simulate_background(
+function simulate_cross_correlation(
         sources::NamedTuple,
         generator::AbstractWaveformGenerator,
         network::Network,
         frequencies::AbstractRange{<:Real};
         kwargs...
     )
-    return simulate_background(Random.default_rng(), sources, generator, network, frequencies; kwargs...)
+    return simulate_cross_correlation(Random.default_rng(), sources, generator, network, frequencies; kwargs...)
 end
 
 """
-    simulate_background([rng], strain_spectral_density, network, frequencies;
-        observation_time, num_segments=1, expected_count=1, simulate_detector_noise=false)
+    simulate_cross_correlation([rng], strain_spectral_density, network, frequencies;
+        observation_time, num_segments=1, expected_count=1.0,
+        simulate_detector_noise=false) -> CrossCorrelationMeasurement
 
-Pair cross powers whose noise-free value is `γ_ab(f) S_h(f)`. `observation_time`
-is in years, the same boundary as [`pair_cross_power_std`](@ref). `segment_counts`
-is Poisson-drawn metadata (`num_segments` segments with mean `expected_count`)
-recorded for the HDF5 background format and does not scale `pair_spectral_density`.
-Detector noise, when requested, is independent normal with that pair's standard
-deviation.
+Simulate a [`CrossCorrelationMeasurement`](@ref) whose noise-free
+`cross_correlation_estimator` is
+``X_{ab}(f) = \\Gamma_{ab}(f)\\,\\bar{C}^{\\mathrm{draft}}_{ab}(f) = \\Gamma_{ab}(f) S_h(f)``
+with ``\\mathbb{E}[X_{ab}(f)\\mid\\Lambda] = \\Gamma_{ab}(f) S_h(f\\mid\\Lambda)``,
+retaining unnormalized ``X_{ab}(f)`` at ``\\Gamma_{ab}(f) = 0``. `observation_time` is in
+years, the same boundary as [`cross_correlation_standard_deviation`](@ref).
+`segment_counts` is Poisson-drawn metadata (`num_segments` segments with mean
+`expected_count`) recorded for the HDF5 background format and does not scale
+`cross_correlation_estimator`. Detector noise, when requested, is independent normal with
+that pair's standard deviation.
 """
-function simulate_background(
+function simulate_cross_correlation(
         rng::AbstractRNG,
         strain_spectral_density::AbstractVector{<:Real},
         network::Network,
@@ -241,7 +264,7 @@ function simulate_background(
         throw(DimensionMismatch("strain spectral density must match the frequency grid"))
     pair_list = detector_pairs(network)
     isempty(pair_list) &&
-        throw(ArgumentError("simulate_background needs at least two detectors"))
+        throw(ArgumentError("simulate_cross_correlation needs at least two detectors"))
     counts = [rand(rng, Poisson(expected_count)) for _ in 1:num_segments]
     spectrum = Matrix{Float64}(undef, length(pair_list), length(frequencies))
     for (index, (first, second)) in enumerate(pair_list)
@@ -252,7 +275,7 @@ function simulate_background(
         )
         mean = overlap .* strain_spectral_density
         if simulate_detector_noise
-            sigma = pair_cross_power_std(
+            sigma = cross_correlation_standard_deviation(
                 psd.(frequencies, detector_1.psd; outside = :inf), psd.(frequencies, detector_2.psd; outside = :inf),
                 frequencies;
                 observation_time
@@ -262,16 +285,16 @@ function simulate_background(
             spectrum[index, :] = mean
         end
     end
-    return BackgroundDraw(Float64.(collect(frequencies)), spectrum, counts)
+    return CrossCorrelationMeasurement(Float64.(collect(frequencies)), spectrum, counts)
 end
 
-function simulate_background(
+function simulate_cross_correlation(
         strain_spectral_density::AbstractVector{<:Real},
         network::Network,
         frequencies::AbstractVector{<:Real};
         kwargs...
     )
-    return simulate_background(
+    return simulate_cross_correlation(
         Random.default_rng(), strain_spectral_density, network, frequencies; kwargs...
     )
 end
