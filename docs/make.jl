@@ -14,6 +14,9 @@ makedocs(;
     pages = [
         "Home" => "index.md",
         "Getting started" => "getting-started.md",
+        "User guide" => [
+            "Noise models" => "noise-models.md",
+        ],
         "API reference" => [
             "GWBackground" => "background.md",
             "GWBackgroundInference" => "inference.md",
