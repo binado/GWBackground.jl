@@ -9,9 +9,9 @@ population would give different cross powers. Each observation contains a
 different set of mergers. The resulting fluctuations are called *shot noise*.
 
 The four noise models in `GWBackground` differ in how they treat
-these fluctuations. `DetectorNoise` ignores them, `Full` updates their
-covariance at every proposal, `Fixed` holds it constant, and `Projected`
-updates it along a few selected directions in the data.
+these fluctuations. `ShotNoise.None()` ignores them, `ShotNoise.Full()` updates their
+covariance at every proposal, `ShotNoise.Fixed(Λ₀)` holds it constant, and
+`ShotNoise.Projected(Λ₀; rank)` updates it along a few selected directions in the data.
 
 ## The Gaussian model
 
@@ -99,7 +99,7 @@ With a `Reweighting`, the weights of individual events change too. If event
 Changing ``w_i(\Lambda)`` changes the average spectrum at each node, so we can no
 longer reuse the same matrix ``F``.
 
-## Detector noise only: `DetectorNoise`
+## Detector noise only: `ShotNoise.None()`
 
 If shot noise is negligible, set ``S = 0``. The covariance is then just
 ``N``. Since it is diagonal, we can score each entry independently.
@@ -119,7 +119,7 @@ the result using Cholesky decomposition.
 Recomputing the covariance lets us use importance weights that change with
 the population. The main cost for large data vectors is the factorization.
 
-## Fixed shot noise: `ShotNoise.Fixed(model, Λ₀)`
+## Fixed shot noise: `ShotNoise.Fixed(Λ₀)`
 
 Choose a reference population ``\Lambda_0`` and factor its covariance once.
 At each proposal, `Fixed` updates the mean, the total merger rate and the
@@ -188,7 +188,7 @@ Use `Fixed` when shot noise is small across the posterior. Otherwise, try
 moving ``\Lambda_0`` near the center of the posterior and refitting.
 Check how much the posterior width changes.
 
-## Projected shot noise: `ShotNoise.Projected(model, Λ₀; rank = r)`
+## Projected shot noise: `ShotNoise.Projected(Λ₀; rank = r)`
 
 Shot noise may matter much more in some combinations of detector pairs
 and frequencies than in others. `Projected` picks the ``r`` combinations
@@ -286,7 +286,7 @@ the retained modes.
 Check the approximation away from ``\Lambda_0`` and increase `rank` until
 the posterior stops changing. At ``r = n``, the result agrees with
 `ShotNoise.Full()` up to rounding error. For diagnostics, `cov(d)` and
-`covariance(obs, m)` rebuild the dense covariance.
+`covariance(correlation, Λ)` rebuild the dense covariance.
 
 ## QR compression of the mean
 
@@ -359,7 +359,7 @@ and use them to compute ``y`` at each proposal.
 
 ### When the compression applies
 
-`gwbackground_turing_model` uses QR automatically when two conditions hold.
+[`likelihood`](@ref)`(correlation, X)` uses QR automatically when two conditions hold.
 
 1. **The whitening stays fixed.** This holds for detector noise, fixed
    shot noise and the complement of the projected modes. With
@@ -379,10 +379,10 @@ weights and want to include shot noise, use `Full` or `Fixed`.
 
 | Variant | Covariance | QR compression | When to use it |
 |:--|:--|:--|:--|
-| `DetectorNoise` | ``N`` | With uniform weights | Shot noise is negligible (``S\approx 0``). |
-| `Full` | ``N + S(\Lambda)`` | No | You need the full likelihood or a reference for comparison. |
-| `Fixed(model, Λ₀)` | ``N + S(\Lambda_0)`` | With uniform weights | Shot noise varies little across the posterior and ``\Lambda_0`` is representative. |
-| `Projected(model, Λ₀; rank)` | ``\Sigma_r(\Lambda)`` | With uniform weights | A few modes capture most of the shot noise. The result approaches `Full` as ``r\to n``. |
+| `ShotNoise.None()` | ``N`` | With uniform weights | Shot noise is negligible (``S\approx 0``). |
+| `ShotNoise.Full()` | ``N + S(\Lambda)`` | No | You need the full likelihood or a reference for comparison. |
+| `ShotNoise.Fixed(Λ₀)` | ``N + S(\Lambda_0)`` | With uniform weights | Shot noise varies little across the posterior and ``\Lambda_0`` is representative. |
+| `ShotNoise.Projected(Λ₀; rank)` | ``\Sigma_r(\Lambda)`` | With uniform weights | A few modes capture most of the shot noise. The result approaches `Full` as ``r\to n``. |
 
 Before sampling, choose a few points spread across the prior. At each
 point, subtract the `Full` log likelihood from the faster variant's log

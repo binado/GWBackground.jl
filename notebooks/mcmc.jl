@@ -26,8 +26,8 @@ end
 md"""
 ## Catalog model
 
-The spectrum is a `CatalogModel` built from a face-on `ReferenceCatalog` and scored by
-`gwbackground_turing_model` on a `DetectorNoise`. The catalog is face-on, so the model applies the `2/5` inclination average itself and there is no average mode to choose.
+The spectrum is a `CompactBinaryBackground` built from a face-on `ReferenceIntensityCatalog` and scored by
+`gwbackground_turing_model` via a `CrossCorrelationModel` (using `ShotNoise.None()`). The catalog is face-on, so the model applies the `2/5` inclination average itself and there is no average mode to choose.
 
 Hyperparameter *names* are declared by the prior `@model` in the sampling cell, whose `~` sites fix the variable creation order. Fixing a hyperparameter is Turing conditioning (`model | fixed`), so the chain carries exactly the sampled variables.
 """
@@ -125,7 +125,7 @@ begin
     draws = QuasiMonteCarlo.sample(
         num_sources, population[(:source_frame_mass, :spin_1z, :spin_2z)], catalog_sampler
     )
-    # `ReferenceCatalog` wants detector-frame masses at `reference_redshift` and bilby
+    # `ReferenceIntensityCatalog` wants detector-frame masses at `reference_redshift` and bilby
     # aligned spins. COBA tides and inclination are omitted (no tides; face-on catalog).
     samples = (
         mass_1 = (1 + reference_redshift) .* draws.source_frame_mass_1,
@@ -138,22 +138,23 @@ begin
     generator = IMRPhenomXAS(;
         minimum_frequency = first(catalog_frequencies), reference_frequency = 50.0
     )
-    reference = ReferenceCatalog(
+    reference = ReferenceIntensityCatalog(
         catalog_frequencies, generator, samples;
         proposal_log_prob = zeros(num_sources),
         reference_redshift,
         cosmology = fiducial_cosmology
     )
-    model = CatalogModel(
+    model = CompactBinaryBackground(
         reference;
-        frequencies,
         num_redshift_nodes = 16,
         merger_rate = (z, Λ) -> Λ.R₀,
         minimum_redshift = reference_redshift,
         maximum_redshift
     )
-    pair_obs = DetectorNoise(network, frequencies; observation_time)
-    signal = mean_cross_power(pair_obs, background_moments(model, fiducials, pair_obs))
+    correlation = CrossCorrelationModel(
+        model, network, frequencies; observation_time, shot_noise = ShotNoise.None()
+    )
+    signal = expected_cross_correlation(correlation, fiducials)
     eff_psd = effective_psd(network, frequencies)
     @info "reference catalog built" n_frequency_bins = length(frequencies) n_sources = size(
         reference.intensity, 2
@@ -178,7 +179,7 @@ In the cells below, we plot ``\Omega_{\mathrm{GW}}(f)`` as a function of the fre
 
 # ╔═╡ d4e5f6a7-b8c9-4d0e-1f2a-3b4c5d6e7f8a
 function plot_fiducial_omega_gw(model, fiducials, frequencies, eff_psd, observation_time)
-    Sh0 = spectral_density(model, fiducials)
+    Sh0 = spectral_density(model, frequencies, fiducials)
     f = frequencies
     df = frequency_bin_width(f)
     snr = spectral_snr(
@@ -235,7 +236,8 @@ begin
     end
     prior_model = catalog_prior(hyperprior)
     fixed = Base.structdiff(fiducials, sampled_prior)
-    turing_model = gwbackground_turing_model(model, pair_obs, signal, prior_model) | fixed
+    ℒ = likelihood(correlation, signal)
+    turing_model = gwbackground_turing_model(ℒ, prior_model) | fixed
     nuts = Turing.NUTS(
         sampler.nadapts,
         sampler.target_acceptance;
@@ -321,14 +323,15 @@ begin
     using FrequencyDomainWaveforms: IMRPhenomXAS
     using BackgroundCosmology: FlatLCDM
     using GWBackground:
-        DetectorNoise,
-        effective_psd,
-        CatalogModel,
+        CompactBinaryBackground,
+        CrossCorrelationModel,
         Network,
-        ReferenceCatalog,
-        background_moments,
+        ReferenceIntensityCatalog,
+        ShotNoise,
+        effective_psd,
+        expected_cross_correlation,
         gwbackground_turing_model,
-        mean_cross_power,
+        likelihood,
         spectral_density,
         Ωgw
     using GWPopulations: coba, OrderedUniformSourceMassPair

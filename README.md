@@ -10,7 +10,7 @@ The root repository is organized as a monorepo comprised of different small pack
 
 | Path | Role |
 |------|------|
-| [`GWBackground/`](GWBackground/) | Core library: redshift and spectral-density evaluation, detector PSDs/ORFs, reference catalogs and the `CatalogModel` spectrum, background simulation (`ForwardDiff` AD hook via package extension), Gaussian pair likelihoods (including polarized shot noise in `DetectorAndShotNoise`), and Turing model construction |
+| [`GWBackground/`](GWBackground/) | Core library: redshift and spectral-density evaluation, detector PSDs/ORFs, `ReferenceIntensityCatalog` and `CompactBinaryBackground`, `InspiralBackground`, background simulation (`ForwardDiff` AD hook via package extension), Gaussian pair likelihoods (`CrossCorrelationModel`, `ShotNoise`, `likelihood`), and Turing model construction |
 | [`GWPopulations/`](GWPopulations/) | Intrinsic populations, event-pool draws, and population catalog I/O |
 | [GWDistributions](https://github.com/binado/GravitationalWaves.jl/tree/main/packages/GWDistributions) | Population distributions from `packages/GWDistributions` in GravitationalWaves.jl, pinned at the commit that closed [GravitationalWaves.jl#73](https://github.com/binado/GravitationalWaves.jl/issues/73). Not a workspace member. |
 | [BackgroundCosmology.jl](https://github.com/binado/BackgroundCosmology.jl) | FLRW cosmology (`FlatLCDM`, `FlatWCDM`, `FlatW0WaCDM`). Not a workspace member; declared as a git source. |
@@ -73,12 +73,13 @@ and version aliases when releases are published.
 
 ### Data and model assembly
 
-1. Build a [`ReferenceCatalog`](GWBackground/src/catalog/reference.jl) of face-on intensities on a linear frequency grid.
-2. Wrap it in a `CatalogModel`. `H0` scales the spectrum as `φ⁻¹` and `R₀` as `φ`, with the catalog reference distance held fixed.
-3. Choose `DetectorNoise` for independent detector noise or `DetectorAndShotNoise` for detector noise and polarized catalog shot noise. Set `shot_noise` to `ShotNoise.Full()` (the default), `ShotNoise.Fixed(model, Λ₀)` for a fiducial covariance, or `ShotNoise.Projected(model, Λ₀; rank = 40)` for a varying covariance in a fixed subspace with uniform catalog weights. Spectrum-only models such as `InspiralBackground` support detector-only observations.
-4. The prior `@model` declares every hyperparameter and returns them as a `NamedTuple`. Fixing one is conditioning, `model | (; R₀ = fiducials.R₀)`.
-5. Build `gwbackground_turing_model(model, obs, data, prior)` with a pair-major data vector. Each catalog evaluation records `total_merger_rate` and `importance_relative_ess`.
-6. Sample with Turing NUTS and save chains to netCDF via `InferenceObjects.convert_to_inference_data(chain)` + `InferenceObjects.to_netcdf`.
+1. Build a [`ReferenceIntensityCatalog`](GWBackground/src/catalog/reference.jl) of face-on intensities on a linear frequency grid.
+2. Wrap it in a `CompactBinaryBackground`. `H0` scales the spectrum as `φ⁻¹` and `R₀` as `φ`, with the catalog reference distance held fixed.
+3. Bind the background to a `Network` and observed `frequencies` with `CrossCorrelationModel(bg, network, frequencies; observation_time, mask = nothing, shot_noise = ShotNoise.None(), sky = nothing)`. Set `shot_noise` to `ShotNoise.None()`, `ShotNoise.Full()`, `ShotNoise.Fixed(Λ₀)` for a fiducial covariance, or `ShotNoise.Projected(Λ₀; rank = 40)` for a varying covariance in a fixed subspace with uniform catalog weights. Spectrum-only models such as `InspiralBackground` support `ShotNoise.None()`.
+4. Bind a `(P, F)` cross-correlation matrix `X` with `ℒ = likelihood(correlation, X)` (supporting `loglikelihood(ℒ, Λ)`).
+5. The prior `@model` declares every hyperparameter and returns them as a `NamedTuple`. Fixing one is conditioning, `model | (; R₀ = fiducials.R₀)`.
+6. Build `gwbackground_turing_model(ℒ, prior)` with the bound likelihood `ℒ`. Each catalog evaluation records `total_merger_rate` (observer-frame Hz) and `importance_relative_ess` (no explicit `data` site; use `distribution(correlation, Λ)` or `simulate_cross_correlation` for predictive workflows).
+7. Sample with Turing NUTS and save chains to netCDF via `InferenceObjects.convert_to_inference_data(chain)` + `InferenceObjects.to_netcdf`.
 
 ### Simulated BNS observations
 
@@ -113,7 +114,7 @@ Notebooks live under [`notebooks/`](notebooks/) as Pluto (`.jl` with Pluto cell 
 
 | Notebook | Purpose |
 |----------|---------|
-| [`notebooks/mcmc.jl`](notebooks/mcmc.jl) | **Canonical** end-to-end `CatalogModel` build (700k-source COBA + IMRPhenomXAS catalog), Ω_GW plot, Turing NUTS, netCDF chain save. |
+| [`notebooks/mcmc.jl`](notebooks/mcmc.jl) | **Canonical** end-to-end `CompactBinaryBackground` build (COBA + IMRPhenomXAS catalog), Ω_GW plot, Turing NUTS, netCDF chain save. |
 | [`notebooks/madau_dickinson.jl`](notebooks/madau_dickinson.jl) | Segmented tidal BNS mock, Madau–Dickinson rate inference, and netCDF chain output. |
 
 ### Setup

@@ -48,19 +48,19 @@ begin
     using GWBackground
     using BackgroundCosmology: FlatLCDM
     using GWBackground:
-        CatalogModel,
-        DetectorAndShotNoise,
-        DetectorNoise,
+        CompactBinaryBackground,
+        CrossCorrelationModel,
         Network,
-        ReferenceCatalog,
-        simulate_cross_correlation,
+        ReferenceIntensityCatalog,
+        ShotNoise,
         SkySample,
         UniformWeights,
-        background_moments,
         effective_psd,
+        expected_cross_correlation,
         frequency_bin_width,
         gwbackground_turing_model,
-        mean_cross_power,
+        likelihood,
+        simulate_cross_correlation,
         spectral_density,
         spectral_snr,
         Ωgw
@@ -229,7 +229,7 @@ begin
         minimum_frequency = first(catalog_frequencies),
         reference_frequency,
     )
-    reference = ReferenceCatalog(
+    reference = ReferenceIntensityCatalog(
         catalog_frequencies,
         _generator,
         _draws;
@@ -240,22 +240,30 @@ begin
 end
 
 # ╔═╡ 1a2b3c4d-0012-4a00-8000-000000000012
-model = CatalogModel(
+model = CompactBinaryBackground(
     reference;
-    frequencies = frequencies,
     num_redshift_nodes = num_redshift_nodes,
     merger_rate = merger_rate,
     minimum_redshift = minimum_redshift,
     maximum_redshift = maximum_redshift,
-    weighting = UniformWeights(; cache_second_moment = (likelihood_variant === :dense)),
+    weighting = UniformWeights(),
 )
 
 # ╔═╡ 1a2b3c4d-0013-4a00-8000-000000000013
 begin
-    pair_obs = if likelihood_variant === :diagonal
-        DetectorNoise(network, frequencies; observation_time)
+    correlation = if likelihood_variant === :diagonal
+        CrossCorrelationModel(
+            model, network, frequencies; observation_time, shot_noise = ShotNoise.None()
+        )
     elseif likelihood_variant === :dense
-        DetectorAndShotNoise(network, frequencies, isotropic_sky(response_draws, response_seed); observation_time)
+        CrossCorrelationModel(
+            model,
+            network,
+            frequencies;
+            observation_time,
+            shot_noise = ShotNoise.Full(),
+            sky = isotropic_sky(response_draws, response_seed),
+        )
     else
         throw(ArgumentError("unsupported likelihood_variant $(repr(likelihood_variant))"))
     end
@@ -274,9 +282,9 @@ begin
             simulate_detector_noise = observation.detector_noise,
         )
         @info "simulated mock observation" events = sum(draw.segment_counts)
-        vec(permutedims(draw.cross_correlation_estimator))
+        draw.cross_correlation_estimator
     else
-        mean_cross_power(pair_obs, background_moments(model, fiducials, pair_obs))
+        expected_cross_correlation(correlation, fiducials)
     end
 end
 
@@ -292,7 +300,7 @@ Inspect the dimensionless gravitational-wave energy density $\Omega_{\mathrm{GW}
 
 # ╔═╡ 1a2b3c4d-0016-4a00-8000-000000000016
 function plot_fiducial_omega_gw(model, fiducials, frequencies, eff_psd, observation_time)
-    Sh0 = spectral_density(model, fiducials)
+    Sh0 = spectral_density(model, frequencies, fiducials)
     f = frequencies
     df = frequency_bin_width(f)
     snr = spectral_snr(Sh0, eff_psd, observation_time, df)
@@ -346,7 +354,8 @@ end
 begin
     _sampled_prior = NamedTuple{Tuple(sample_only)}(hyperprior)
     _fixed = Base.structdiff(fiducials, _sampled_prior)
-    turing_model = gwbackground_turing_model(model, pair_obs, signal, md_prior(hyperprior)) | _fixed
+    ℒ = likelihood(correlation, signal)
+    turing_model = gwbackground_turing_model(ℒ, md_prior(hyperprior)) | _fixed
     _nuts = Turing.NUTS(
         sampler.nadapts,
         sampler.target_acceptance;
