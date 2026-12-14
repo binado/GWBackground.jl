@@ -444,3 +444,209 @@ function amplitude_weights(
     projected = correlation.variance \ μ
     return projected ./ dot(projected, μ)
 end
+
+abstract type _AbstractCrossCorrelationLikelihood end
+
+struct _DirectLikelihood{
+        C <: CrossCorrelationModel, V <: AbstractVector{Float64},
+    } <: _AbstractCrossCorrelationLikelihood
+    correlation::C
+    data::V
+end
+
+function _direct_likelihood(correlation::CrossCorrelationModel, X::AbstractMatrix{<:Real})
+    x = convert(Vector{Float64}, cross_correlation_vector(correlation, X))
+    all(isfinite, x) ||
+        throw(ArgumentError("cross-correlation data must be finite on all counted entries"))
+    return _DirectLikelihood(correlation, x)
+end
+
+_build_likelihood(correlation::CrossCorrelationModel, x::Vector{Float64}) =
+    _DirectLikelihood(correlation, x)
+
+"""
+    likelihood(correlation::CrossCorrelationModel, X::AbstractMatrix{<:Real})
+
+Bind a `(npair, nfreq)` cross-correlation data matrix `X` to `correlation` and return a
+reusable likelihood object supporting `loglikelihood(ℒ, Λ)`.
+"""
+function likelihood(correlation::CrossCorrelationModel, X::AbstractMatrix{<:Real})
+    x = convert(Vector{Float64}, cross_correlation_vector(correlation, X))
+    all(isfinite, x) ||
+        throw(ArgumentError("cross-correlation data must be finite on all counted entries"))
+    return _build_likelihood(correlation, x)
+end
+
+Distributions.loglikelihood(ℒ::_AbstractCrossCorrelationLikelihood, Λ::NamedTuple) =
+    _evaluate_likelihood(ℒ, Λ).loglikelihood
+
+function _evaluate_correlation(
+        correlation::CrossCorrelationModel{<:Any, _NoShotNoise},
+        Λ::NamedTuple
+    )
+    spectrum = spectral_density(correlation.background, Λ)
+    return (;
+        spectrum,
+        shot = nothing,
+        total_merger_rate = nothing,
+        importance_relative_ess = nothing,
+    )
+end
+
+function _evaluate_compact_binary_mean_only(
+        correlation::CrossCorrelationModel{<:_PreparedCompactBinaryBackground},
+        Λ::NamedTuple
+    )
+    moments, ess = _catalog_moments(correlation.background, Λ, Val(false); strict = false)
+    return (;
+        spectrum = moments.spectral_density,
+        shot = nothing,
+        total_merger_rate = moments.total_merger_rate,
+        importance_relative_ess = ess,
+    )
+end
+
+function _evaluate_correlation(
+        correlation::CrossCorrelationModel{<:_PreparedCompactBinaryBackground, _NoShotNoise},
+        Λ::NamedTuple
+    )
+    return _evaluate_compact_binary_mean_only(correlation, Λ)
+end
+
+function _evaluate_correlation(
+        correlation::CrossCorrelationModel{
+            <:_PreparedCompactBinaryBackground, <:_CrossCorrelationFixedShotNoise,
+        },
+        Λ::NamedTuple
+    )
+    return _evaluate_compact_binary_mean_only(correlation, Λ)
+end
+
+function _evaluate_correlation(
+        correlation::CrossCorrelationModel{<:_PreparedCompactBinaryBackground, _FullShotNoise},
+        Λ::NamedTuple
+    )
+    moments, ess = _catalog_moments(correlation.background, Λ, Val(true); strict = false)
+    return (;
+        spectrum = moments.spectral_density,
+        shot = moments.intensity_second_moment,
+        total_merger_rate = moments.total_merger_rate,
+        importance_relative_ess = ess,
+    )
+end
+
+function _evaluate_correlation(
+        correlation::CrossCorrelationModel{
+            <:_PreparedCompactBinaryBackground, _CrossCorrelationProjectedShotNoise,
+        },
+        Λ::NamedTuple
+    )
+    bg = correlation.background.background
+    shot = correlation.shot
+    cosmo, rate, ratio, kernel = _kernel_state(bg, Λ)
+    weights = _second_moment_weights(bg, cosmo, kernel, ratio)
+    reduced = _reduced_shot_covariance(shot, weights)
+    spectrum = _contract_intensity(shot.mean_nodes, kernel)
+    merger_rate = _total_merger_rate(bg, cosmo, rate)
+    ess = _relative_ess(bg.weighting, nothing; strict = false)
+    return (;
+        spectrum,
+        shot = reduced,
+        total_merger_rate = merger_rate,
+        importance_relative_ess = ess,
+    )
+end
+
+function _direct_loglikelihood(
+        correlation::CrossCorrelationModel{<:Any, _NoShotNoise},
+        data::AbstractVector{Float64},
+        spectrum::AbstractVector{<:Real},
+        ::Nothing
+    )
+    all(isfinite, spectrum) || return -Inf
+    μ = _mean_cross_power(correlation, spectrum)
+    all(isfinite, μ) || return -Inf
+    diag_var = correlation.variance.diag
+    sqmahal = sum(abs2.(data .- μ) ./ diag_var)
+    logdetcov = sum(log, diag_var)
+    score = -(length(data) * log(2π) + logdetcov + sqmahal) / 2
+    return isfinite(score) ? score : -Inf
+end
+
+function _direct_loglikelihood(
+        correlation::CrossCorrelationModel{<:Any, <:_CrossCorrelationFixedShotNoise},
+        data::AbstractVector{Float64},
+        spectrum::AbstractVector{<:Real},
+        ::Nothing
+    )
+    all(isfinite, spectrum) || return -Inf
+    μ = _mean_cross_power(correlation, spectrum)
+    all(isfinite, μ) || return -Inf
+    Σ = correlation.shot.covariance
+    sqmahal = sum(abs2, Σ.chol.L \ (data .- μ))
+    score = -(length(data) * log(2π) + logdet(Σ) + sqmahal) / 2
+    return isfinite(score) ? score : -Inf
+end
+
+function _direct_loglikelihood(
+        correlation::CrossCorrelationModel{<:Any, _FullShotNoise},
+        data::AbstractVector{Float64},
+        spectrum::AbstractVector{<:Real},
+        moment::AbstractMatrix{<:Real}
+    )
+    (all(isfinite, spectrum) && all(isfinite, moment)) || return -Inf
+    μ = _mean_cross_power(correlation, spectrum)
+    all(isfinite, μ) || return -Inf
+    cov = _cc_catalog_covariance(
+        correlation.index,
+        length(correlation.frequencies),
+        correlation.shot.duration,
+        correlation.shot.connected,
+        moment,
+    )
+    cov[diagind(cov)] .+= correlation.variance.diag
+    all(isfinite, cov) || return -Inf
+    factor = cholesky(Symmetric(cov); check = false)
+    issuccess(factor) || return -Inf
+    sqmahal = sum(abs2, factor.L \ (data .- μ))
+    score = -(length(data) * log(2π) + logdet(factor) + sqmahal) / 2
+    return isfinite(score) ? score : -Inf
+end
+
+function _direct_loglikelihood(
+        correlation::CrossCorrelationModel{<:Any, _CrossCorrelationProjectedShotNoise},
+        data::AbstractVector{Float64},
+        spectrum::AbstractVector{<:Real},
+        reduced::Symmetric
+    )
+    (all(isfinite, spectrum) && all(isfinite, reduced)) || return -Inf
+    μ = _mean_cross_power(correlation, spectrum)
+    all(isfinite, μ) || return -Inf
+    factor = cholesky(reduced + I; check = false)
+    issuccess(factor) || return -Inf
+    shot = correlation.shot
+    x = (data .- μ) ./ shot.detector_std
+    y = _contract_intensity(transpose(shot.basis), x)
+    complement = x - _contract_intensity(shot.basis, y)
+    sqmahal = sum(abs2, complement) + sum(abs2, factor.L \ y)
+    logdetcov = shot.detector_logdet + logdet(factor)
+    score = -(length(data) * log(2π) + logdetcov + sqmahal) / 2
+    return isfinite(score) ? score : -Inf
+end
+
+function _evaluate_likelihood(ℒ::_DirectLikelihood, Λ::NamedTuple)
+    eval = _evaluate_correlation(ℒ.correlation, Λ)
+    if eval.importance_relative_ess !== nothing && !isfinite(eval.importance_relative_ess)
+        return (;
+            loglikelihood = -Inf,
+            total_merger_rate = eval.total_merger_rate,
+            importance_relative_ess = eval.importance_relative_ess,
+        )
+    end
+    score = _direct_loglikelihood(ℒ.correlation, ℒ.data, eval.spectrum, eval.shot)
+    return (;
+        loglikelihood = score,
+        total_merger_rate = eval.total_merger_rate,
+        importance_relative_ess = eval.importance_relative_ess,
+    )
+end

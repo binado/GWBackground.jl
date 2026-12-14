@@ -13,6 +13,7 @@ module GWBackground
 
 using DataInterpolations: LinearInterpolation
 using Distributions
+import Distributions: loglikelihood
 using FastGaussQuadrature: gausslegendre
 using LinearAlgebra
 using PDMats: PDMat
@@ -149,6 +150,8 @@ export CrossCorrelationModel,
     amplitude_weights,
     amplitude_estimate,
     amplitude_variance,
+    likelihood,
+    loglikelihood,
     gwbackground_turing_model
 
 function __init__()

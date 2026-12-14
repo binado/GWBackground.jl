@@ -23,6 +23,8 @@ using GWBackground:
     distribution,
     expected_cross_correlation,
     intensity_second_moment,
+    likelihood,
+    loglikelihood,
     network_spectral_density_estimator,
     simulate_cross_correlation,
     spectral_density,
@@ -473,4 +475,302 @@ end
     b = W * a + [0.002, -0.003, 0.005, -0.004]
     mean = GWBackground._compress_mean(W, b)
     @test GWBackground._residual_norm2(mean, a) ≈ sum(abs2, b - W * a) rtol = 1.0e-4
+end
+
+@testset "likelihood and loglikelihood match distribution logpdf and gradients" begin
+    frequencies = [20.0, 45.0, 70.0]
+    sky = _sky()
+    observation_time = 0.5
+    mask = [true, false, true]
+    pair_mask = Bool[true false true; true true false; false true true]
+
+    uniform_bg = _projection_catalog()
+    reweighted_bg = _reweighted_model()
+    inspiral_bg = InspiralBackground(
+        (z, Λ) -> Λ.R₀;
+        minimum_redshift = 0.05,
+        maximum_redshift = 1.0,
+        minimum_component_mass = 5.0,
+        maximum_component_mass = 50.0,
+        redshift_quadrature_order = 16,
+    )
+    toy_bg = _PowerLawToy()
+
+    Λ_uniform = (; H0 = 67.66, Ωm = 0.3, R₀ = 30.0, γ = 2.0)
+    Λ_reweighted = (; H0 = 67.66, Ωm = 0.3, R₀ = 30.0, μ = 33.0)
+    Λ_inspiral = (; H0 = 67.66, Ωm = 0.3, R₀ = 30.0)
+    Λ_toy = (; A = 1.0e-46, α = -2.3)
+
+    # CompactBinaryBackground (uniform) × all 4 ShotNoise strategies, including masked data
+    for (label, shot_noise, active_mask) in (
+            ("None", ShotNoise.None(), nothing),
+            ("None masked", ShotNoise.None(), pair_mask),
+            ("Full", ShotNoise.Full(), nothing),
+            ("Full masked", ShotNoise.Full(), mask),
+            ("Fixed", ShotNoise.Fixed(Λ_uniform), pair_mask),
+            ("Projected", ShotNoise.Projected(Λ_uniform; rank = 2), pair_mask),
+        )
+        corr = CrossCorrelationModel(
+            uniform_bg, _DETECTORS, frequencies;
+            observation_time, mask = active_mask, shot_noise, sky,
+        )
+        sim = simulate_cross_correlation(
+            MersenneTwister(101), spectral_density(uniform_bg, frequencies, Λ_uniform),
+            _DETECTORS, frequencies; observation_time, simulate_detector_noise = true,
+        )
+        X = sim.cross_correlation_estimator
+        x = cross_correlation_vector(corr, X)
+
+        ℒ = likelihood(corr, X)
+        ℒ_ref = GWBackground._direct_likelihood(corr, X)
+        eval = GWBackground._evaluate_likelihood(ℒ, Λ_uniform)
+        ref_score = logpdf(distribution(corr, Λ_uniform), x)
+
+        @test loglikelihood(ℒ, Λ_uniform) ≈ ref_score atol = 1.0e-12 rtol = 0
+        @test loglikelihood(ℒ_ref, Λ_uniform) ≈ ref_score atol = 1.0e-12 rtol = 0
+        @test eval.loglikelihood ≈ ref_score atol = 1.0e-12 rtol = 0
+        @test eval.total_merger_rate ≈ total_merger_rate(uniform_bg, Λ_uniform)
+        @test eval.importance_relative_ess == 1.0
+
+        grad_ll = ForwardDiff.gradient(
+            θ -> loglikelihood(ℒ, (; H0 = θ[1], Ωm = 0.3, R₀ = θ[2], γ = θ[3])),
+            [Λ_uniform.H0, Λ_uniform.R₀, Λ_uniform.γ],
+        )
+        grad_ref = ForwardDiff.gradient(
+            θ -> logpdf(distribution(corr, (; H0 = θ[1], Ωm = 0.3, R₀ = θ[2], γ = θ[3])), x),
+            [Λ_uniform.H0, Λ_uniform.R₀, Λ_uniform.γ],
+        )
+        @test grad_ll ≈ grad_ref rtol = 1.0e-12
+    end
+
+    # CompactBinaryBackground (reweighted) × supported ShotNoise (None, Full, Fixed)
+    rew_freqs = [20.0, 40.0, 60.0]
+    for shot_noise in (ShotNoise.None(), ShotNoise.Full(), ShotNoise.Fixed(Λ_reweighted))
+        corr = CrossCorrelationModel(
+            reweighted_bg, _DETECTORS, rew_freqs;
+            observation_time, mask = pair_mask, shot_noise, sky,
+        )
+        sim = simulate_cross_correlation(
+            MersenneTwister(102), spectral_density(reweighted_bg, rew_freqs, Λ_reweighted),
+            _DETECTORS, rew_freqs; observation_time, simulate_detector_noise = true,
+        )
+        X = sim.cross_correlation_estimator
+        x = cross_correlation_vector(corr, X)
+        ℒ = likelihood(corr, X)
+        eval = GWBackground._evaluate_likelihood(ℒ, Λ_reweighted)
+        ref_score = logpdf(distribution(corr, Λ_reweighted), x)
+
+        @test loglikelihood(ℒ, Λ_reweighted) ≈ ref_score atol = 1.0e-12 rtol = 0
+        @test eval.total_merger_rate ≈ total_merger_rate(reweighted_bg, Λ_reweighted)
+        @test eval.importance_relative_ess ≈ GWBackground.importance_relative_ess(reweighted_bg, Λ_reweighted)
+
+        grad_ll = ForwardDiff.gradient(
+            θ -> loglikelihood(ℒ, (; H0 = θ[1], Ωm = 0.3, R₀ = θ[2], μ = θ[3])),
+            [Λ_reweighted.H0, Λ_reweighted.R₀, Λ_reweighted.μ],
+        )
+        grad_ref = ForwardDiff.gradient(
+            θ -> logpdf(distribution(corr, (; H0 = θ[1], Ωm = 0.3, R₀ = θ[2], μ = θ[3])), x),
+            [Λ_reweighted.H0, Λ_reweighted.R₀, Λ_reweighted.μ],
+        )
+        @test grad_ll ≈ grad_ref rtol = 1.0e-12
+    end
+
+    # InspiralBackground and minimal custom AbstractBackground (ShotNoise.None)
+    for (bg, Λ_bg, extract, θ0) in (
+            (inspiral_bg, Λ_inspiral, θ -> (; H0 = 67.66, Ωm = θ[1], R₀ = θ[2]), [0.3, 30.0]),
+            (toy_bg, Λ_toy, θ -> (; A = θ[1], α = θ[2]), [1.0e-46, -2.3]),
+        )
+        corr = CrossCorrelationModel(bg, _DETECTORS, frequencies; observation_time, mask = pair_mask)
+        sim = simulate_cross_correlation(
+            MersenneTwister(103), spectral_density(bg, frequencies, Λ_bg),
+            _DETECTORS, frequencies; observation_time, simulate_detector_noise = true,
+        )
+        X = sim.cross_correlation_estimator
+        x = cross_correlation_vector(corr, X)
+        ℒ = likelihood(corr, X)
+        eval = GWBackground._evaluate_likelihood(ℒ, Λ_bg)
+        ref_score = logpdf(distribution(corr, Λ_bg), x)
+
+        @test loglikelihood(ℒ, Λ_bg) ≈ ref_score atol = 1.0e-12 rtol = 0
+        @test eval.total_merger_rate === nothing
+        @test eval.importance_relative_ess === nothing
+        @test ForwardDiff.gradient(θ -> loglikelihood(ℒ, extract(θ)), θ0) ≈
+            ForwardDiff.gradient(θ -> logpdf(distribution(corr, extract(θ)), x), θ0) rtol = 1.0e-12
+    end
+end
+
+@testset "single-pass population evaluation per proposal" begin
+    frequencies = [20.0, 40.0, 60.0]
+    sky = _sky()
+    observation_time = 0.5
+    num_nodes = 6
+    rate_calls = Ref(0)
+    log_prob_calls = Ref(0)
+
+    catalog = ReferenceIntensityCatalog(;
+        frequencies = [10.0, 30.0, 60.0, 120.0],
+        intensity = hcat(fill(1.0e-46, 4), fill(4.0e-46, 4)),
+        intrinsic = (mass_1 = [30.0, 36.0], mass_2 = [20.0, 29.0]),
+        proposal_log_prob = zeros(2),
+        reference_redshift = 0.05,
+        reference_distance = luminosity_distance(FlatLCDM(67.66, 0.3), 0.05),
+    )
+    counted_reweighted = CompactBinaryBackground(
+        catalog;
+        num_redshift_nodes = num_nodes,
+        merger_rate = (z, Λ) -> (rate_calls[] += 1; Λ.R₀),
+        minimum_redshift = 0.05,
+        maximum_redshift = 1.0,
+        weighting = Reweighting(
+            (intrinsic, Λ) -> (
+                log_prob_calls[] += 1;
+                [-0.5 * ((intrinsic.mass_1[i] - Λ.μ) / 2.0)^2 for i in 1:2]
+            ),
+        ),
+    )
+    counted_uniform = CompactBinaryBackground(
+        catalog;
+        num_redshift_nodes = num_nodes,
+        merger_rate = (z, Λ) -> (rate_calls[] += 1; Λ.R₀),
+        minimum_redshift = 0.05,
+        maximum_redshift = 1.0,
+    )
+    Λ_rew = (; H0 = 67.66, Ωm = 0.3, R₀ = 30.0, μ = 33.0)
+    X = zeros(3, 3)
+
+    for shot_noise in (ShotNoise.None(), ShotNoise.Full(), ShotNoise.Fixed(Λ_rew))
+        corr = CrossCorrelationModel(counted_reweighted, _DETECTORS, frequencies; observation_time, shot_noise, sky)
+        ℒ = likelihood(corr, X)
+
+        rate_calls[] = 0
+        log_prob_calls[] = 0
+        loglikelihood(ℒ, Λ_rew)
+        @test rate_calls[] == num_nodes
+        @test log_prob_calls[] == 1
+
+        rate_calls[] = 0
+        log_prob_calls[] = 0
+        GWBackground._evaluate_likelihood(ℒ, Λ_rew)
+        @test rate_calls[] == num_nodes
+        @test log_prob_calls[] == 1
+    end
+
+    corr_proj = CrossCorrelationModel(
+        counted_uniform, _DETECTORS, frequencies;
+        observation_time, shot_noise = ShotNoise.Projected(_Λ; rank = 2), sky,
+    )
+    ℒ_proj = likelihood(corr_proj, X)
+    rate_calls[] = 0
+    loglikelihood(ℒ_proj, _Λ)
+    @test rate_calls[] == num_nodes
+    rate_calls[] = 0
+    GWBackground._evaluate_likelihood(ℒ_proj, _Λ)
+    @test rate_calls[] == num_nodes
+end
+
+@testset "likelihood rejection semantics, error propagation, and data validation" begin
+    frequencies = [20.0, 45.0, 70.0]
+    sky = _sky()
+    observation_time = 0.5
+    X = zeros(3, 3)
+
+    # Nonfinite merger rate -> -Inf
+    uniform_bg = _projection_catalog()
+    corr_none = CrossCorrelationModel(uniform_bg, _DETECTORS, frequencies; observation_time)
+    ℒ_none = likelihood(corr_none, X)
+    @test loglikelihood(ℒ_none, (; H0 = 67.66, Ωm = 0.3, R₀ = NaN, γ = 2.0)) == -Inf
+    @test loglikelihood(ℒ_none, (; H0 = 67.66, Ωm = 0.3, R₀ = Inf, γ = 2.0)) == -Inf
+
+    # Non-PD covariance -> -Inf without throwing PosDefException
+    Λ_base = (; H0 = 67.66, Ωm = 0.3, R₀ = 30.0, γ = 2.0)
+    for shot_noise in (ShotNoise.Full(), ShotNoise.Projected(Λ_base; rank = 2))
+        corr = CrossCorrelationModel(uniform_bg, _DETECTORS, frequencies; observation_time, shot_noise, sky)
+        ℒ = likelihood(corr, X)
+        @test loglikelihood(ℒ, (; H0 = 67.66, Ωm = 0.3, R₀ = -1.0e30, γ = 2.0)) == -Inf
+    end
+
+    # Reweighting: NaN/+Inf log weights -> -Inf, all -Inf log weights -> finite score with ESS == 0.0
+    catalog = ReferenceIntensityCatalog(;
+        frequencies = [10.0, 30.0, 60.0, 120.0],
+        intensity = hcat(fill(1.0e-46, 4), fill(4.0e-46, 4)),
+        intrinsic = (mass_1 = [30.0, 36.0], mass_2 = [20.0, 29.0]),
+        proposal_log_prob = zeros(2),
+        reference_redshift = 0.05,
+        reference_distance = luminosity_distance(FlatLCDM(67.66, 0.3), 0.05),
+    )
+    flagged_bg = CompactBinaryBackground(
+        catalog;
+        num_redshift_nodes = 6,
+        merger_rate = (z, Λ) -> Λ.R₀,
+        minimum_redshift = 0.05,
+        maximum_redshift = 1.0,
+        weighting = Reweighting((intrinsic, Λ) -> fill(Λ.w, 2)),
+    )
+    rew_freqs = [20.0, 40.0, 60.0]
+    for shot_noise in (ShotNoise.None(), ShotNoise.Full(), ShotNoise.Fixed((; H0 = 67.66, Ωm = 0.3, R₀ = 30.0, w = 0.0)))
+        corr = CrossCorrelationModel(flagged_bg, _DETECTORS, rew_freqs; observation_time, shot_noise, sky)
+        ℒ = likelihood(corr, X)
+        @test loglikelihood(ℒ, (; H0 = 67.66, Ωm = 0.3, R₀ = 30.0, w = NaN)) == -Inf
+        @test loglikelihood(ℒ, (; H0 = 67.66, Ωm = 0.3, R₀ = 30.0, w = Inf)) == -Inf
+        zero_ess = GWBackground._evaluate_likelihood(ℒ, (; H0 = 67.66, Ωm = 0.3, R₀ = 30.0, w = -Inf))
+        @test isfinite(zero_ess.loglikelihood)
+        @test zero_ess.importance_relative_ess == 0.0
+    end
+
+    # Programming errors inside merger_rate or log_prob propagate untouched
+    bad_rate_bg = CompactBinaryBackground(
+        catalog;
+        num_redshift_nodes = 6,
+        merger_rate = (z, Λ) -> Λ.missing_field,
+        minimum_redshift = 0.05,
+        maximum_redshift = 1.0,
+    )
+    ℒ_bad_rate = likelihood(CrossCorrelationModel(bad_rate_bg, _DETECTORS, rew_freqs; observation_time), X)
+    @test_throws FieldError loglikelihood(ℒ_bad_rate, _Λ)
+
+    bounds_rate_bg = CompactBinaryBackground(
+        catalog;
+        num_redshift_nodes = 6,
+        merger_rate = (z, Λ) -> [1.0][2],
+        minimum_redshift = 0.05,
+        maximum_redshift = 1.0,
+    )
+    ℒ_bounds = likelihood(CrossCorrelationModel(bounds_rate_bg, _DETECTORS, rew_freqs; observation_time), X)
+    @test_throws BoundsError loglikelihood(ℒ_bounds, _Λ)
+
+    bad_logprob_bg = CompactBinaryBackground(
+        catalog;
+        num_redshift_nodes = 6,
+        merger_rate = (z, Λ) -> Λ.R₀,
+        minimum_redshift = 0.05,
+        maximum_redshift = 1.0,
+        weighting = Reweighting((intrinsic, Λ) -> [1.0][2] .+ zeros(2)),
+    )
+    ℒ_bad_lp = likelihood(CrossCorrelationModel(bad_logprob_bg, _DETECTORS, rew_freqs; observation_time), X)
+    @test_throws BoundsError loglikelihood(ℒ_bad_lp, _Λ)
+
+    # Reuse one CrossCorrelationModel across X₁, X₂, and reject nonfinite counted data
+    corr_reuse = CrossCorrelationModel(
+        uniform_bg, _DETECTORS, frequencies;
+        observation_time, mask = [true, false, true],
+    )
+    X1 = ones(3, 3)
+    X2 = 2.0 .* ones(3, 3)
+    ℒ1 = likelihood(corr_reuse, X1)
+    ℒ2 = likelihood(corr_reuse, X2)
+    @test loglikelihood(ℒ1, Λ_base) != loglikelihood(ℒ2, Λ_base)
+
+    X_nan_counted = copy(X1)
+    X_nan_counted[1, 1] = NaN
+    @test_throws ArgumentError likelihood(corr_reuse, X_nan_counted)
+    @test_throws ArgumentError GWBackground._direct_likelihood(corr_reuse, X_nan_counted)
+
+    X_inf_counted = copy(X1)
+    X_inf_counted[2, 3] = Inf
+    @test_throws ArgumentError likelihood(corr_reuse, X_inf_counted)
+
+    # Nonfinite uncounted (masked-out) entries do not throw and do not affect loglikelihood
+    X_nan_masked = copy(X1)
+    X_nan_masked[:, 2] .= NaN
+    @test loglikelihood(likelihood(corr_reuse, X_nan_masked), Λ_base) == loglikelihood(ℒ1, Λ_base)
 end
