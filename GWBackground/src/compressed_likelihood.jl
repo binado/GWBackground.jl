@@ -5,13 +5,21 @@ struct _CompressedMean{M <: AbstractMatrix, V <: AbstractVector, T <: Real}
 end
 
 # Prepared once per observation; `model` is the catalog the node responses came from.
-struct _CompressedLikelihood{C <: CompactBinaryBackground, M <: _CompressedMean, T <: Real}
+struct _CompressedLikelihood{
+        C <: CompactBinaryBackground, M <: _CompressedMean, T <: Real,
+    } <: _AbstractCrossCorrelationLikelihood
     model::C
     mean::M
     normalization::T
 end
 
-struct _CompressedProjectedLikelihood{C <: CompactBinaryBackground, M <: _CompressedMean, S <: ProjectedShotNoise, P, T <: Real}
+struct _CompressedProjectedLikelihood{
+        C <: CompactBinaryBackground,
+        M <: _CompressedMean,
+        S <: Union{ProjectedShotNoise, _CrossCorrelationProjectedShotNoise},
+        P,
+        T <: Real,
+    } <: _AbstractCrossCorrelationLikelihood
     model::C
     mean::M
     shot::S
@@ -21,9 +29,13 @@ end
 
 # Catalogs whose intensity average does not depend on the hyperparameters.
 const _UniformCatalog = CompactBinaryBackground{<:Any, <:Any, <:Any, <:_UniformContraction}
+const _PreparedUniformCatalog = _PreparedCompactBinaryBackground{<:_UniformCatalog}
 # Observations whose covariance factor does not depend on the hyperparameters.
 const _CompressibleNoise = Union{
     DetectorNoise, DetectorAndShotNoise{<:FixedShotNoise}, DetectorAndShotNoise{<:ProjectedShotNoise},
+}
+const _CompressibleCrossCorrelationShot = Union{
+    _NoShotNoise, _CrossCorrelationFixedShotNoise, _CrossCorrelationProjectedShotNoise,
 }
 
 @doc raw"""
@@ -64,18 +76,37 @@ function _prepare_likelihood(model::_UniformCatalog, obs::_CompressibleNoise, da
     return _prepare_compressed(model, obs, response, data)
 end
 
+function _build_likelihood(
+        correlation::CrossCorrelationModel{
+            <:_PreparedUniformCatalog, <:_CompressibleCrossCorrelationShot,
+        },
+        x::Vector{Float64}
+    )
+    prepared = correlation.background
+    model = prepared.background
+    nodes = if correlation.shot isa _CrossCorrelationProjectedShotNoise
+        correlation.shot.mean_nodes
+    else
+        _mean_spectrum_nodes(prepared)
+    end
+    F = Matrix{Float64}(undef, length(x), size(nodes, 2))
+    for k in axes(nodes, 2)
+        F[:, k] = _mean_cross_power(correlation, view(nodes, :, k))
+    end
+    return _prepare_compressed(model, correlation, F, x)
+end
+
 # For detector-only or fixed noise the covariance is ``LL^T``; whiten the data and each
 # mean-node response once so that ``-2 loglike = |b - W a|^2 + c``.
-function _prepare_compressed(model, obs::DetectorNoise, F, data)
-    σ = sqrt.(obs.variance.diag)
+function _compress_diagonal(model, diag_var, F, data)
+    σ = sqrt.(diag_var)
     mean = _compress_mean(F ./ σ, data ./ σ)
-    normalization = sum(log, obs.variance.diag) + length(data) * log(2π)
+    normalization = sum(log, diag_var) + length(data) * log(2π)
     return _CompressedLikelihood(model, mean, normalization)
 end
 
-function _prepare_compressed(model, obs::DetectorAndShotNoise{<:FixedShotNoise}, F, data)
-    covariance = obs.shot.covariance
-    L = cholesky(covariance).L
+function _compress_fixed(model, covariance, F, data)
+    L = covariance.chol.L
     mean = _compress_mean(L \ F, L \ data)
     normalization = logdet(covariance) + length(data) * log(2π)
     return _CompressedLikelihood(model, mean, normalization)
@@ -83,8 +114,7 @@ end
 
 # Whiten by detector noise, keep the retained modes `U' * W` and `U' * b` as they are, and
 # compress only the complement of the basis.
-function _prepare_compressed(model, obs::DetectorAndShotNoise{<:ProjectedShotNoise}, F, data)
-    shot = obs.shot
+function _compress_projected(model, shot, F, data)
     W = F ./ shot.detector_std
     b = data ./ shot.detector_std
     U = shot.basis
@@ -94,7 +124,32 @@ function _prepare_compressed(model, obs::DetectorAndShotNoise{<:ProjectedShotNoi
     return _CompressedProjectedLikelihood(model, mean, shot, projected, normalization)
 end
 
+_prepare_compressed(model, obs::DetectorNoise, F, data) =
+    _compress_diagonal(model, obs.variance.diag, F, data)
+_prepare_compressed(model, obs::DetectorAndShotNoise{<:FixedShotNoise}, F, data) =
+    _compress_fixed(model, obs.shot.covariance, F, data)
+_prepare_compressed(model, obs::DetectorAndShotNoise{<:ProjectedShotNoise}, F, data) =
+    _compress_projected(model, obs.shot, F, data)
+
+_prepare_compressed(model, corr::CrossCorrelationModel{<:Any, _NoShotNoise}, F, data) =
+    _compress_diagonal(model, corr.variance.diag, F, data)
+_prepare_compressed(
+    model, corr::CrossCorrelationModel{<:Any, <:_CrossCorrelationFixedShotNoise}, F, data
+) = _compress_fixed(model, corr.shot.covariance, F, data)
+_prepare_compressed(
+    model, corr::CrossCorrelationModel{<:Any, _CrossCorrelationProjectedShotNoise}, F, data
+) = _compress_projected(model, corr.shot, F, data)
+
 const _Compressed = Union{_CompressedLikelihood, _CompressedProjectedLikelihood}
+
+function _evaluate_likelihood(ℒ::_Compressed, Λ::NamedTuple)
+    result, ess = _evaluate_compressed(ℒ, Λ; strict = false)
+    return (;
+        loglikelihood = result.loglikelihood,
+        total_merger_rate = result.total_merger_rate,
+        importance_relative_ess = ess,
+    )
+end
 
 # Returns `(; total_merger_rate, loglikelihood)` and the importance ESS for one proposal.
 function _evaluate_compressed(likelihood::_Compressed, Λ; strict = true)

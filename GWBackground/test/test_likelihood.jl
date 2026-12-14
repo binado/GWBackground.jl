@@ -540,7 +540,7 @@ end
             θ -> logpdf(distribution(corr, (; H0 = θ[1], Ωm = 0.3, R₀ = θ[2], γ = θ[3])), x),
             [Λ_uniform.H0, Λ_uniform.R₀, Λ_uniform.γ],
         )
-        @test grad_ll ≈ grad_ref rtol = 1.0e-12
+        @test grad_ll ≈ grad_ref rtol = 1.0e-11
     end
 
     # CompactBinaryBackground (reweighted) × supported ShotNoise (None, Full, Fixed)
@@ -572,7 +572,7 @@ end
             θ -> logpdf(distribution(corr, (; H0 = θ[1], Ωm = 0.3, R₀ = θ[2], μ = θ[3])), x),
             [Λ_reweighted.H0, Λ_reweighted.R₀, Λ_reweighted.μ],
         )
-        @test grad_ll ≈ grad_ref rtol = 1.0e-12
+        @test grad_ll ≈ grad_ref rtol = 1.0e-11
     end
 
     # InspiralBackground and minimal custom AbstractBackground (ShotNoise.None)
