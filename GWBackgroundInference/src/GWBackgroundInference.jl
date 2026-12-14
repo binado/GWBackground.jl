@@ -3,6 +3,7 @@ module GWBackgroundInference
 
 using Distributions: MvNormal
 using LinearAlgebra
+using PDMats: PDMat
 using GWBackground:
     GWBackground,
     AbstractBackgroundModel,
@@ -30,8 +31,11 @@ Load Turing to activate this extension.
 function gwbackground_turing_model end
 
 export AbstractNoiseModel,
-    DiagonalNoiseModel,
-    DenseNoiseModel,
+    DetectorNoise,
+    DetectorAndShotNoise,
+    PopulationDependentShotNoise,
+    FixedShotNoise,
+    fix_shot_noise,
     observation_vector,
     analysis_mask,
     BackgroundMoments,

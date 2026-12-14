@@ -17,8 +17,10 @@ using Distributions: MvNormal, logpdf, mean, cov
 using GWBackgroundInference:
     AbstractNoiseModel,
     BackgroundMoments,
-    DenseNoiseModel,
-    DiagonalNoiseModel,
+    DetectorAndShotNoise,
+    DetectorNoise,
+    FixedShotNoise,
+    PopulationDependentShotNoise,
     amplitude_estimate,
     amplitude_variance,
     amplitude_weights,
@@ -27,6 +29,7 @@ using GWBackgroundInference:
     covariance_components,
     background_moments,
     distribution,
+    fix_shot_noise,
     mean_cross_power,
     observation_vector
 using LinearAlgebra: Diagonal, Symmetric, diag, dot
@@ -70,8 +73,8 @@ end
     frequencies = [30.0, 60.0]
     observation_time = 0.4
     sky = _sky(0.0)
-    diagonal = DiagonalNoiseModel(_DETECTORS, frequencies; observation_time)
-    dense = DenseNoiseModel(_DETECTORS, frequencies, sky; observation_time)
+    diagonal = DetectorNoise(_DETECTORS, frequencies; observation_time)
+    dense = DetectorAndShotNoise(_DETECTORS, frequencies, sky; observation_time)
     m = background_moments(model, _Λ, dense)
     components = covariance_components(dense, m)
     @test keys(components) == (:detector, :count, :intensity, :linear, :circular)
@@ -104,8 +107,8 @@ end
     model = _likelihood_model()
     frequencies = [30.0, 60.0]
     spectrum = spectral_density(model, _Λ)
-    diagonal = DiagonalNoiseModel(_DETECTORS, frequencies; observation_time = 1.0)
-    dense = DenseNoiseModel(_DETECTORS, frequencies, _sky(0.0); observation_time = 1.0)
+    diagonal = DetectorNoise(_DETECTORS, frequencies; observation_time = 1.0)
+    dense = DetectorAndShotNoise(_DETECTORS, frequencies, _sky(0.0); observation_time = 1.0)
     m = background_moments(model, _Λ)
     signal = mean_cross_power(diagonal, m)
     @test length(signal) == 6
@@ -153,7 +156,7 @@ end
     @test_throws MethodError background_moments(inspiral, _Λ, dense)
     @test background_moments(model, _Λ, diagonal).intensity_second_moment === nothing
     @test background_moments(inspiral, _Λ).total_merger_rate === nothing
-    @test_throws ArgumentError DiagonalNoiseModel(Network([:H1]), frequencies; observation_time = 1.0)
+    @test_throws ArgumentError DetectorNoise(Network([:H1]), frequencies; observation_time = 1.0)
 end
 
 @testset "dense log likelihood is the Gaussian density of its mean and covariance" begin
@@ -161,7 +164,7 @@ end
     # Detector and shot noise both scale as 1/T, so only the rate can make shot noise dominate.
     Λ = merge(_Λ, (; R₀ = 3.0e6))
     frequencies = [30.0, 60.0]
-    dense = DenseNoiseModel(_DETECTORS, frequencies, _sky(0.0); observation_time = 1.0)
+    dense = DetectorAndShotNoise(_DETECTORS, frequencies, _sky(0.0); observation_time = 1.0)
     m = background_moments(model, Λ)
     μ = mean_cross_power(dense, m)
     observed = 1.3 .* μ
@@ -209,8 +212,8 @@ end
 
 @testset "likelihood gradients follow the importance weights" begin
     band = [30.0, 60.0]
-    _test_μ_gradient(DiagonalNoiseModel(_DETECTORS, band; observation_time = 1.0))
-    _test_μ_gradient(DenseNoiseModel(_DETECTORS, band, _sky(0.0); observation_time = 1.0))
+    _test_μ_gradient(DetectorNoise(_DETECTORS, band; observation_time = 1.0))
+    _test_μ_gradient(DetectorAndShotNoise(_DETECTORS, band, _sky(0.0); observation_time = 1.0))
 end
 
 @testset "pair-specific analysis masks" begin
@@ -219,14 +222,14 @@ end
     m = background_moments(model, _Λ)
     sky = _sky(0.0)
     mask = Bool[1 0; 1 1; 0 1]
-    full_diagonal = DiagonalNoiseModel(_DETECTORS, frequencies; observation_time = 1.0)
-    full_dense = DenseNoiseModel(_DETECTORS, frequencies, sky; observation_time = 1.0)
+    full_diagonal = DetectorNoise(_DETECTORS, frequencies; observation_time = 1.0)
+    full_dense = DetectorAndShotNoise(_DETECTORS, frequencies, sky; observation_time = 1.0)
     full_m = background_moments(model, _Λ, full_dense)
     # Pair-major position of each counted entry in the flattened (npair, nfreq) matrix.
     counted = findall(vec(permutedims(mask)))
 
-    diagonal = DiagonalNoiseModel(_DETECTORS, frequencies; observation_time = 1.0, mask)
-    dense = DenseNoiseModel(_DETECTORS, frequencies, sky; observation_time = 1.0, mask)
+    diagonal = DetectorNoise(_DETECTORS, frequencies; observation_time = 1.0, mask)
+    dense = DetectorAndShotNoise(_DETECTORS, frequencies, sky; observation_time = 1.0, mask)
     @test analysis_mask(diagonal) == mask
     @test analysis_mask(dense) == mask
     @test mean_cross_power(diagonal, m) == mean_cross_power(full_diagonal, m)[counted]
@@ -245,12 +248,51 @@ end
     @test isfinite(logpdf(d, observation_vector(dense, matrix)))
 
     # A frequency vector applies to every pair; unmasked entries reproduce the full model.
-    band = DiagonalNoiseModel(_DETECTORS, frequencies; observation_time = 1.0, mask = [true, false])
+    band = DetectorNoise(_DETECTORS, frequencies; observation_time = 1.0, mask = [true, false])
     @test analysis_mask(band) == Bool[1 0; 1 0; 1 0]
-    @test analysis_mask(DiagonalNoiseModel(_DETECTORS, frequencies; observation_time = 1.0)) == trues(3, 2)
-    @test_throws DimensionMismatch DiagonalNoiseModel(_DETECTORS, frequencies; observation_time = 1.0, mask = [true])
-    @test_throws DimensionMismatch DiagonalNoiseModel(_DETECTORS, frequencies; observation_time = 1.0, mask = trues(2, 2))
-    @test_throws ArgumentError DiagonalNoiseModel(_DETECTORS, frequencies; observation_time = 1.0, mask = falses(2))
+    @test analysis_mask(DetectorNoise(_DETECTORS, frequencies; observation_time = 1.0)) == trues(3, 2)
+    @test_throws DimensionMismatch DetectorNoise(_DETECTORS, frequencies; observation_time = 1.0, mask = [true])
+    @test_throws DimensionMismatch DetectorNoise(_DETECTORS, frequencies; observation_time = 1.0, mask = trues(2, 2))
+    @test_throws ArgumentError DetectorNoise(_DETECTORS, frequencies; observation_time = 1.0, mask = falses(2))
+end
+
+@testset "fixed shot noise preserves the masked fiducial Gaussian" begin
+    model = _likelihood_model()
+    frequencies = [30.0, 60.0]
+    mask = Bool[1 0; 1 1; 0 1]
+    variable = DetectorAndShotNoise(_DETECTORS, frequencies, _sky(0.0); observation_time = 1.0, mask)
+    Λ₀ = merge(_Λ, (; R₀ = 3.0e6))
+    fixed = fix_shot_noise(variable, model, Λ₀)
+    @test variable.shot isa PopulationDependentShotNoise
+    @test fixed.shot isa FixedShotNoise
+    @test fixed.detector === variable.detector
+    @test analysis_mask(fixed) == mask
+    @test observation_vector(fixed, [1.0 2.0; 3.0 4.0; 5.0 6.0]) == [1.0, 3.0, 4.0, 6.0]
+
+    m₀ = background_moments(model, Λ₀, variable)
+    fixed_m₀ = background_moments(model, Λ₀, fixed)
+    @test fixed_m₀.intensity_second_moment === nothing
+    @test fixed_m₀.total_merger_rate == m₀.total_merger_rate
+    μ₀ = mean_cross_power(variable, m₀)
+    data = 1.3 .* μ₀
+    @test logpdf(distribution(fixed, fixed_m₀), data) ≈ logpdf(distribution(variable, m₀), data) rtol = 1.0e-12
+
+    Σ₀ = covariance(fixed, fixed_m₀)
+    @test Σ₀ ≈ covariance(variable, m₀) rtol = 1.0e-13
+    @test !iszero(Σ₀[1, 3])
+    m = background_moments(model, merge(Λ₀, (; R₀ = Λ₀.R₀ / 2)), fixed)
+    @test m.intensity_second_moment === nothing
+    @test mean_cross_power(fixed, m) ≈ μ₀ / 2 rtol = 1.0e-13
+    @test covariance(fixed, m) === Σ₀
+    d = distribution(fixed, m)
+    @test cov(d) ≈ Σ₀ rtol = 1.0e-13
+    @test isfinite(logpdf(d, rand(d)))
+
+    variable_components = covariance_components(variable, m₀)
+    components = covariance_components(fixed, m)
+    @test components.detector == variable_components.detector
+    @test components.shot ≈ sum(Base.tail(values(variable_components))) rtol = 1.0e-13
+    @test sum(components) ≈ Σ₀ rtol = 1.0e-13
 end
 
 @testset "infinite-noise bins leave the data vector" begin
@@ -259,7 +301,7 @@ end
     sigma = pair_cross_power_std(_DETECTORS, frequencies; observation_time = 1.0)
     in_band = isfinite.(sigma)
     @test any(in_band) && !all(in_band)
-    obs = DiagonalNoiseModel(_DETECTORS, frequencies; observation_time = 1.0)
+    obs = DetectorNoise(_DETECTORS, frequencies; observation_time = 1.0)
     @test analysis_mask(obs) == in_band
     @test diag(obs.variance) == vec(permutedims(sigma))[findall(vec(permutedims(in_band)))] .^ 2
     @test all(isfinite, diag(obs.variance))
