@@ -45,6 +45,18 @@ preparation for built-in backgrounds).
 spectral_density(bg::AbstractBackground, frequencies::AbstractVector{<:Real}) =
     Λ -> spectral_density(bg, frequencies, Λ)
 
+struct _PreparedBackground{B <: AbstractBackground}
+    background::B
+    frequencies::Vector{Float64}
+end
+
+_prepare_background(
+    bg::AbstractBackground, frequencies::AbstractVector{<:Real}; need_gram = Val(false)
+) = _PreparedBackground(bg, Float64.(collect(frequencies)))
+
+spectral_density(prepared::_PreparedBackground, Λ::NamedTuple) =
+    spectral_density(prepared.background, prepared.frequencies, Λ)
+
 """
     background_moments(background, frequencies, Λ)
     background_moments(background, frequencies)

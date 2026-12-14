@@ -5,8 +5,6 @@ using BackgroundCosmology: FlatLCDM, luminosity_distance
 using GWBackground:
     GWBackground,
     CompactBinaryBackground,
-    DetectorAndShotNoise,
-    DetectorNoise,
     InspiralBackground,
     Network,
     ReferenceIntensityCatalog,
@@ -17,12 +15,11 @@ using GWBackground:
     background_moments,
     covariance,
     distribution,
-    fix_shot_noise,
     gwbackground_turing_model,
     importance_relative_ess,
-    mean_cross_power,
     spectral_density,
     total_merger_rate
+using GWBackground: DetectorNoise, DetectorAndShotNoise, fix_shot_noise, mean_cross_power
 using Test
 using Turing
 using Turing: DynamicPPL
@@ -170,11 +167,11 @@ end
     detector = DetectorNoise(network, frequencies; observation_time = 1.0, mask)
     fixed = DetectorAndShotNoise(
         network, frequencies, sky; observation_time = 1.0, mask,
-        shot_noise = ShotNoise.Fixed(catalog, _Λ)
+        shot_noise = GWBackground._LegacyFixed(catalog, _Λ)
     )
     projected = DetectorAndShotNoise(
         network, frequencies, sky; observation_time = 1.0, mask,
-        shot_noise = ShotNoise.Projected(catalog, _Λ; rank = 3)
+        shot_noise = GWBackground._LegacyProjected(catalog, _Λ; rank = 3)
     )
     full = DetectorAndShotNoise(network, frequencies, sky; observation_time = 1.0, mask)
     @test GWBackground._prepare_likelihood(catalog, full, zeros(count(mask))) === nothing
@@ -218,7 +215,7 @@ end
     sky = SkySample([0.2, 1.4, 2.6, 4.0], [0.3, -0.4, 0.8, -0.2], fill(0.25, 4))
     obs = DetectorAndShotNoise(
         _DETECTORS, _BAND, sky; observation_time = 1.0,
-        shot_noise = ShotNoise.Projected(catalog, _Λ; rank = 2)
+        shot_noise = GWBackground._LegacyProjected(catalog, _Λ; rank = 2)
     )
     m₀ = background_moments(catalog, _Λ, obs)
     data = mean_cross_power(obs, m₀) + [0.4, -0.5, 0.7] .* sqrt.(diag(covariance(obs, m₀)))

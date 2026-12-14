@@ -1,5 +1,5 @@
 function _prepare_shot_noise(
-        strategy::ShotNoise.Projected, detector, network, frequencies, sky, observation_time
+        strategy::_LegacyProjected, detector, network, frequencies, sky, observation_time
     )
     model = strategy.model
     model.weighting isa _UniformContraction ||
@@ -56,7 +56,7 @@ function _check_projected_model(shot::ProjectedShotNoise, model)
     return nothing
 end
 
-function _reduced_shot_covariance(shot::ProjectedShotNoise, weights)
+function _reduced_shot_covariance(shot, weights)
     r = size(shot.basis, 2)
     return Symmetric(reshape(_contract_intensity(shot.nodes, weights), r, r))
 end
