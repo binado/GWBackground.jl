@@ -98,7 +98,8 @@ function covariance(obs::DetectorAndShotNoise{<:ProjectedShotNoise}, m::_Project
     return Symmetric(components.shot + components.detector)
 end
 
-struct _ProjectedNormal{M <: AbstractVector, B <: Symmetric, F <: Cholesky} <: AbstractMvNormal
+# Only the methods the package uses are defined: logpdf, rand and the first two moments.
+struct _ProjectedNormal{M <: AbstractVector, B <: Symmetric, F <: Cholesky} <: ContinuousMultivariateDistribution
     μ::M
     reduced::B
     factor::F
@@ -114,10 +115,7 @@ function distribution(obs::DetectorAndShotNoise{<:ProjectedShotNoise}, m::_Proje
 end
 
 Base.length(d::_ProjectedNormal) = length(d.μ)
-Base.eltype(::Type{_ProjectedNormal{M, B, F}}) where {M, B, F} = promote_type(eltype(M), eltype(B))
-Distributions.partype(d::_ProjectedNormal) = eltype(d)
 Distributions.mean(d::_ProjectedNormal) = d.μ
-Distributions.logdetcov(d::_ProjectedNormal) = d.detector_logdet + logdet(d.factor)
 
 function Distributions.cov(d::_ProjectedNormal)
     shot = _dense_projected_shot(d.basis, d.detector_std, d.reduced)
@@ -129,20 +127,13 @@ function Distributions.var(d::_ProjectedNormal)
     return abs2.(d.detector_std) .* (1 .+ whitened_shot)
 end
 
-Distributions.invcov(d::_ProjectedNormal) = inv(Distributions.cov(d))
-
-function Distributions.sqmahal(d::_ProjectedNormal, data::AbstractVector)
+function Distributions._logpdf(d::_ProjectedNormal, data::AbstractVector{<:Real})
     x = (data .- d.μ) ./ d.detector_std
     y = GWBackground._contract_intensity(transpose(d.basis), x)
     complement = x - GWBackground._contract_intensity(d.basis, y)
-    return sum(abs2, complement) + sum(abs2, d.factor.L \ y)
-end
-
-function Distributions.sqmahal!(result::AbstractVector, d::_ProjectedNormal, data::AbstractMatrix)
-    for column in axes(data, 2)
-        result[column] = Distributions.sqmahal(d, view(data, :, column))
-    end
-    return result
+    sqmahal = sum(abs2, complement) + sum(abs2, d.factor.L \ y)
+    logdetcov = d.detector_logdet + logdet(d.factor)
+    return -(length(d) * log(2π) + logdetcov + sqmahal) / 2
 end
 
 function Distributions._rand!(rng::AbstractRNG, d::_ProjectedNormal, x::AbstractVector)
