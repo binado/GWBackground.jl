@@ -69,6 +69,7 @@ For uniform catalogs with detector-only, fixed, or projected noise,
 redshift-node mean responses when constructing the model. Each proposal then
 evaluates the same normalized likelihood in the compressed coordinates. The
 direct `distribution(obs, m)` interface remains available for diagnostics.
+See [Noise models and shot-noise variants](noise-models.md) for the derivations.
 
 Both detector observation types take `mask`, a `Bool` vector over frequencies or an `(npair, nfreq)` matrix, to
 restrict each pair to its analysis band. Bins of infinite detector noise are dropped as well, as in
