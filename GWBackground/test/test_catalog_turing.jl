@@ -1,10 +1,11 @@
-using Distributions: MvNormal, Uniform, logpdf
+using Distributions: Uniform, logpdf
 using ForwardDiff: ForwardDiff
-using LinearAlgebra: diag
 using BackgroundCosmology: FlatLCDM, luminosity_distance
 using GWBackground:
     GWBackground,
+    AbstractBackground,
     CompactBinaryBackground,
+    CrossCorrelationModel,
     InspiralBackground,
     Network,
     ReferenceIntensityCatalog,
@@ -12,14 +13,15 @@ using GWBackground:
     ShotNoise,
     SkySample,
     UniformWeights,
-    background_moments,
-    covariance,
+    cross_correlation_vector,
     distribution,
+    expected_cross_correlation,
     gwbackground_turing_model,
     importance_relative_ess,
-    spectral_density,
+    likelihood,
+    loglikelihood,
     total_merger_rate
-using GWBackground: DetectorNoise, DetectorAndShotNoise, fix_shot_noise, mean_cross_power
+using LinearAlgebra: diag
 using Test
 using Turing
 using Turing: DynamicPPL
@@ -33,12 +35,32 @@ using Turing: DynamicPPL
     return (; H0, Ωm, R₀)
 end
 
+@model function _power_law_prior()
+    A ~ Uniform(1.0e-48, 1.0e-46)
+    α ~ Uniform(-2.0, 1.0)
+    return (; A, α)
+end
+
+struct _TuringPowerLawToy <: AbstractBackground end
+GWBackground.spectral_density(
+    ::_TuringPowerLawToy, frequencies::AbstractVector{<:Real}, Λ::NamedTuple
+) = Λ.A .* (frequencies ./ 30.0) .^ Λ.α
+
 const _BAND = range(30.0; step = 30.0, length = 3)
+const _DETECTORS = Network([:H1, :L1, :V1])
+const _Λ = (; H0 = 67.66, Ωm = 0.3, R₀ = 30.0)
+const _SKY = SkySample([0.2, 1.4, 2.6, 4.0], [0.3, -0.4, 0.8, -0.2], fill(0.25, 4))
+
+function _prior_density(Λ)
+    return logpdf(Uniform(40.0, 100.0), Λ.H0) +
+        logpdf(Uniform(0.1, 0.5), Λ.Ωm) +
+        logpdf(Uniform(10.0, 80.0), Λ.R₀)
+end
 
 function _catalog(weighting = UniformWeights(); merger_rate = (z, Λ) -> Λ.R₀)
     cosmology = FlatLCDM(67.66, 0.3)
     reference_frequencies = range(20.0; step = 20.0, length = 6)
-    intensity = fill(1.0e-43, length(reference_frequencies), 2)
+    intensity = hcat(fill(1.0e-43, length(reference_frequencies)), fill(2.0e-43, length(reference_frequencies)))
     catalog = ReferenceIntensityCatalog(;
         frequencies = reference_frequencies,
         intensity,
@@ -57,196 +79,171 @@ function _catalog(weighting = UniformWeights(); merger_rate = (z, Λ) -> Λ.R₀
     )
 end
 
-const _Λ = (; H0 = 67.66, Ωm = 0.3, R₀ = 30.0)
-
-const _DETECTORS = Network([:H1, :L1])
-
-function _diagonal_setup()
-    catalog = _catalog()
-    obs = DetectorNoise(_DETECTORS, _BAND; observation_time = 1.0)
-    signal = mean_cross_power(obs, background_moments(catalog, _Λ, obs))
-    return catalog, signal, obs
-end
-
-_score(model, obs, data) = logpdf(distribution(obs, background_moments(model, _Λ, obs)), data)
-
-const _PRIOR_DENSITY = logpdf(Uniform(40.0, 100.0), _Λ.H0) +
-    logpdf(Uniform(0.1, 0.5), _Λ.Ωm) +
-    logpdf(Uniform(10.0, 80.0), _Λ.R₀)
-
-@testset "catalog spectrum scales in R₀ and 1/H0" begin
-    catalog = _catalog()
-    spectrum = spectral_density(catalog, _BAND, _Λ)
-    @test spectral_density(catalog, _BAND, merge(_Λ, (; R₀ = 2 * _Λ.R₀))) ≈ 2 .* spectrum
-    @test spectral_density(catalog, _BAND, merge(_Λ, (; H0 = 2 * _Λ.H0))) ≈ spectrum ./ 2
-end
-
-@testset "diagonal catalog logjoint is prior plus likelihood" begin
-    catalog, signal, obs = _diagonal_setup()
-    general = gwbackground_turing_model(catalog, obs, signal, _full_prior())
-    @test Turing.logjoint(general, _Λ) ≈ _PRIOR_DENSITY + _score(catalog, obs, signal)
-    @test isfinite(Turing.logjoint(general | (; R₀ = _Λ.R₀), (; H0 = _Λ.H0, Ωm = _Λ.Ωm)))
-    recorded = DynamicPPL.ParamsWithStats(DynamicPPL.InitFromParams(_Λ), general).params
-    @test recorded[@varname(total_merger_rate)] ≈ total_merger_rate(catalog, _Λ)
-    @test recorded[@varname(importance_relative_ess)] ≈ importance_relative_ess(catalog, _Λ)
-end
-
-@testset "invalid importance weights reject a proposal" begin
-    _, signal, obs = _diagonal_setup()
-    catalog = _catalog(Reweighting((intrinsic, Λ) -> [NaN, 0.0]))
-    @test_throws ArgumentError background_moments(catalog, _Λ, obs)
-    @test Turing.logjoint(gwbackground_turing_model(catalog, obs, signal, _full_prior()), _Λ) == -Inf
-end
-
-@testset "dense catalog likelihood scores and samples" begin
-    catalog, signal, _ = _diagonal_setup()
-    sky = SkySample([0.2, 1.4, 2.6, 4.0], [0.3, -0.4, 0.8, -0.2], fill(0.25, 4))
-    dense = DetectorAndShotNoise(
-        _DETECTORS, _BAND, sky; observation_time = 1.0
-    )
-    @test Turing.logjoint(gwbackground_turing_model(catalog, dense, signal, _full_prior()), _Λ) ≈
-        _PRIOR_DENSITY + _score(catalog, dense, signal)
-    dense_turing = gwbackground_turing_model(catalog, dense, signal, _full_prior()) | (; R₀ = _Λ.R₀)
-    chain = sample(
-        dense_turing, Turing.NUTS(2, 0.8), 2;
-        progress = false, initial_params = InitFromParams((; H0 = _Λ.H0, Ωm = _Λ.Ωm))
-    )
-    @test size(chain, 1) == 2
-end
-
-@testset "Turing fixed shot noise follows the proposal mean and catalog diagnostics" begin
-    weighting = Reweighting((intrinsic, Λ) -> [0.0, (Λ.H0 - 67.66) / 3])
-    catalog = _catalog(weighting)
-    sky = SkySample([0.2, 1.4, 2.6, 4.0], [0.3, -0.4, 0.8, -0.2], fill(0.25, 4))
-    variable = DetectorAndShotNoise(_DETECTORS, _BAND, sky; observation_time = 1.0)
-    fixed = fix_shot_noise(variable, catalog, _Λ)
-    m₀ = background_moments(catalog, _Λ, variable)
-    Σ₀ = covariance(variable, m₀)
-    data = mean_cross_power(variable, m₀) + 0.4 .* sqrt.(diag(Σ₀))
-    tm = gwbackground_turing_model(catalog, fixed, data, _full_prior())
-    x = [72.0, 0.34, 33.0]
-    parameters(x) = (; H0 = x[1], Ωm = x[2], R₀ = x[3])
-    score(x) = Turing.logjoint(tm, parameters(x))
-    function reference(x)
-        m = background_moments(catalog, parameters(x), fixed.detector)
-        d = MvNormal(mean_cross_power(fixed.detector, m), Σ₀)
-        return _PRIOR_DENSITY + logpdf(d, data)
-    end
-    @test score(x) ≈ reference(x) rtol = 1.0e-12
-    gradient = ForwardDiff.gradient(score, x)
-    @test all(isfinite, gradient) && !iszero(gradient)
-    @test gradient ≈ ForwardDiff.gradient(reference, x) rtol = 1.0e-11
-
-    # The distribution holds the same covariance even with a dual-valued proposal mean.
-    fixed_cov = covariance(fixed, m₀)
-    function dual_score(x)
-        m = background_moments(catalog, parameters(x), fixed)
-        d = distribution(fixed, m)
-        @test cov(d) === fixed_cov
-        return logpdf(d, data)
-    end
-    @test ForwardDiff.gradient(dual_score, x) ≈ gradient rtol = 1.0e-11
-    proposal = parameters(x)
-    recorded = DynamicPPL.ParamsWithStats(DynamicPPL.InitFromParams(proposal), tm).params
-    @test recorded[@varname(total_merger_rate)] ≈ total_merger_rate(catalog, proposal)
-    @test recorded[@varname(importance_relative_ess)] ≈ importance_relative_ess(catalog, proposal)
-
-    invalid_catalog = _catalog(Reweighting((intrinsic, Λ) -> Λ.R₀ > 40 ? [NaN, 0.0] : zeros(2)))
-    invalid_fixed = fix_shot_noise(variable, invalid_catalog, _Λ)
-    invalid_proposal = merge(_Λ, (; R₀ = 50.0))
-    @test_throws ArgumentError background_moments(invalid_catalog, invalid_proposal, invalid_fixed)
-    @test Turing.logjoint(gwbackground_turing_model(invalid_catalog, invalid_fixed, data, _full_prior()), invalid_proposal) == -Inf
-end
-
-@testset "compressed catalog likelihoods preserve scores and gradients" begin
-    frequencies = range(25.0; step = 5.0, length = 12)
-    catalog = _catalog(; merger_rate = (z, Λ) -> Λ.R₀ * (1 + z)^(5Λ.Ωm))
-    network = Network([:H1, :L1, :V1])
-    sky = SkySample([0.2, 1.4, 2.6, 4.0], [0.3, -0.4, 0.8, -0.2], fill(0.25, 4))
-    mask = [!iszero(mod(pair + bin, 3)) for pair in 1:3, bin in eachindex(frequencies)]
-    detector = DetectorNoise(network, frequencies; observation_time = 1.0, mask)
-    fixed = DetectorAndShotNoise(
-        network, frequencies, sky; observation_time = 1.0, mask,
-        shot_noise = GWBackground._LegacyFixed(catalog, _Λ)
-    )
-    projected = DetectorAndShotNoise(
-        network, frequencies, sky; observation_time = 1.0, mask,
-        shot_noise = GWBackground._LegacyProjected(catalog, _Λ; rank = 3)
-    )
-    full = DetectorAndShotNoise(network, frequencies, sky; observation_time = 1.0, mask)
-    @test GWBackground._prepare_likelihood(catalog, full, zeros(count(mask))) === nothing
-    reweighted = _catalog(Reweighting((intrinsic, Λ) -> [0.0, Λ.Ωm]))
-    @test GWBackground._prepare_likelihood(reweighted, fixed, zeros(count(mask))) === nothing
-
-    parameters(x) = (; H0 = x[1], Ωm = x[2], R₀ = x[3])
-    x = [71.3, 0.33, 36.0]
-    for obs in (detector, fixed, projected)
-        m₀ = background_moments(catalog, _Λ, obs)
-        data = mean_cross_power(obs, m₀) + 0.3 .* sin.(1:count(mask)) .* sqrt.(diag(covariance(obs, m₀)))
-        tm = gwbackground_turing_model(catalog, obs, data, _full_prior())
-        @test tm.args.likelihood !== nothing
-        function reference(x)
-            m = background_moments(catalog, parameters(x), obs)
-            return logpdf(distribution(obs, m), data)
+function _observed_matrix(correlation, Λ = _Λ)
+    expected = expected_cross_correlation(correlation, Λ)
+    σ = sqrt.(diag(GWBackground.covariance(correlation, Λ)))
+    n = length(σ)
+    # Perturb counted entries deterministically so residuals are non-zero.
+    perturbation = similar(expected, Float64)
+    fill!(perturbation, 0.0)
+    mask = GWBackground.analysis_mask(correlation)
+    k = 0
+    for pair in axes(mask, 1), bin in axes(mask, 2)
+        if mask[pair, bin]
+            k += 1
+            perturbation[pair, bin] = 0.25 * sin(k) * σ[k]
         end
-        score(x) = Turing.loglikelihood(tm, parameters(x))
-        @test score(x) ≈ reference(x) atol = 1.0e-10 rtol = 0
-        @test Turing.logprior(tm, parameters(x)) ≈ _PRIOR_DENSITY
-        @test Turing.logjoint(tm, parameters(x)) ≈ _PRIOR_DENSITY + reference(x) atol = 1.0e-10 rtol = 0
-        @test ForwardDiff.gradient(score, x) ≈ ForwardDiff.gradient(reference, x) rtol = 1.0e-10
-
-        conditions = (; Ωm = x[2], R₀ = x[3])
-        conditioned = tm | conditions
-        conditioned_score(h) = Turing.loglikelihood(conditioned, (; H0 = h))
-        conditioned_prior = logpdf(Uniform(0.1, 0.5), x[2]) + logpdf(Uniform(10.0, 80.0), x[3])
-        @test conditioned_score(x[1]) ≈ reference(x) + conditioned_prior atol = 1.0e-10 rtol = 0
-        @test ForwardDiff.derivative(conditioned_score, x[1]) ≈
-            ForwardDiff.derivative(h -> reference([h, x[2], x[3]]), x[1]) rtol = 1.0e-10
     end
+    return expected .+ perturbation
 end
 
-@testset "Turing projected shot noise scores the same Gaussian and rejects invalid proposals" begin
-    function rate(z, Λ)
-        Λ.R₀ > 60 && return -1.0e12
-        Λ.R₀ > 40 && return NaN
-        return Λ.R₀ * (1 + z)^Λ.Ωm
-    end
-    catalog = _catalog(; merger_rate = rate)
-    sky = SkySample([0.2, 1.4, 2.6, 4.0], [0.3, -0.4, 0.8, -0.2], fill(0.25, 4))
-    obs = DetectorAndShotNoise(
-        _DETECTORS, _BAND, sky; observation_time = 1.0,
-        shot_noise = GWBackground._LegacyProjected(catalog, _Λ; rank = 2)
+@testset "Turing model matches bound likelihood across noise strategies and backgrounds" begin
+    frequencies = collect(range(25.0; step = 5.0, length = 8))
+    mask = [!iszero(mod(pair + bin, 3)) for pair in 1:3, bin in eachindex(frequencies)]
+
+    uniform_cbc = _catalog(; merger_rate = (z, Λ) -> Λ.R₀ * (1 + z)^(5 * Λ.Ωm))
+    reweighted_cbc = _catalog(
+        Reweighting((intrinsic, Λ) -> [0.0, (Λ.H0 - 67.66) / 3.0 + Λ.Ωm]);
+        merger_rate = (z, Λ) -> Λ.R₀ * (1 + z)^Λ.Ωm,
     )
-    m₀ = background_moments(catalog, _Λ, obs)
-    data = mean_cross_power(obs, m₀) + [0.4, -0.5, 0.7] .* sqrt.(diag(covariance(obs, m₀)))
-    tm = gwbackground_turing_model(catalog, obs, data, _full_prior())
-    parameters(x) = (; H0 = x[1], Ωm = x[2], R₀ = x[3])
-    score(x) = Turing.logjoint(tm, parameters(x))
-    function reference(x)
-        m = background_moments(catalog, parameters(x), obs)
-        return _PRIOR_DENSITY + logpdf(distribution(obs, m), data)
+
+    configs = [
+        ("uniform + None", uniform_cbc, ShotNoise.None(), nothing),
+        ("uniform + Full", uniform_cbc, ShotNoise.Full(), _SKY),
+        ("uniform + Fixed", uniform_cbc, ShotNoise.Fixed(_Λ), _SKY),
+        ("uniform + Projected", uniform_cbc, ShotNoise.Projected(_Λ; rank = 3), _SKY),
+        ("reweighted + None", reweighted_cbc, ShotNoise.None(), nothing),
+        ("reweighted + Full", reweighted_cbc, ShotNoise.Full(), _SKY),
+        ("reweighted + Fixed", reweighted_cbc, ShotNoise.Fixed(_Λ), _SKY),
+    ]
+
+    x = [71.3, 0.33, 36.0]
+    params(v) = (; H0 = v[1], Ωm = v[2], R₀ = v[3])
+    proposal = params(x)
+    prior_val = _prior_density(proposal)
+
+    for (label, bg, shot_noise, sky) in configs
+        @testset "$label (masked)" begin
+            corr = CrossCorrelationModel(
+                bg, _DETECTORS, frequencies; observation_time = 1.0, mask, shot_noise, sky
+            )
+            X = _observed_matrix(corr, _Λ)
+            ℒ = likelihood(corr, X)
+            tm = gwbackground_turing_model(ℒ, _full_prior())
+
+            ll_ref = loglikelihood(ℒ, proposal)
+            @test Turing.logprior(tm, proposal) ≈ prior_val
+            @test Turing.loglikelihood(tm, proposal) ≈ ll_ref atol = 1.0e-10 rtol = 0
+            @test Turing.logjoint(tm, proposal) ≈ prior_val + ll_ref atol = 1.0e-10 rtol = 0
+
+            # Derived sites are recorded for CompactBinaryBackground.
+            recorded = DynamicPPL.ParamsWithStats(DynamicPPL.InitFromParams(proposal), tm).params
+            @test recorded[@varname(total_merger_rate)] ≈ total_merger_rate(bg, proposal)
+            @test recorded[@varname(importance_relative_ess)] ≈ importance_relative_ess(bg, proposal)
+
+            # ForwardDiff gradients through Turing.loglikelihood and Turing.logjoint.
+            ll_turing(v) = Turing.loglikelihood(tm, params(v))
+            lj_turing(v) = Turing.logjoint(tm, params(v))
+            ll_bound(v) = loglikelihood(ℒ, params(v))
+            g_ll = ForwardDiff.gradient(ll_turing, x)
+            g_lj = ForwardDiff.gradient(lj_turing, x)
+            g_ref = ForwardDiff.gradient(ll_bound, x)
+            @test all(isfinite, g_ll) && !iszero(g_ll)
+            @test g_ll ≈ g_ref rtol = 1.0e-10
+            @test g_lj ≈ ForwardDiff.gradient(v -> _prior_density(params(v)) + ll_bound(v), x) rtol = 1.0e-10
+
+            # Caller conditioning preserves logjoint and derivatives.
+            conditioned = tm | (; Ωm = x[2], R₀ = x[3])
+            @test Turing.logjoint(conditioned, (; H0 = x[1])) ≈ prior_val + ll_ref atol = 1.0e-10 rtol = 0
+            @test ForwardDiff.derivative(h -> Turing.logjoint(conditioned, (; H0 = h)), x[1]) ≈
+                g_lj[1] rtol = 1.0e-10
+        end
     end
-    x = [72.0, 0.34, 33.0]
-    @test score(x) ≈ reference(x) atol = 1.0e-12 rtol = 0
-    @test ForwardDiff.gradient(score, x) ≈ ForwardDiff.gradient(reference, x) rtol = 1.0e-11
-    proposal = parameters(x)
-    recorded = DynamicPPL.ParamsWithStats(DynamicPPL.InitFromParams(proposal), tm).params
-    @test recorded[@varname(total_merger_rate)] ≈ total_merger_rate(catalog, proposal)
-    @test recorded[@varname(importance_relative_ess)] == 1.0
-    @test Turing.logjoint(tm, merge(proposal, (; R₀ = 50.0))) == -Inf
-    @test Turing.loglikelihood(tm, merge(proposal, (; R₀ = 70.0))) == -Inf
 end
 
-@testset "InspiralBackground also works in gwbackground_turing_model" begin
-    _, signal, obs = _diagonal_setup()
+@testset "InspiralBackground and custom AbstractBackground omit catalog derived sites" begin
     inspiral = InspiralBackground(
         (z, Λ) -> Λ.R₀;
         minimum_redshift = 0.0,
         maximum_redshift = 1.0,
         minimum_component_mass = 10.0,
         maximum_component_mass = 30.0,
-        redshift_quadrature_order = 8
+        redshift_quadrature_order = 8,
     )
-    @test Turing.logjoint(gwbackground_turing_model(inspiral, obs, signal, _full_prior()), _Λ) ≈
-        _PRIOR_DENSITY + _score(inspiral, obs, signal)
+    insp_corr = CrossCorrelationModel(inspiral, _DETECTORS, _BAND; observation_time = 1.0)
+    insp_X = _observed_matrix(insp_corr, _Λ)
+    insp_ℒ = likelihood(insp_corr, insp_X)
+    insp_tm = gwbackground_turing_model(insp_ℒ, _full_prior())
+
+    @test Turing.loglikelihood(insp_tm, _Λ) ≈ loglikelihood(insp_ℒ, _Λ)
+    @test Turing.logjoint(insp_tm, _Λ) ≈ _prior_density(_Λ) + loglikelihood(insp_ℒ, _Λ)
+    insp_recorded = DynamicPPL.ParamsWithStats(DynamicPPL.InitFromParams(_Λ), insp_tm).params
+    @test !haskey(insp_recorded, @varname(total_merger_rate))
+    @test !haskey(insp_recorded, @varname(importance_relative_ess))
+
+    toy = _TuringPowerLawToy()
+    toy_Λ = (; A = 2.0e-47, α = -0.6)
+    toy_corr = CrossCorrelationModel(toy, _DETECTORS, _BAND; observation_time = 1.0)
+    toy_X = _observed_matrix(toy_corr, toy_Λ)
+    toy_ℒ = likelihood(toy_corr, toy_X)
+    toy_tm = gwbackground_turing_model(toy_ℒ, _power_law_prior())
+
+    toy_prior = logpdf(Uniform(1.0e-48, 1.0e-46), toy_Λ.A) + logpdf(Uniform(-2.0, 1.0), toy_Λ.α)
+    @test Turing.loglikelihood(toy_tm, toy_Λ) ≈ loglikelihood(toy_ℒ, toy_Λ)
+    @test Turing.logjoint(toy_tm, toy_Λ) ≈ toy_prior + loglikelihood(toy_ℒ, toy_Λ)
+    toy_recorded = DynamicPPL.ParamsWithStats(DynamicPPL.InitFromParams(toy_Λ), toy_tm).params
+    @test !haskey(toy_recorded, @varname(total_merger_rate))
+    @test !haskey(toy_recorded, @varname(importance_relative_ess))
+end
+
+@testset "nonfinite proposals reject with -Inf and programming errors propagate" begin
+    bad_reweighting = _catalog(Reweighting((intrinsic, Λ) -> Λ.R₀ > 40 ? [NaN, 0.0] : zeros(2)))
+    for shot_noise in (ShotNoise.None(), ShotNoise.Full(), ShotNoise.Fixed(_Λ))
+        sky = shot_noise isa ShotNoise.None ? nothing : _SKY
+        corr = CrossCorrelationModel(
+            bad_reweighting, _DETECTORS, _BAND; observation_time = 1.0, shot_noise, sky
+        )
+        X = _observed_matrix(corr, _Λ)
+        ℒ = likelihood(corr, X)
+        tm = gwbackground_turing_model(ℒ, _full_prior())
+        bad_Λ = merge(_Λ, (; R₀ = 50.0))
+        @test Turing.loglikelihood(tm, bad_Λ) == -Inf
+        @test Turing.logjoint(tm, bad_Λ) == -Inf
+    end
+
+    # Negative rate / NaN rate in Projected mode also rejects cleanly with -Inf.
+    function rate(z, Λ)
+        Λ.R₀ > 60 && return -1.0e12
+        Λ.R₀ > 40 && return NaN
+        return Λ.R₀ * (1 + z)^Λ.Ωm
+    end
+    proj_bg = _catalog(; merger_rate = rate)
+    proj_corr = CrossCorrelationModel(
+        proj_bg, _DETECTORS, _BAND;
+        observation_time = 1.0, shot_noise = ShotNoise.Projected(_Λ; rank = 2), sky = _SKY
+    )
+    proj_tm = gwbackground_turing_model(likelihood(proj_corr, _observed_matrix(proj_corr, _Λ)), _full_prior())
+    @test Turing.logjoint(proj_tm, merge(_Λ, (; R₀ = 50.0))) == -Inf
+    @test Turing.loglikelihood(proj_tm, merge(_Λ, (; R₀ = 70.0))) == -Inf
+
+    # Unrelated programming errors in user-supplied callables propagate rather than returning -Inf.
+    struct _BoomError <: Exception end
+    boom_bg = _catalog(; merger_rate = (z, Λ) -> throw(_BoomError()))
+    boom_corr = CrossCorrelationModel(boom_bg, _DETECTORS, _BAND; observation_time = 1.0)
+    boom_tm = gwbackground_turing_model(likelihood(boom_corr, zeros(3, length(_BAND))), _full_prior())
+    @test_throws _BoomError Turing.logjoint(boom_tm, _Λ)
+end
+
+@testset "NUTS smoke sample on conditioned bound likelihood" begin
+    bg = _catalog()
+    corr = CrossCorrelationModel(
+        bg, _DETECTORS, _BAND; observation_time = 1.0, shot_noise = ShotNoise.Full(), sky = _SKY
+    )
+    X = _observed_matrix(corr, _Λ)
+    tm = gwbackground_turing_model(likelihood(corr, X), _full_prior()) | (; R₀ = _Λ.R₀)
+    chain = sample(
+        tm, Turing.NUTS(2, 0.8), 2;
+        progress = false, initial_params = InitFromParams((; H0 = _Λ.H0, Ωm = _Λ.Ωm))
+    )
+    @test size(chain, 1) == 2
 end

@@ -50,15 +50,20 @@ include("cross_correlation.jl")
 include("compressed_likelihood.jl")
 
 @doc raw"""
-    gwbackground_turing_model(model, obs, data, prior_model)
+    gwbackground_turing_model(ℒ, prior_model)
 
-Turing model for a pair-major data vector and a caller-supplied hyperprior.
-Catalog evaluations record `total_merger_rate` and `importance_relative_ess`.
-For a uniform catalog with detector-only, fixed, or projected noise, the observed data
-and mean response are compressed once when constructing the model, and the compressed
-score contributes to the log likelihood directly, without a separate `data` site. See
-the "Noise models" page of the user guide for the derivation and its conditions.
-Load Turing to activate this extension.
+Construct a Turing `@model` from a bound cross-correlation likelihood `ℒ` (created by
+[`likelihood`](@ref)) and a caller-supplied `prior_model` returning a hyperparameter
+`NamedTuple` `Λ`.
+
+For catalog backgrounds ([`CompactBinaryBackground`](@ref)), evaluations record the derived
+sites `total_merger_rate` and `importance_relative_ess` when available.
+
+The normalized log likelihood is accumulated directly via `Turing.@addlogprob!` without an
+explicit `data ~ ...` observed site; predictive workflows should sample directly from
+`distribution(correlation, Λ)` or [`simulate_cross_correlation`](@ref).
+
+Load `Turing` to activate this extension.
 """ function gwbackground_turing_model end
 
 # Catalog I/O
