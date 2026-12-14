@@ -16,11 +16,13 @@ GWNoise = "364a1f13-170e-48c9-a1df-e80dad50e028"
 GWParameterConversion = "8025f710-d0ad-4738-9700-57195c00f751"
 GWSeries = "c6f5b3e8-0a6d-4d75-a48c-df33b132a8df"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
+PDMats = "90014a1f-27ba-587c-ab20-58faa44d9150"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 
 [weakdeps]
 ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
 HDF5 = "f67ccb44-e63f-5c2f-98bd-6dc0ccc4ba2f"
+Turing = "fce5fe82-541a-59a6-adf8-730c64b5f9a0"
 
 [sources]
 # Path deps that are workspace members are sourced from the repo-root Project.toml.
@@ -40,6 +42,7 @@ BackgroundCosmology = {url = "https://github.com/binado/BackgroundCosmology.jl",
 [extensions]
 GWBackgroundForwardDiffExt = "ForwardDiff"
 GWBackgroundHDF5Ext = "HDF5"
+GWBackgroundTuringExt = "Turing"
 
 [compat]
 BackgroundCosmology = "0.3"
@@ -52,4 +55,6 @@ GWDetectors = "0.3"
 GWDistributions = "0.3"
 GWNoise = "0.3"
 HDF5 = "0.17"
+PDMats = "0.11"
+Turing = "0.45"
 julia = "1.13"

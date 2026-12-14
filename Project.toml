@@ -2,8 +2,6 @@
 projects = [
     "GWBackground",
     "GWBackground/test",
-    "GWBackgroundInference",
-    "GWBackgroundInference/test",
     "GWPopulations",
     "GWPopulations/test",
     "notebooks",
@@ -13,7 +11,6 @@ projects = [
 [deps]
 AbstractWaveforms = "3fb2fa8e-f79f-4f1b-b19c-601ed048030f"
 GWBackground = "6a24b920-6d62-45b7-87dc-84df6f794d62"
-GWBackgroundInference = "17b6d0b6-80a1-4842-aa05-e7535ef3d247"
 GWPopulations = "7343a58c-bc55-4a1d-bd34-ab1ac9e0cf28"
 FrequencyDomainWaveforms = "ebce0e49-e927-4bc6-bbb0-6e114e9e4884"
 GWParameterConversion = "8025f710-d0ad-4738-9700-57195c00f751"
@@ -25,7 +22,6 @@ BackgroundCosmology = "2d447719-857e-46c1-9a42-11db63d1a3c6"
 
 [extras]
 GWBackground = "6a24b920-6d62-45b7-87dc-84df6f794d62"
-GWBackgroundInference = "17b6d0b6-80a1-4842-aa05-e7535ef3d247"
 GWPopulations = "7343a58c-bc55-4a1d-bd34-ab1ac9e0cf28"
 FrequencyDomainWaveforms = "ebce0e49-e927-4bc6-bbb0-6e114e9e4884"
 GWDistributions = "04d2795f-0c6c-4919-9dae-19f280fe5e84"
@@ -33,7 +29,6 @@ BackgroundCosmology = "2d447719-857e-46c1-9a42-11db63d1a3c6"
 
 [sources]
 GWBackground = {path = "GWBackground"}
-GWBackgroundInference = {path = "GWBackgroundInference"}
 GWPopulations = {path = "GWPopulations"}
 # packages/GWDistributions inside GravitationalWaves.jl (same UUID as the removed copy).
 # GravitationalWaves.jl#75 (closes #73).

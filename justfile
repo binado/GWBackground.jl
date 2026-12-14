@@ -7,7 +7,6 @@ fmt-check:
 test:
     julia --project=GWPopulations -e 'using Pkg; Pkg.test()'
     julia --project=GWBackground -e 'using Pkg; Pkg.test()'
-    julia --project=GWBackgroundInference -e 'using Pkg; Pkg.test()'
 
 pluto threads='"auto"':
     julia -e 'using Pluto; Pluto.run(threads={{threads}})'

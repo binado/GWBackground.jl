@@ -1,7 +1,6 @@
 using Documenter
 using DocumenterVitepress
 using GWBackground
-using GWBackgroundInference
 using GWPopulations
 
 const REPO = "github.com/binado/GWBackground.jl"
@@ -9,17 +8,17 @@ const REPO = "github.com/binado/GWBackground.jl"
 makedocs(;
     root = @__DIR__,
     sitename = "GWBackground.jl",
-    modules = [GWBackground, GWBackgroundInference, GWPopulations],
+    modules = [GWBackground, GWPopulations],
     checkdocs = :all,
     pages = [
         "Home" => "index.md",
         "Getting started" => "getting-started.md",
         "User guide" => [
             "Noise models" => "noise-models.md",
+            "Inference" => "inference.md",
         ],
         "API reference" => [
             "GWBackground" => "background.md",
-            "GWBackgroundInference" => "inference.md",
             "GWPopulations" => "populations.md",
         ],
     ],

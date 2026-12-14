@@ -1,5 +1,5 @@
 ```@meta
-CurrentModule = GWBackgroundInference
+CurrentModule = GWBackground
 ```
 
 # Noise models and shot-noise variants
@@ -8,7 +8,7 @@ Even if you could remove all detector noise, two observations of the same
 population would give different cross powers. Each observation contains a
 different set of mergers. The resulting fluctuations are called *shot noise*.
 
-The four noise models in `GWBackgroundInference` differ in how they treat
+The four noise models in `GWBackground` differ in how they treat
 these fluctuations. `DetectorNoise` ignores them, `Full` updates their
 covariance at every proposal, `Fixed` holds it constant, and `Projected`
 updates it along a few selected directions in the data.

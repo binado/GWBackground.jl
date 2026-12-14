@@ -321,15 +321,17 @@ begin
     using FrequencyDomainWaveforms: IMRPhenomXAS
     using BackgroundCosmology: FlatLCDM
     using GWBackground:
+        DetectorNoise,
         effective_psd,
         CatalogModel,
         Network,
         ReferenceCatalog,
+        background_moments,
+        gwbackground_turing_model,
+        mean_cross_power,
         spectral_density,
         Ωgw
     using GWPopulations: coba, OrderedUniformSourceMassPair
-    using GWBackgroundInference:
-        DetectorNoise, background_moments, gwbackground_turing_model, mean_cross_power
     using Distributions: Uniform
     using InferenceObjects: InferenceObjects
     # `to_netcdf` lives in InferenceObjects' NCDatasets extension, which only

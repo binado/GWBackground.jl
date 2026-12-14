@@ -86,7 +86,7 @@ analysis_mask(obs::DetectorNoise) = copy(obs.counted)
 """Preparation strategies for catalog shot noise in a detector-pair observation."""
 module ShotNoise
 
-    using GWBackground: CatalogModel
+    using ..GWBackground: CatalogModel
 
     """Evaluate the full population-dependent shot covariance at every proposal."""
     struct Full end
@@ -196,14 +196,14 @@ analysis_mask(obs::DetectorAndShotNoise) = analysis_mask(obs.detector)
 _evaluate(model::AbstractBackgroundModel, Λ, ::DetectorNoise; strict = true) =
     (background_moments(model, Λ), nothing)
 _evaluate(model::CatalogModel, Λ, ::DetectorNoise; strict = true) =
-    GWBackground._catalog_moments(model, Λ, Val(false); strict)
+    _catalog_moments(model, Λ, Val(false); strict)
 _evaluate(model::CatalogModel, Λ, ::DetectorAndShotNoise{PopulationDependentShotNoise}; strict = true) =
-    GWBackground._catalog_moments(model, Λ, Val(true); strict)
+    _catalog_moments(model, Λ, Val(true); strict)
 _evaluate(model::AbstractBackgroundModel, Λ, obs::DetectorAndShotNoise{<:FixedShotNoise}; strict = true) =
     _evaluate(model, Λ, obs.detector; strict)
 
 """Evaluate only the moments needed by the observation, using reduced shot covariance for projected noise."""
-GWBackground.background_moments(model::AbstractBackgroundModel, Λ::NamedTuple, obs::AbstractNoiseModel) =
+background_moments(model::AbstractBackgroundModel, Λ::NamedTuple, obs::AbstractNoiseModel) =
     first(_evaluate(model, Λ, obs))
 
 _finite_moments(m::BackgroundMoments) = all(isfinite, m.spectral_density) &&

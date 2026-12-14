@@ -37,13 +37,7 @@ jobs:
           version: ${{ matrix.version }}
           arch: ${{ matrix.arch }}
       - uses: julia-actions/cache@v3
-      # Skip julia-buildpkg: GWBackgroundInference/deps/build.jl runs PackageCompiler
-      # create_app (intended for `just build`, not CI). Pkg.test() is enough here.
       - uses: julia-actions/julia-runtest@v1
         with:
           project: GWBackground
-          coverage: false
-      - uses: julia-actions/julia-runtest@v1
-        with:
-          project: GWBackgroundInference
           coverage: false
