@@ -27,7 +27,7 @@ md"""
 ## Catalog model
 
 The spectrum is a `CatalogModel` built from a face-on `ReferenceCatalog` and scored by
-`gwbackground_turing_model` on a `DiagonalNoiseModel`. The catalog is face-on, so the model applies the `2/5` inclination average itself and there is no average mode to choose.
+`gwbackground_turing_model` on a `DetectorNoise`. The catalog is face-on, so the model applies the `2/5` inclination average itself and there is no average mode to choose.
 
 Hyperparameter *names* are declared by the prior `@model` in the sampling cell, whose `~` sites fix the variable creation order. Fixing a hyperparameter is Turing conditioning (`model | fixed`), so the chain carries exactly the sampled variables.
 """
@@ -152,7 +152,7 @@ begin
         minimum_redshift = reference_redshift,
         maximum_redshift
     )
-    pair_obs = DiagonalNoiseModel(network, frequencies; observation_time)
+    pair_obs = DetectorNoise(network, frequencies; observation_time)
     signal = mean_cross_power(pair_obs, background_moments(model, fiducials, pair_obs))
     eff_psd = effective_psd(network, frequencies)
     @info "reference catalog built" n_frequency_bins = length(frequencies) n_sources = size(
@@ -329,7 +329,7 @@ begin
         Ωgw
     using GWPopulations: coba, OrderedUniformSourceMassPair
     using GWBackgroundInference:
-        DiagonalNoiseModel, background_moments, gwbackground_turing_model, mean_cross_power
+        DetectorNoise, background_moments, gwbackground_turing_model, mean_cross_power
     using Distributions: Uniform
     using InferenceObjects: InferenceObjects
     # `to_netcdf` lives in InferenceObjects' NCDatasets extension, which only

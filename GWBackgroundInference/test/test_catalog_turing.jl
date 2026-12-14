@@ -1,4 +1,6 @@
-using Distributions: Uniform, logpdf
+using Distributions: MvNormal, Uniform, logpdf
+using ForwardDiff: ForwardDiff
+using LinearAlgebra: diag
 using BackgroundCosmology: FlatLCDM, luminosity_distance
 using GWBackground:
     CatalogModel,
@@ -11,8 +13,10 @@ using GWBackground:
     total_merger_rate
 using GWBackgroundInference:
     GWBackgroundInference,
-    DenseNoiseModel,
-    DiagonalNoiseModel,
+    DetectorAndShotNoise,
+    DetectorNoise,
+    covariance,
+    fix_shot_noise,
     gwbackground_turing_model,
     background_moments, distribution,
     mean_cross_power
@@ -59,7 +63,7 @@ const _DETECTORS = Network([:H1, :L1])
 
 function _diagonal_setup()
     catalog = _catalog()
-    obs = DiagonalNoiseModel(_DETECTORS, _BAND; observation_time = 1.0)
+    obs = DetectorNoise(_DETECTORS, _BAND; observation_time = 1.0)
     signal = mean_cross_power(obs, background_moments(catalog, _Λ, obs))
     return catalog, signal, obs
 end
@@ -97,7 +101,7 @@ end
 @testset "dense catalog likelihood scores and samples" begin
     catalog, signal, _ = _diagonal_setup()
     sky = SkySample([0.2, 1.4, 2.6, 4.0], [0.3, -0.4, 0.8, -0.2], fill(0.25, 4))
-    dense = DenseNoiseModel(
+    dense = DetectorAndShotNoise(
         _DETECTORS, _BAND, sky; observation_time = 1.0
     )
     @test Turing.logjoint(gwbackground_turing_model(catalog, dense, signal, _full_prior()), _Λ) ≈
@@ -108,6 +112,50 @@ end
         progress = false, initial_params = InitFromParams((; H0 = _Λ.H0, Ωm = _Λ.Ωm))
     )
     @test size(chain, 1) == 2
+end
+
+@testset "Turing fixed shot noise follows the proposal mean and catalog diagnostics" begin
+    weighting = Reweighting((intrinsic, Λ) -> [0.0, (Λ.H0 - 67.66) / 3])
+    catalog = _catalog(weighting)
+    sky = SkySample([0.2, 1.4, 2.6, 4.0], [0.3, -0.4, 0.8, -0.2], fill(0.25, 4))
+    variable = DetectorAndShotNoise(_DETECTORS, _BAND, sky; observation_time = 1.0)
+    fixed = fix_shot_noise(variable, catalog, _Λ)
+    m₀ = background_moments(catalog, _Λ, variable)
+    Σ₀ = covariance(variable, m₀)
+    data = mean_cross_power(variable, m₀) + 0.4 .* sqrt.(diag(Σ₀))
+    tm = gwbackground_turing_model(catalog, fixed, data, _full_prior())
+    x = [72.0, 0.34, 33.0]
+    parameters(x) = (; H0 = x[1], Ωm = x[2], R₀ = x[3])
+    score(x) = Turing.logjoint(tm, parameters(x))
+    function reference(x)
+        m = background_moments(catalog, parameters(x), fixed.detector)
+        d = MvNormal(mean_cross_power(fixed.detector, m), Σ₀)
+        return _PRIOR_DENSITY + logpdf(d, data)
+    end
+    @test score(x) ≈ reference(x) rtol = 1.0e-12
+    gradient = ForwardDiff.gradient(score, x)
+    @test all(isfinite, gradient) && !iszero(gradient)
+    @test gradient ≈ ForwardDiff.gradient(reference, x) rtol = 1.0e-11
+
+    # The distribution holds the same covariance even with a dual-valued proposal mean.
+    fixed_cov = covariance(fixed, m₀)
+    function dual_score(x)
+        m = background_moments(catalog, parameters(x), fixed)
+        d = distribution(fixed, m)
+        @test cov(d) === fixed_cov
+        return logpdf(d, data)
+    end
+    @test ForwardDiff.gradient(dual_score, x) ≈ gradient rtol = 1.0e-11
+    proposal = parameters(x)
+    recorded = DynamicPPL.ParamsWithStats(DynamicPPL.InitFromParams(proposal), tm).params
+    @test recorded[@varname(total_merger_rate)] ≈ total_merger_rate(catalog, proposal)
+    @test recorded[@varname(importance_relative_ess)] ≈ importance_relative_ess(catalog, proposal)
+
+    invalid_catalog = _catalog(Reweighting((intrinsic, Λ) -> Λ.R₀ > 40 ? [NaN, 0.0] : zeros(2)))
+    invalid_fixed = fix_shot_noise(variable, invalid_catalog, _Λ)
+    invalid_proposal = merge(_Λ, (; R₀ = 50.0))
+    @test_throws ArgumentError background_moments(invalid_catalog, invalid_proposal, invalid_fixed)
+    @test Turing.logjoint(gwbackground_turing_model(invalid_catalog, invalid_fixed, data, _full_prior()), invalid_proposal) == -Inf
 end
 
 @testset "InspiralBackground also works in gwbackground_turing_model" begin
