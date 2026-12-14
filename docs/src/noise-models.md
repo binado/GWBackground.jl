@@ -17,7 +17,7 @@ updates it along a few selected directions in the data.
 
 For each detector pair, collect the cross-power estimates across all frequency
 bins. Stack the pairs one after another to get the data vector ``d`` with
-``n`` entries (see [`observation_vector`](@ref)).
+``n`` entries (see [`cross_correlation_vector`](@ref)).
 
 Each time the sampler proposes a set of hyperparameters ``\Lambda``, the
 model predicts a mean cross power ``\mu(\Lambda)``. For detectors ``a`` and

@@ -182,7 +182,9 @@ struct _PreparedInspiralBackground{B <: InspiralBackground}
     f_factor::Vector{Float64}
 end
 
-function _prepare_background(bg::InspiralBackground, frequencies::AbstractVector{<:Real})
+function _prepare_background(
+        bg::InspiralBackground, frequencies::AbstractVector{<:Real}; need_gram = Val(false)
+    )
     freq_vec = Float64.(collect(frequencies))
     !isempty(freq_vec) && all(>(0), freq_vec) ||
         throw(ArgumentError("frequencies must be non-empty and positive"))

@@ -246,6 +246,11 @@ years, the same boundary as [`cross_correlation_standard_deviation`](@ref).
 `expected_count`) recorded for the HDF5 background format and does not scale
 `cross_correlation_estimator`. Detector noise, when requested, is independent normal with
 that pair's standard deviation.
+
+Unlike `rand(rng, distribution(correlation, Λ))`, which draws a length-`N` pair-major
+vector of counted entries from a [`CrossCorrelationModel`](@ref),
+`simulate_cross_correlation` returns a full-grid [`CrossCorrelationMeasurement`](@ref)
+of shape `(npair, nfreq)`.
 """
 function simulate_cross_correlation(
         rng::AbstractRNG,

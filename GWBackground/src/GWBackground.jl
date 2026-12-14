@@ -45,6 +45,7 @@ include("io.jl")
 include("snr.jl")
 include("likelihood.jl")
 include("projected_shot_noise.jl")
+include("cross_correlation.jl")
 include("compressed_likelihood.jl")
 
 @doc raw"""
@@ -137,16 +138,11 @@ export SPEED_OF_LIGHT,
     bin_widths
 
 # Gaussian likelihoods and Turing inference
-export AbstractNoiseModel,
-    DetectorNoise,
-    DetectorAndShotNoise,
-    PopulationDependentShotNoise,
-    FixedShotNoise,
+export CrossCorrelationModel,
     ShotNoise,
-    fix_shot_noise,
-    observation_vector,
+    expected_cross_correlation,
+    cross_correlation_vector,
     analysis_mask,
-    mean_cross_power,
     covariance,
     covariance_components,
     distribution,
