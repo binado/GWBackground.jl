@@ -49,22 +49,22 @@ begin
     using BackgroundCosmology: FlatLCDM
     using GWBackground:
         CatalogModel,
+        DetectorAndShotNoise,
+        DetectorNoise,
         Network,
         ReferenceCatalog,
         simulate_background,
         SkySample,
         UniformWeights,
+        background_moments,
         effective_psd,
         frequency_bin_width,
+        gwbackground_turing_model,
+        mean_cross_power,
         spectral_density,
         spectral_snr,
         Ωgw
     using GWPopulations: coba, draw_event_pool, OrderedUniformSourceMassPair
-    using GWBackgroundInference:
-        DetectorAndShotNoise,
-        DetectorNoise,
-        background_moments, gwbackground_turing_model,
-        mean_cross_power
     using GWDistributions: RedshiftDistribution, madau_dickinson_rate, second_to_year
 
     BLAS.set_num_threads(1)

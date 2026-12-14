@@ -1,6 +1,6 @@
-module GWBackgroundInferenceTuringExt
+module GWBackgroundTuringExt
 
-using GWBackgroundInference: GWBackgroundInference, AbstractNoiseModel, _evaluate, _evaluate_compressed,
+using GWBackground: GWBackground, AbstractNoiseModel, _evaluate, _evaluate_compressed,
     _finite_moments, _prepare_likelihood, distribution
 using LinearAlgebra: PosDefException
 using Turing
@@ -16,7 +16,7 @@ function _proposal(obs, m)
     end
 end
 
-function GWBackgroundInference.gwbackground_turing_model(
+function GWBackground.gwbackground_turing_model(
         model, obs::AbstractNoiseModel, data::AbstractVector, prior_model
     )
     return _turing_model(prior_model, model, obs, data, _prepare_likelihood(model, obs, data))

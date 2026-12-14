@@ -10,8 +10,7 @@ The root repository is organized as a monorepo comprised of different small pack
 
 | Path | Role |
 |------|------|
-| [`GWBackground/`](GWBackground/) | Core library: redshift and spectral-density evaluation, detector PSDs/ORFs, reference catalogs and the `CatalogModel` spectrum, background simulation (`ForwardDiff` AD hook via package extension) |
-| [`GWBackgroundInference/`](GWBackgroundInference/) | Gaussian pair likelihoods, including polarized shot noise in `DetectorAndShotNoise`, and Turing model construction |
+| [`GWBackground/`](GWBackground/) | Core library: redshift and spectral-density evaluation, detector PSDs/ORFs, reference catalogs and the `CatalogModel` spectrum, background simulation (`ForwardDiff` AD hook via package extension), Gaussian pair likelihoods (including polarized shot noise in `DetectorAndShotNoise`), and Turing model construction |
 | [`GWPopulations/`](GWPopulations/) | Intrinsic populations, event-pool draws, and population catalog I/O |
 | [GWDistributions](https://github.com/binado/GravitationalWaves.jl/tree/main/packages/GWDistributions) | Population distributions from `packages/GWDistributions` in GravitationalWaves.jl, pinned at the commit that closed [GravitationalWaves.jl#73](https://github.com/binado/GravitationalWaves.jl/issues/73). Not a workspace member. |
 | [BackgroundCosmology.jl](https://github.com/binado/BackgroundCosmology.jl) | FLRW cosmology (`FlatLCDM`, `FlatWCDM`, `FlatW0WaCDM`). Not a workspace member; declared as a git source. |
@@ -37,7 +36,7 @@ Run tests:
 just test
 # or, per package
 julia --project=GWBackground -e 'using Pkg; Pkg.test()'
-julia --project=GWBackgroundInference -e 'using Pkg; Pkg.test()'
+julia --project=GWPopulations -e 'using Pkg; Pkg.test()'
 ```
 
 Population distributions come from `packages/GWDistributions` in
@@ -110,7 +109,7 @@ Edit fiducials, hyperprior bounds, detectors, and sampler settings in the notebo
 
 ## Notebooks
 
-Notebooks live under [`notebooks/`](notebooks/) as Pluto (`.jl` with Pluto cell markers) or **Jupytext** “percent” Julia scripts. They activate the `notebooks/` project (`Pkg.activate(@__DIR__)`) and pull in `GWBackground` / `GWBackgroundInference` via path dependencies.
+Notebooks live under [`notebooks/`](notebooks/) as Pluto (`.jl` with Pluto cell markers) or **Jupytext** “percent” Julia scripts. They activate the `notebooks/` project (`Pkg.activate(@__DIR__)`) and pull in `GWBackground` and `GWPopulations` via path dependencies.
 
 | Notebook | Purpose |
 |----------|---------|

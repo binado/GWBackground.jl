@@ -20,7 +20,7 @@ struct _CompressedProjectedLikelihood{C <: CatalogModel, M <: _CompressedMean, S
 end
 
 # Catalogs whose intensity average does not depend on the hyperparameters.
-const _UniformCatalog = CatalogModel{<:Any, <:Any, <:Any, <:GWBackground._UniformContraction}
+const _UniformCatalog = CatalogModel{<:Any, <:Any, <:Any, <:_UniformContraction}
 # Observations whose covariance factor does not depend on the hyperparameters.
 const _CompressibleNoise = Union{
     DetectorNoise, DetectorAndShotNoise{<:FixedShotNoise}, DetectorAndShotNoise{<:ProjectedShotNoise},
@@ -41,7 +41,7 @@ See the "Noise models" page of the user guide for the derivation.
 end
 
 function _residual_norm2(mean::_CompressedMean, a)
-    residual = mean.data - GWBackground._contract_intensity(mean.nodes, a)
+    residual = mean.data - _contract_intensity(mean.nodes, a)
     return mean.residual_norm2 + sum(abs2, residual)
 end
 
@@ -99,9 +99,9 @@ const _Compressed = Union{_CompressedLikelihood, _CompressedProjectedLikelihood}
 # Returns `(; total_merger_rate, loglikelihood)` and the importance ESS for one proposal.
 function _evaluate_compressed(likelihood::_Compressed, Λ; strict = true)
     model = likelihood.model
-    cosmo, rate, ratio, a = GWBackground._kernel_state(model, Λ)
-    merger_rate = GWBackground._total_merger_rate(model, cosmo, rate)
-    ess = GWBackground._relative_ess(model.weighting, nothing; strict)
+    cosmo, rate, ratio, a = _kernel_state(model, Λ)
+    merger_rate = _total_merger_rate(model, cosmo, rate)
+    ess = _relative_ess(model.weighting, nothing; strict)
     score = all(isfinite, a) ? _compressed_logpdf(likelihood, cosmo, ratio, a) : -Inf
     return (; total_merger_rate = merger_rate, loglikelihood = isfinite(score) ? score : -Inf), ess
 end
@@ -119,13 +119,13 @@ covariance along the retained modes, ``-2\ell = \lVert x_\perp\rVert^2 +
 \lVert L_K^{-1} y\rVert^2 + \log\det K + c``. See the "Noise models" page of the user guide.
 """ function _compressed_logpdf(likelihood::_CompressedProjectedLikelihood, cosmo, ratio, a)
     model = likelihood.model
-    weights = GWBackground._second_moment_weights(model, cosmo, a, ratio)
+    weights = _second_moment_weights(model, cosmo, a, ratio)
     B = _reduced_shot_covariance(likelihood.shot, weights)
     all(isfinite, B) || return -Inf
     factor = cholesky(B + I; check = false)
     issuccess(factor) || return -Inf
     projected = likelihood.projected
-    y = projected.data - GWBackground._contract_intensity(projected.nodes, a)
+    y = projected.data - _contract_intensity(projected.nodes, a)
     norm2 = _residual_norm2(likelihood.mean, a) + sum(abs2, factor.L \ y)
     return -0.5 * (norm2 + logdet(factor) + likelihood.normalization)
 end

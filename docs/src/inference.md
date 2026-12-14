@@ -1,14 +1,14 @@
-# GWBackgroundInference
+# Gaussian likelihoods and inference
 
 ```@meta
-CurrentModule = GWBackgroundInference
+CurrentModule = GWBackground
 ```
 
 A noise model stores the detector response and noise independently of the source
 model and measured data. For a catalog with isotropically oriented quadrupoles,
 
 ```julia
-using GWBackgroundInference, Distributions
+using GWBackground, Distributions
 
 noise = DetectorAndShotNoise(network, frequencies, sky; observation_time = 1.0)
 m = background_moments(model, Λ, noise)
@@ -75,7 +75,3 @@ Both detector observation types take `mask`, a `Bool` vector over frequencies or
 restrict each pair to its analysis band. Bins of infinite detector noise are dropped as well, as in
 the Python stack, so the data vector holds the counted entries in pair-major order. Build it from a
 `(npair, nfreq)` matrix with `observation_vector(obs, matrix)`.
-
-```@autodocs
-Modules = [GWBackgroundInference, ShotNoise]
-```

@@ -3,29 +3,31 @@ using ForwardDiff: ForwardDiff
 using LinearAlgebra: diag
 using BackgroundCosmology: FlatLCDM, luminosity_distance
 using GWBackground:
+    GWBackground,
     CatalogModel,
-    InspiralBackground,
-    Network,
-    ReferenceCatalog, Reweighting, UniformWeights,
-    SkySample,
-    importance_relative_ess,
-    spectral_density,
-    total_merger_rate
-using GWBackgroundInference:
-    GWBackgroundInference,
     DetectorAndShotNoise,
     DetectorNoise,
+    InspiralBackground,
+    Network,
+    ReferenceCatalog,
+    Reweighting,
     ShotNoise,
+    SkySample,
+    UniformWeights,
+    background_moments,
     covariance,
+    distribution,
     fix_shot_noise,
     gwbackground_turing_model,
-    background_moments, distribution,
-    mean_cross_power
+    importance_relative_ess,
+    mean_cross_power,
+    spectral_density,
+    total_merger_rate
 using Test
 using Turing
 using Turing: DynamicPPL
 
-@test Base.get_extension(GWBackgroundInference, :GWBackgroundInferenceTuringExt) !== nothing
+@test Base.get_extension(GWBackground, :GWBackgroundTuringExt) !== nothing
 
 @model function _full_prior()
     H0 ~ Uniform(40.0, 100.0)
@@ -175,9 +177,9 @@ end
         shot_noise = ShotNoise.Projected(catalog, _Λ; rank = 3)
     )
     full = DetectorAndShotNoise(network, frequencies, sky; observation_time = 1.0, mask)
-    @test GWBackgroundInference._prepare_likelihood(catalog, full, zeros(count(mask))) === nothing
+    @test GWBackground._prepare_likelihood(catalog, full, zeros(count(mask))) === nothing
     reweighted = _catalog(Reweighting((intrinsic, Λ) -> [0.0, Λ.Ωm]); frequencies)
-    @test GWBackgroundInference._prepare_likelihood(reweighted, fixed, zeros(count(mask))) === nothing
+    @test GWBackground._prepare_likelihood(reweighted, fixed, zeros(count(mask))) === nothing
 
     parameters(x) = (; H0 = x[1], Ωm = x[2], R₀ = x[3])
     x = [71.3, 0.33, 36.0]

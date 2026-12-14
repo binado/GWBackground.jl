@@ -52,9 +52,3 @@ figures/
 log.log
 logs/
 output/
-GWBackgroundInference/out-test/
-
-# PackageCompiler and GWBackgroundInference build artifacts
-GWBackgroundInference/build/
-GWBackgroundInference/deps/build.log
-GWBackgroundInference/deps/parity_precompile.h5

@@ -2,7 +2,7 @@ function _prepare_shot_noise(
         strategy::ShotNoise.Projected, detector, network, frequencies, sky, observation_time
     )
     model = strategy.model
-    model.weighting isa GWBackground._UniformContraction ||
+    model.weighting isa _UniformContraction ||
         throw(ArgumentError("ShotNoise.Projected requires a catalog with UniformWeights()"))
     model.frequencies == frequencies ||
         throw(ArgumentError("ShotNoise.Projected requires the same observed frequencies as its catalog model"))
@@ -14,10 +14,10 @@ function _prepare_shot_noise(
     overlap = full.shot.overlaps.connected
     std = sqrt.(detector.variance.diag)
     whitening = inv.(std)
-    gram = GWBackground._gram(model.weighting, model, nothing)
-    cosmo, _, ratio, kernel = GWBackground._kernel_state(model, strategy.fiducials)
-    weights = GWBackground._second_moment_weights(model, cosmo, kernel, ratio)
-    moment = GWBackground._second_moment_from_gram(model, gram, weights)
+    gram = _gram(model.weighting, model, nothing)
+    cosmo, _, ratio, kernel = _kernel_state(model, strategy.fiducials)
+    weights = _second_moment_weights(model, cosmo, kernel, ratio)
+    moment = _second_moment_from_gram(model, gram, weights)
     scratch = _catalog_covariance(full, moment, overlap)
     scratch .*= whitening .* transpose(whitening)
     all(isfinite, scratch) || throw(ArgumentError("fiducial whitened shot covariance must be finite"))
@@ -30,7 +30,7 @@ function _prepare_shot_noise(
     applied = similar(basis)
     for node in eachindex(weights)
         fill!(moment, 0)
-        GWBackground._add_node_second_moment!(moment, model, gram, node, INCLINATION_RAW_SECOND_MOMENT)
+        _add_node_second_moment!(moment, model, gram, node, INCLINATION_RAW_SECOND_MOMENT)
         _catalog_covariance!(scratch, full, moment, overlap)
         scratch .*= whitening .* transpose(whitening)
         mul!(applied, scratch, basis)
@@ -50,7 +50,7 @@ struct _ProjectedMoments{S <: AbstractVector, M <: Symmetric, R <: Real}
 end
 
 _mean_spectrum_nodes(model) = INCLINATION_MEAN .*
-    GWBackground._node_intensity(model, GWBackground._mean_intensity(model.weighting, model, nothing))
+    _node_intensity(model, _mean_intensity(model.weighting, model, nothing))
 
 function _check_projected_model(shot::ProjectedShotNoise, model)
     model === shot.model || throw(ArgumentError("use the same catalog model that prepared ShotNoise.Projected"))
@@ -59,19 +59,19 @@ end
 
 function _reduced_shot_covariance(shot::ProjectedShotNoise, weights)
     r = size(shot.basis, 2)
-    return Symmetric(reshape(GWBackground._contract_intensity(shot.nodes, weights), r, r))
+    return Symmetric(reshape(_contract_intensity(shot.nodes, weights), r, r))
 end
 
 function _evaluate(model::AbstractBackgroundModel, Λ, obs::DetectorAndShotNoise{<:ProjectedShotNoise}; strict = true)
     shot = obs.shot
     _check_projected_model(shot, model)
 
-    cosmo, rate, ratio, kernel = GWBackground._kernel_state(shot.model, Λ)
-    weights = GWBackground._second_moment_weights(shot.model, cosmo, kernel, ratio)
+    cosmo, rate, ratio, kernel = _kernel_state(shot.model, Λ)
+    weights = _second_moment_weights(shot.model, cosmo, kernel, ratio)
     reduced = _reduced_shot_covariance(shot, weights)
-    spectrum = GWBackground._contract_intensity(shot.mean_nodes, kernel)
-    merger_rate = GWBackground._total_merger_rate(shot.model, cosmo, rate)
-    ess = GWBackground._relative_ess(shot.model.weighting, nothing; strict)
+    spectrum = _contract_intensity(shot.mean_nodes, kernel)
+    merger_rate = _total_merger_rate(shot.model, cosmo, rate)
+    ess = _relative_ess(shot.model.weighting, nothing; strict)
     return _ProjectedMoments(spectrum, reduced, merger_rate, shot.basis), ess
 end
 
@@ -129,8 +129,8 @@ end
 
 function Distributions._logpdf(d::_ProjectedNormal, data::AbstractVector{<:Real})
     x = (data .- d.μ) ./ d.detector_std
-    y = GWBackground._contract_intensity(transpose(d.basis), x)
-    complement = x - GWBackground._contract_intensity(d.basis, y)
+    y = _contract_intensity(transpose(d.basis), x)
+    complement = x - _contract_intensity(d.basis, y)
     sqmahal = sum(abs2, complement) + sum(abs2, d.factor.L \ y)
     logdetcov = d.detector_logdet + logdet(d.factor)
     return -(length(d) * log(2π) + logdetcov + sqmahal) / 2

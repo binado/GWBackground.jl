@@ -2,8 +2,8 @@
     GWBackground
 
 Astrophysical stochastic gravitational-wave background modeling: reference catalogs,
-redshift grids, detector networks and spectral-density models. Gaussian likelihoods and
-Turing model construction live in the `GWBackgroundInference` package.
+redshift grids, detector networks, spectral-density models, Gaussian likelihoods, and
+optional Turing inference.
 
 Production catalogs are [`ReferenceCatalog`](@ref)s built from `FrequencyDomainWaveforms`
 and scored through [`CatalogModel`](@ref). Inference state is a flat hyperparameter
@@ -15,6 +15,7 @@ using DataInterpolations: LinearInterpolation
 using Distributions
 using FastGaussQuadrature: gausslegendre
 using LinearAlgebra
+using PDMats: PDMat
 using Random
 using FrequencyDomainWaveforms: AbstractWaveformGenerator, approximant, hphc_fd
 using GWDetectors: Detector, detector_tensor, antenna_pattern, time_delay_from_geocenter
@@ -42,6 +43,21 @@ include("inspiral.jl")
 include("simulation.jl")
 include("io.jl")
 include("snr.jl")
+include("likelihood.jl")
+include("projected_shot_noise.jl")
+include("compressed_likelihood.jl")
+
+@doc raw"""
+    gwbackground_turing_model(model, obs, data, prior_model)
+
+Turing model for a pair-major data vector and a caller-supplied hyperprior.
+Catalog evaluations record `total_merger_rate` and `importance_relative_ess`.
+For a uniform catalog with detector-only, fixed, or projected noise, the observed data
+and mean response are compressed once when constructing the model, and the compressed
+score contributes to the log likelihood directly, without a separate `data` site. See
+the "Noise models" page of the user guide for the derivation and its conditions.
+Load Turing to activate this extension.
+""" function gwbackground_turing_model end
 
 # Catalog I/O
 export ReferenceCatalog,
@@ -119,6 +135,25 @@ export SPEED_OF_LIGHT,
     LinearSpacing,
     frequency_grid,
     bin_widths
+
+# Gaussian likelihoods and Turing inference
+export AbstractNoiseModel,
+    DetectorNoise,
+    DetectorAndShotNoise,
+    PopulationDependentShotNoise,
+    FixedShotNoise,
+    ShotNoise,
+    fix_shot_noise,
+    observation_vector,
+    analysis_mask,
+    mean_cross_power,
+    covariance,
+    covariance_components,
+    distribution,
+    amplitude_weights,
+    amplitude_estimate,
+    amplitude_variance,
+    gwbackground_turing_model
 
 function __init__()
     _register_io_error_hint()

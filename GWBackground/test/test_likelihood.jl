@@ -1,38 +1,38 @@
 using ForwardDiff
 using BackgroundCosmology: FlatLCDM, luminosity_distance
 using GWBackground:
+    GWBackground,
+    AbstractNoiseModel,
+    BackgroundMoments,
     CatalogModel,
+    DetectorAndShotNoise,
+    DetectorNoise,
+    FixedShotNoise,
     InspiralBackground,
     NORMALIZED_ORF_SCALE,
     Network,
+    PopulationDependentShotNoise,
     ReferenceCatalog,
     Reweighting,
+    ShotNoise,
     SkySample,
+    amplitude_estimate,
+    amplitude_variance,
+    amplitude_weights,
+    analysis_mask,
+    background_moments,
+    covariance,
+    covariance_components,
     cross_correlation_estimator,
+    distribution,
+    fix_shot_noise,
+    mean_cross_power,
+    observation_vector,
     pair_cross_power_std,
     spectral_density,
     stokes_overlap_reduction_functions
 using GWDistributions: year_to_second
 using Distributions: MvNormal, logpdf, mean, cov, var
-using GWBackgroundInference:
-    AbstractNoiseModel,
-    BackgroundMoments,
-    DetectorAndShotNoise,
-    DetectorNoise,
-    FixedShotNoise,
-    PopulationDependentShotNoise,
-    ShotNoise,
-    amplitude_estimate,
-    amplitude_variance,
-    amplitude_weights,
-    analysis_mask,
-    covariance,
-    covariance_components,
-    background_moments,
-    distribution,
-    fix_shot_noise,
-    mean_cross_power,
-    observation_vector
 using LinearAlgebra: Diagonal, Symmetric, I, diag, dot, eigen, logdet
 using Test
 
@@ -409,6 +409,6 @@ end
     W = 1.0e8 .* [1.0 0.0; 0.0 1.0; 1.0 1.0; 1.0 -1.0]
     a = [2.0, 3.0]
     b = W * a + [0.002, -0.003, 0.005, -0.004]
-    mean = GWBackgroundInference._compress_mean(W, b)
-    @test GWBackgroundInference._residual_norm2(mean, a) ≈ sum(abs2, b - W * a) rtol = 1.0e-4
+    mean = GWBackground._compress_mean(W, b)
+    @test GWBackground._residual_norm2(mean, a) ≈ sum(abs2, b - W * a) rtol = 1.0e-4
 end

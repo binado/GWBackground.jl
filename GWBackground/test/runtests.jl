@@ -1,6 +1,8 @@
 using Test
 using GWBackground
 
+@test Base.get_extension(GWBackground, :GWBackgroundTuringExt) === nothing
+
 include("test_detector.jl")
 include("test_spectral_density.jl")
 include("test_snr.jl")
@@ -11,4 +13,6 @@ include("test_inspiral.jl")
 include("test_simulation.jl")
 include("test_astrogwb_interop.jl")
 include("test_model_construction.jl")
+include("test_likelihood.jl")
 include("test_exports.jl")
+include("test_catalog_turing.jl")
