@@ -37,9 +37,7 @@ function _prepare_shot_noise(
         mul!(reshape(view(nodes, :, node), r, r), transpose(basis), applied)
     end
 
-    mean_intensity = GWBackground._mean_intensity(model.weighting, model, nothing)
-    mean_nodes = INCLINATION_MEAN .* GWBackground._node_intensity(model, mean_intensity)
-    shot = ProjectedShotNoise(model, basis, nodes, mean_nodes, std, sum(log, detector.variance.diag))
+    shot = ProjectedShotNoise(model, basis, nodes, _mean_spectrum_nodes(model), std, sum(log, detector.variance.diag))
     return DetectorAndShotNoise(detector, shot)
 end
 
@@ -51,14 +49,26 @@ struct _ProjectedMoments{S <: AbstractVector, M <: Symmetric, R <: Real}
     basis::Matrix{Float64}
 end
 
+_mean_spectrum_nodes(model) = INCLINATION_MEAN .*
+    GWBackground._node_intensity(model, GWBackground._mean_intensity(model.weighting, model, nothing))
+
+function _check_projected_model(shot::ProjectedShotNoise, model)
+    model === shot.model || throw(ArgumentError("use the same catalog model that prepared ShotNoise.Projected"))
+    return nothing
+end
+
+function _reduced_shot_covariance(shot::ProjectedShotNoise, weights)
+    r = size(shot.basis, 2)
+    return Symmetric(reshape(GWBackground._contract_intensity(shot.nodes, weights), r, r))
+end
+
 function _evaluate(model::AbstractBackgroundModel, Λ, obs::DetectorAndShotNoise{<:ProjectedShotNoise}; strict = true)
     shot = obs.shot
-    model === shot.model || throw(ArgumentError("use the same catalog model that prepared ShotNoise.Projected"))
+    _check_projected_model(shot, model)
 
     cosmo, rate, ratio, kernel = GWBackground._kernel_state(shot.model, Λ)
     weights = GWBackground._second_moment_weights(shot.model, cosmo, kernel, ratio)
-    r = size(shot.basis, 2)
-    reduced = Symmetric(reshape(GWBackground._contract_intensity(shot.nodes, weights), r, r))
+    reduced = _reduced_shot_covariance(shot, weights)
     spectrum = GWBackground._contract_intensity(shot.mean_nodes, kernel)
     merger_rate = GWBackground._total_merger_rate(shot.model, cosmo, rate)
     ess = GWBackground._relative_ess(shot.model.weighting, nothing; strict)

@@ -404,3 +404,11 @@ end
     @test diag(obs.variance) == vec(permutedims(sigma))[findall(vec(permutedims(in_band)))] .^ 2
     @test all(isfinite, diag(obs.variance))
 end
+
+@testset "QR mean compression resolves a small residual near a large signal" begin
+    W = 1.0e8 .* [1.0 0.0; 0.0 1.0; 1.0 1.0; 1.0 -1.0]
+    a = [2.0, 3.0]
+    b = W * a + [0.002, -0.003, 0.005, -0.004]
+    mean = GWBackgroundInference._compress_mean(W, b)
+    @test GWBackgroundInference._residual_norm2(mean, a) ≈ sum(abs2, b - W * a) rtol = 1.0e-4
+end

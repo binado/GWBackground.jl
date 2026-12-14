@@ -64,6 +64,12 @@ with the full proposal mean and detector noise across all retained entries.
 `cov(d)` or `covariance(projected, m)` explicitly reconstructs the dense covariance
 for diagnostics. Use `ShotNoise.Full()` for full population-dependent shot noise.
 
+For uniform catalogs with detector-only, fixed, or projected noise,
+`gwbackground_turing_model` compresses the measured data and the whitened
+redshift-node mean responses when constructing the model. Each proposal then
+evaluates the same normalized likelihood in the compressed coordinates. The
+direct `distribution(obs, m)` interface remains available for diagnostics.
+
 Both detector observation types take `mask`, a `Bool` vector over frequencies or an `(npair, nfreq)` matrix, to
 restrict each pair to its analysis band. Bins of infinite detector noise are dropped as well, as in
 the Python stack, so the data vector holds the counted entries in pair-major order. Build it from a
