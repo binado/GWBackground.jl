@@ -1,7 +1,7 @@
 """Gaussian detector-pair observation models and optional Turing inference."""
 module GWBackgroundInference
 
-using Distributions: Distributions, AbstractMvNormal, MvNormal
+using Distributions: Distributions, ContinuousMultivariateDistribution, MvNormal
 using LinearAlgebra
 using PDMats: PDMat
 using Random: AbstractRNG
