@@ -1,52 +1,24 @@
 module GWBackgroundTuringExt
 
-using GWBackground: GWBackground, AbstractNoiseModel, _evaluate, _evaluate_compressed,
-    _finite_moments, _prepare_likelihood, distribution
-using LinearAlgebra: PosDefException
+using GWBackground: GWBackground, _AbstractCrossCorrelationLikelihood, _evaluate_likelihood
 using Turing
 
-# Reject invalid proposals without hiding unrelated model errors.
-function _proposal(obs, m)
-    _finite_moments(m) || return nothing
-    try
-        return distribution(obs, m)
-    catch err
-        err isa PosDefException || rethrow()
-        return nothing
-    end
-end
-
 function GWBackground.gwbackground_turing_model(
-        model, obs::AbstractNoiseModel, data::AbstractVector, prior_model
+        ℒ::_AbstractCrossCorrelationLikelihood, prior_model
     )
-    return _turing_model(prior_model, model, obs, data, _prepare_likelihood(model, obs, data))
+    return _gwbackground_turing_model(ℒ, prior_model)
 end
 
-_turing_model(prior_model, model, obs, data, ::Nothing) = _direct_model(model, obs, data, prior_model)
-_turing_model(prior_model, model, obs, data, likelihood) = _compressed_model(likelihood, prior_model)
-
-@model function _direct_model(model, obs, data, prior_model)
+@model function _gwbackground_turing_model(ℒ, prior_model)
     Λ ~ to_submodel(prior_model, false)
-    m, ess = _evaluate(model, Λ, obs; strict = false)
-    if ess !== nothing
-        total_merger_rate := m.total_merger_rate
-        importance_relative_ess := ess
+    result = _evaluate_likelihood(ℒ, Λ)
+    if result.total_merger_rate !== nothing
+        total_merger_rate := result.total_merger_rate
     end
-    d = _proposal(obs, m)
-    if d === nothing
-        Turing.@addlogprob! -Inf
-        return nothing
+    if result.importance_relative_ess !== nothing
+        importance_relative_ess := result.importance_relative_ess
     end
-    data ~ d
-    return nothing
-end
-
-@model function _compressed_model(likelihood, prior_model)
-    Λ ~ to_submodel(prior_model, false)
-    m, ess = _evaluate_compressed(likelihood, Λ; strict = false)
-    total_merger_rate := m.total_merger_rate
-    importance_relative_ess := ess
-    Turing.@addlogprob! (; loglikelihood = m.loglikelihood)
+    Turing.@addlogprob! (; loglikelihood = result.loglikelihood)
     return nothing
 end
 
