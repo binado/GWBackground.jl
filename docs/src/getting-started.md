@@ -8,7 +8,7 @@ cd GWBackground.jl
 julia --project=. -e 'using Pkg; Pkg.instantiate()'
 ```
 
-Start Julia with `julia --project=.` from the repository root. A frequency grid defines the frequencies at which you evaluate spectra and detector responses. For example, this grid spans 20 to 100 Hz in 20 Hz steps:
+Start Julia with `julia --project=.` from the repository root. A frequency grid defines the frequencies (in Hz) at which you evaluate spectra and detector responses. For example, this grid spans 20 to 100 Hz in 20 Hz steps:
 
 ```jldoctest
 julia> using GWBackground
@@ -22,4 +22,4 @@ julia> Tuple(bin_widths(frequencies))
 (20.0, 20.0, 20.0, 20.0, 20.0)
 ```
 
-For a full inference example, see the [catalog-based MCMC notebook](https://github.com/binado/GWBackground.jl/blob/main/notebooks/mcmc.jl). The [segmented observation notebook](https://github.com/binado/GWBackground.jl/blob/main/notebooks/madau_dickinson.jl) simulates a binary neutron star background before fitting the population model.
+For an end-to-end inference example (including reading HDF5 v2 measurements, masking, and Turing conditioning), see [Gaussian likelihoods and inference](inference.md), the [catalog-based MCMC notebook](https://github.com/binado/GWBackground.jl/blob/main/notebooks/mcmc.jl), and the [segmented observation notebook](https://github.com/binado/GWBackground.jl/blob/main/notebooks/madau_dickinson.jl).
