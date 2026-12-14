@@ -46,7 +46,7 @@ information. `covariance_components(frozen, m)` reports `detector` and the total
 connected `shot` covariance at `Λ₀`.
 
 With a uniformly weighted catalog, a fixed basis can retain population dependence in
-the shot covariance. Prepare it from the same `CatalogModel` and observed frequencies
+the shot covariance. Prepare it from the same `CompactBinaryBackground` and observed frequencies
 used in inference.
 
 ```julia

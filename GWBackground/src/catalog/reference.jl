@@ -36,12 +36,12 @@ function relative_ess(log_weights::AbstractVector{<:Real}; strict::Bool = true)
 end
 
 """
-    ReferenceCatalog
+    ReferenceIntensityCatalog
 
 Face-on intensities at one reference redshift and gravitational-wave luminosity
 distance. `intensity` is `(nfreq, nsources)`.
 """
-struct ReferenceCatalog{S <: NamedTuple}
+struct ReferenceIntensityCatalog{S <: NamedTuple}
     frequencies::Vector{Float64}
     intensity::Matrix{Float64}
     intrinsic::S
@@ -49,7 +49,7 @@ struct ReferenceCatalog{S <: NamedTuple}
     reference_redshift::Float64
     reference_distance::Float64
 
-    function ReferenceCatalog(
+    function ReferenceIntensityCatalog(
             frequencies::Vector{Float64},
             intensity::Matrix{Float64},
             intrinsic::S,
@@ -87,7 +87,7 @@ struct ReferenceCatalog{S <: NamedTuple}
     end
 end
 
-function ReferenceCatalog(;
+function ReferenceIntensityCatalog(;
         frequencies,
         intensity,
         intrinsic::NamedTuple,
@@ -98,14 +98,14 @@ function ReferenceCatalog(;
     frequencies = Float64.(collect(frequencies))
     intensity = Matrix{Float64}(intensity)
     proposal_log_prob = Float64.(collect(proposal_log_prob))
-    return ReferenceCatalog(
+    return ReferenceIntensityCatalog(
         frequencies, intensity, intrinsic, proposal_log_prob,
         Float64(reference_redshift), Float64(reference_distance)
     )
 end
 
 """
-    ReferenceCatalog(frequencies, generator, samples; kwargs...)
+    ReferenceIntensityCatalog(frequencies, generator, samples; kwargs...)
 
 Generate face-on intensities with `polarization_power`. The waveform uses
 `reference_redshift` to convert `source_frame_mass_1` and `source_frame_mass_2` to
@@ -114,7 +114,7 @@ instead, those masses must already be in the detector frame at `reference_redshi
 Waveforms are generated with `theta_jn = 0` at the gravitational-wave luminosity
 distance `Ξ(z) d_L(z)`. The catalog stores the original sample columns.
 """
-function ReferenceCatalog(
+function ReferenceIntensityCatalog(
         frequencies::AbstractRange{<:Real},
         generator::AbstractWaveformGenerator,
         samples::NamedTuple;
@@ -134,7 +134,7 @@ function ReferenceCatalog(
         source = NamedTuple{keys(samples)}(ntuple(k -> samples[k][index], length(samples)))
         return merge(source, (; redshift = reference_redshift, luminosity_distance = distance, theta_jn = 0.0))
     end
-    return ReferenceCatalog(;
+    return ReferenceIntensityCatalog(;
         frequencies = Float64.(collect(frequencies)),
         intensity = polarization_power(frequencies, sources, generator),
         intrinsic = samples,
@@ -214,53 +214,48 @@ function _precompute_log_interp(query::AbstractMatrix{<:Real}, reference::Abstra
 end
 
 """
-How a [`CatalogModel`](@ref) weights its catalog draws: [`UniformWeights`](@ref) when the
-target population is the proposal, [`Reweighting`](@ref) when it depends on `Λ`.
+How a [`CompactBinaryBackground`](@ref) weights its catalog draws: [`UniformWeights`](@ref)
+when the target population is the proposal, [`Reweighting`](@ref) when it depends on `Λ`.
 """
 abstract type AbstractWeighting end
 
 """
-    UniformWeights(; cache_second_moment = false)
+    UniformWeights()
 
 The target population is the proposal, so every draw has weight `1/n`. The intensity
-contraction is then independent of `Λ` and is done once when the [`CatalogModel`](@ref) is
-built. `cache_second_moment = true` also precomputes the intensity Gram matrix, which a
-dense observation otherwise recomputes on each evaluation.
+contraction is then independent of `Λ` and is done once when the
+[`CompactBinaryBackground`](@ref) is built.
 """
-Base.@kwdef struct UniformWeights <: AbstractWeighting
-    cache_second_moment::Bool = false
-end
+struct UniformWeights <: AbstractWeighting end
 
 """
     Reweighting(log_prob)
 
-Importance reweighting of a [`CatalogModel`](@ref): `log_prob(intrinsic, Λ)` returns the
-target log density of every catalog draw. The model subtracts its proposal log density to
-get the log importance weights, recomputed from `Λ` on every call.
+Importance reweighting of a [`CompactBinaryBackground`](@ref): `log_prob(intrinsic, Λ)`
+returns the target log density of every catalog draw. The background subtracts its proposal
+log density to get the log importance weights, recomputed from `Λ` on every call.
 """
 struct Reweighting{F} <: AbstractWeighting
     log_prob::F
 end
 
-# What `UniformWeights` resolves to once the catalog intensity is known. `G` is `Nothing`
-# when the Gram matrix is not cached.
-struct _UniformContraction{G <: Union{Nothing, Matrix{Float64}}} <: AbstractWeighting
+# What `UniformWeights` resolves to once the catalog intensity is known.
+struct _UniformContraction <: AbstractWeighting
     mean_intensity::Vector{Float64}
-    gram::G
 end
 
-function _resolve(weighting::UniformWeights, intensity::Matrix{Float64})
+function _resolve(::UniformWeights, intensity::Matrix{Float64})
     weights = _uniform_weights(intensity)
-    gram = weighting.cache_second_moment ? _weighted_gram(intensity, weights) : nothing
-    return _UniformContraction(_contract_intensity(intensity, weights), gram)
+    return _UniformContraction(_contract_intensity(intensity, weights))
 end
 _resolve(weighting::Reweighting, ::Matrix{Float64}) = weighting
 
 """
-    CatalogModel(catalog; frequencies, num_redshift_nodes, merger_rate, minimum_redshift,
-        maximum_redshift, weighting = UniformWeights(), cosmology = FlatLCDM)
+    CompactBinaryBackground(catalog; merger_rate, minimum_redshift, maximum_redshift,
+        num_redshift_nodes, cosmology = FlatLCDM, weighting = UniformWeights())
 
-Spectral density of a [`ReferenceCatalog`](@ref) on an observed frequency grid.
+Compact binary coalescing background built from a [`ReferenceIntensityCatalog`](@ref),
+independent of any observed frequency grid.
 `merger_rate(z, Λ)` returns the source-frame rate density at one redshift, in
 Gpc⁻³ yr⁻¹. `weighting` is an [`AbstractWeighting`](@ref) that selects the target population.
 `cosmology(Λ)` returns the `AbstractCosmology` at a hyperparameter point: a cosmology type
@@ -268,117 +263,169 @@ builds itself from the matching fields of `Λ` (`FlatWCDM` reads `H0`, `Ωm`, `w
 other callable reparametrises, e.g. `Λ -> FlatLCDM(100 * Λ.h, Λ.Ωm)`.
 
 The catalog is face-on, so the spectrum applies the `2/5` inclination average itself.
-Observed frequencies must lie inside the catalog band. At redshift `z` the catalog is
-queried at `f (1+z)/(1+z_ref)`, and nodes whose query exceeds the top catalog frequency
-contribute exactly zero: that truncation is intended for high redshift, so choose a catalog
-band that covers the observed band redshifted over the window.
+Observed frequencies are supplied when evaluating [`spectral_density`](@ref),
+[`intensity_second_moment`](@ref), or [`background_moments`](@ref), and must lie inside
+`catalog.frequencies`. At redshift `z` the catalog is queried at `f (1+z)/(1+z_ref)`, and
+nodes whose query exceeds the top catalog frequency contribute exactly zero: that truncation
+is intended for high redshift, so choose a catalog band that covers the observed band
+redshifted over the window.
 
 The redshift window must start at or above `catalog.reference_redshift`: sources below it
 are not integrated, so the spectrum and `total_merger_rate` would omit the local volume.
 Build the catalog at the lower edge of the window to include it.
 """
-struct CatalogModel{K, S <: NamedTuple, R, W <: AbstractWeighting} <:
-    AbstractBackgroundModel
+struct CompactBinaryBackground{K, S <: NamedTuple, R, W <: AbstractWeighting} <:
+    AbstractBackground
     intensity::Matrix{Float64}
-    frequencies::Vector{Float64}
+    reference_frequencies::Vector{Float64}
     intrinsic::S
     proposal_log_prob::Vector{Float64}
-    interp_index::Matrix{Int}
-    interp_fraction::Matrix{Float64}
-    amplitude::Vector{Float64}
+    reference_redshift::Float64
+    reference_distance::Float64
     redshift::Vector{Float64}
     redshift_weights::Vector{Float64}
-    reference_distance::Float64
+    scale_factor::Vector{Float64}
+    amplitude::Vector{Float64}
     merger_rate::R
     cosmology::K
     weighting::W
-    function CatalogModel(
-            intensity::Matrix{Float64}, frequencies::Vector{Float64}, intrinsic::S, proposal_log_prob::Vector{Float64},
-            interp_index::Matrix{Int}, interp_fraction::Matrix{Float64},
-            amplitude::Vector{Float64}, redshift::Vector{Float64},
-            redshift_weights::Vector{Float64}, reference_distance::Float64,
-            merger_rate::R, cosmology::K, weighting::AbstractWeighting
+    function CompactBinaryBackground(
+            intensity::Matrix{Float64},
+            reference_frequencies::Vector{Float64},
+            intrinsic::S,
+            proposal_log_prob::Vector{Float64},
+            reference_redshift::Float64,
+            reference_distance::Float64,
+            redshift::Vector{Float64},
+            redshift_weights::Vector{Float64},
+            scale_factor::Vector{Float64},
+            amplitude::Vector{Float64},
+            merger_rate::R,
+            cosmology::K,
+            weighting::AbstractWeighting
         ) where {K, S <: NamedTuple, R}
-        nsource = size(intensity, 2)
-        nfreq, nnode = size(interp_index)
-        length(frequencies) == nfreq ||
-            throw(DimensionMismatch("frequencies must match the interpolation grid"))
+        nref, nsource = size(intensity)
+        length(reference_frequencies) == nref || throw(
+            DimensionMismatch(
+                "reference_frequencies must match intensity rows ($nref)"
+            )
+        )
         length(proposal_log_prob) == nsource || throw(
             DimensionMismatch(
                 "proposal_log_prob has $(length(proposal_log_prob)) entries for $nsource catalog draws"
             )
         )
-        size(interp_fraction) == (nfreq, nnode) || throw(
-            DimensionMismatch(
-                "interp_fraction must have the size of interp_index $((nfreq, nnode))"
-            )
-        )
-        length(amplitude) == length(redshift) == length(redshift_weights) == nnode ||
+        nnode = length(redshift)
+        length(redshift_weights) == length(scale_factor) == length(amplitude) == nnode ||
             throw(
             DimensionMismatch(
-                "amplitude, redshift and redshift_weights must each have $nnode nodes"
+                "redshift, redshift_weights, scale_factor and amplitude must each have $nnode nodes"
             )
         )
-        reference_distance > 0 ||
+        isfinite(reference_redshift) && reference_redshift >= 0 ||
+            throw(ArgumentError("reference_redshift must be finite and non-negative"))
+        isfinite(reference_distance) && reference_distance > 0 ||
             throw(ArgumentError("reference_distance must be positive"))
         resolved = _resolve(weighting, intensity)
         return new{K, S, R, typeof(resolved)}(
-            intensity, frequencies, intrinsic, proposal_log_prob, interp_index, interp_fraction,
-            amplitude, redshift, redshift_weights, reference_distance, merger_rate,
-            cosmology, resolved
+            intensity,
+            reference_frequencies,
+            intrinsic,
+            proposal_log_prob,
+            reference_redshift,
+            reference_distance,
+            redshift,
+            redshift_weights,
+            scale_factor,
+            amplitude,
+            merger_rate,
+            cosmology,
+            resolved
         )
     end
 end
 
-function CatalogModel(
-        catalog::ReferenceCatalog;
-        frequencies,
-        num_redshift_nodes::Integer,
+function CompactBinaryBackground(
+        catalog::ReferenceIntensityCatalog;
         merger_rate,
         minimum_redshift::Real,
         maximum_redshift::Real,
-        weighting::AbstractWeighting = UniformWeights(),
-        cosmology = FlatLCDM
+        num_redshift_nodes::Integer,
+        cosmology = FlatLCDM,
+        weighting::AbstractWeighting = UniformWeights()
     )
     minimum_redshift >= catalog.reference_redshift || throw(
         ArgumentError(
             "the window's lower edge is below the catalog reference redshift"
         )
     )
-    observed = Float64.(collect(frequencies))
-    !isempty(observed) && all(>(0), observed) ||
-        throw(ArgumentError("observed frequencies must be non-empty and positive"))
-    minimum(observed) >= catalog.frequencies[1] || throw(
-        ArgumentError(
-            "observed frequencies must be >= catalog minimum frequency $(catalog.frequencies[1])"
-        )
-    )
-    maximum(observed) <= catalog.frequencies[end] || throw(
-        ArgumentError(
-            "observed frequencies must be <= catalog maximum frequency $(catalog.frequencies[end])"
-        )
-    )
     redshift, weights = _scale_factor_quadrature(
         minimum_redshift, maximum_redshift, num_redshift_nodes
     )
-    scale = @. (1 + redshift) / (1 + catalog.reference_redshift)
-    query = log.(observed) .+ log.(scale)'
-    log_ref = log.(catalog.frequencies)
-    interp_index, interp_fraction = _precompute_log_interp(query, log_ref)
-    return CatalogModel(
+    scale_factor = @. (1 + redshift) / (1 + catalog.reference_redshift)
+    return CompactBinaryBackground(
         catalog.intensity,
-        observed,
+        catalog.frequencies,
         catalog.intrinsic,
         catalog.proposal_log_prob,
-        interp_index,
-        interp_fraction,
-        scale .^ 4,
+        catalog.reference_redshift,
+        catalog.reference_distance,
         redshift,
         weights,
-        catalog.reference_distance,
+        scale_factor,
+        scale_factor .^ 4,
         merger_rate,
         _cosmology_map(cosmology),
         weighting
+    )
+end
+
+struct _PreparedCompactBinaryBackground{
+        B <: CompactBinaryBackground,
+        N <: Union{Nothing, Matrix{Float64}},
+        G <: Union{Nothing, Matrix{Float64}},
+    }
+    background::B
+    frequencies::Vector{Float64}
+    interp_index::Matrix{Int}
+    interp_fraction::Matrix{Float64}
+    node_intensity::N
+    gram::G
+end
+
+_prepare_node_intensity(
+    weighting::_UniformContraction, bg::CompactBinaryBackground, interp_index, interp_fraction
+) = _node_intensity(bg, interp_index, interp_fraction, weighting.mean_intensity)
+_prepare_node_intensity(::Reweighting, ::CompactBinaryBackground, _, _) = nothing
+
+_prepare_gram(::Val{false}, ::AbstractWeighting, ::CompactBinaryBackground) = nothing
+_prepare_gram(::Val{true}, ::_UniformContraction, bg::CompactBinaryBackground) =
+    _weighted_gram(bg.intensity, _uniform_weights(bg.intensity))
+_prepare_gram(::Val{true}, ::Reweighting, ::CompactBinaryBackground) = nothing
+
+function _prepare_background(
+        bg::CompactBinaryBackground, frequencies::AbstractVector{<:Real}; need_gram::Val = Val(false)
+    )
+    observed = Float64.(collect(frequencies))
+    !isempty(observed) && all(>(0), observed) ||
+        throw(ArgumentError("observed frequencies must be non-empty and positive"))
+    minimum(observed) >= bg.reference_frequencies[1] || throw(
+        ArgumentError(
+            "observed frequencies must be >= catalog minimum frequency $(bg.reference_frequencies[1])"
+        )
+    )
+    maximum(observed) <= bg.reference_frequencies[end] || throw(
+        ArgumentError(
+            "observed frequencies must be <= catalog maximum frequency $(bg.reference_frequencies[end])"
+        )
+    )
+    query = log.(observed) .+ log.(bg.scale_factor)'
+    log_ref = log.(bg.reference_frequencies)
+    interp_index, interp_fraction = _precompute_log_interp(query, log_ref)
+    node_intensity = _prepare_node_intensity(bg.weighting, bg, interp_index, interp_fraction)
+    gram = _prepare_gram(need_gram, bg.weighting, bg)
+    return _PreparedCompactBinaryBackground(
+        bg, observed, interp_index, interp_fraction, node_intensity, gram
     )
 end
 
@@ -389,75 +436,78 @@ _weighted_gram(intensity, weights) = (intensity .* weights') * transpose(intensi
 # Draw weights for one `Λ`: `(; log_weights, weights)`. Uniform weights never build a
 # length-n vector; both fields are `nothing` and every consumer dispatches on the
 # weighting instead. `strict = false` lets NaN/`+Inf` propagate during sampling.
-_importance(::_UniformContraction, ::CatalogModel, ::NamedTuple, ::Bool) =
+_importance(::_UniformContraction, ::CompactBinaryBackground, ::NamedTuple, ::Bool) =
     (; log_weights = nothing, weights = nothing)
 function _importance(
-        reweighting::Reweighting, model::CatalogModel, Λ::NamedTuple, strict::Bool
+        reweighting::Reweighting, bg::CompactBinaryBackground, Λ::NamedTuple, strict::Bool
     )
-    target = reweighting.log_prob(model.intrinsic, Λ)
-    length(target) == length(model.proposal_log_prob) || throw(
+    target = reweighting.log_prob(bg.intrinsic, Λ)
+    length(target) == length(bg.proposal_log_prob) || throw(
         DimensionMismatch(
             "log_prob returned $(length(target)) values for " *
-                "$(length(model.proposal_log_prob)) draws"
+                "$(length(bg.proposal_log_prob)) draws"
         )
     )
-    log_weights = target .- model.proposal_log_prob
+    log_weights = target .- bg.proposal_log_prob
     strict && _check_log_weights(log_weights)
     # Self-normalized weights `exp(log w) / n`, shared by the spectrum and the second moment.
     return (; log_weights, weights = exp.(log_weights) ./ length(log_weights))
 end
-_importance(model::CatalogModel, Λ::NamedTuple; strict::Bool = true) =
-    _importance(model.weighting, model, Λ, strict)
+_importance(bg::CompactBinaryBackground, Λ::NamedTuple; strict::Bool = true) =
+    _importance(bg.weighting, bg, Λ, strict)
 
 _relative_ess(::_UniformContraction, _; strict::Bool = true) = 1.0
 _relative_ess(::Reweighting, log_weights; strict::Bool = true) =
     relative_ess(log_weights; strict)
 
 function _phinney_kernel_weights(
-        model::CatalogModel,
+        bg::CompactBinaryBackground,
         cosmo::AbstractCosmology,
         rate::AbstractVector{<:Real},
         ratio::AbstractVector{<:Real}
     )
-    return model.redshift_weights .* phinney_kernel(
-        model.redshift, rate, ratio, cosmo, model.reference_distance
+    return bg.redshift_weights .* phinney_kernel(
+        bg.redshift, rate, ratio, cosmo, bg.reference_distance
     )
 end
 
 function _total_merger_rate(
-        model::CatalogModel,
+        bg::CompactBinaryBackground,
         cosmo::AbstractCosmology,
         rate::AbstractVector{<:Real}
     )
-    volume = [4π * comoving_volume_element(cosmo, z) for z in model.redshift]
-    differential = @. 1.0e-9 * rate * volume / ((1 + model.redshift) * JULIAN_YEAR_SEC)
-    return sum(model.redshift_weights .* differential)
+    volume = [4π * comoving_volume_element(cosmo, z) for z in bg.redshift]
+    differential = @. 1.0e-9 * rate * volume / ((1 + bg.redshift) * JULIAN_YEAR_SEC)
+    return sum(bg.redshift_weights .* differential)
 end
 
-_mean_intensity(weighting::_UniformContraction, ::CatalogModel, ::Nothing) =
+_mean_intensity(weighting::_UniformContraction, ::CompactBinaryBackground, ::Nothing) =
     weighting.mean_intensity
-_mean_intensity(::Reweighting, model::CatalogModel, weights) =
-    _contract_intensity(model.intensity, weights)
+_mean_intensity(::Reweighting, bg::CompactBinaryBackground, weights) =
+    _contract_intensity(bg.intensity, weights)
 
-# Gram matrix `A diag(w) Aᵀ`; precomputed for uniform weights when requested.
-_gram(weighting::_UniformContraction{Matrix{Float64}}, ::CatalogModel, ::Nothing) =
-    weighting.gram
-_gram(::_UniformContraction{Nothing}, model::CatalogModel, ::Nothing) =
-    _weighted_gram(model.intensity, _uniform_weights(model.intensity))
-_gram(::Reweighting, model::CatalogModel, weights) = _weighted_gram(model.intensity, weights)
+# Gram matrix `A diag(w) Aᵀ`; precomputed on prepared backgrounds for uniform weights.
+_gram(prepared::_PreparedCompactBinaryBackground{<:Any, <:Any, Matrix{Float64}}, ::Nothing) =
+    prepared.gram
+_gram(prepared::_PreparedCompactBinaryBackground{<:Any, <:Any, Nothing}, ::Nothing) =
+    _weighted_gram(prepared.background.intensity, _uniform_weights(prepared.background.intensity))
+_gram(prepared::_PreparedCompactBinaryBackground, weights::AbstractVector) =
+    _weighted_gram(prepared.background.intensity, weights)
 
-function _node_intensity(model::CatalogModel, mean_intensity)
-    nfreq, nnode = size(model.interp_index)
+function _node_intensity(
+        bg::CompactBinaryBackground, interp_index, interp_fraction, mean_intensity
+    )
+    nfreq, nnode = size(interp_index)
     T = promote_type(eltype(mean_intensity), Float64)
     out = Matrix{T}(undef, nfreq, nnode)
     @inbounds for node in 1:nnode
-        scale = model.amplitude[node]
+        scale = bg.amplitude[node]
         for bin in 1:nfreq
-            idx = model.interp_index[bin, node]
+            idx = interp_index[bin, node]
             if idx == 0
                 out[bin, node] = zero(T)
             else
-                f = model.interp_fraction[bin, node]
+                f = interp_fraction[bin, node]
                 val = (1 - f) * mean_intensity[idx] + f * mean_intensity[idx + 1]
                 out[bin, node] = scale * val
             end
@@ -467,30 +517,33 @@ function _node_intensity(model::CatalogModel, mean_intensity)
 end
 
 function _second_moment_weights(
-        model::CatalogModel,
+        bg::CompactBinaryBackground,
         cosmo::AbstractCosmology,
         kernel::AbstractVector{<:Real},
         ratio::AbstractVector{<:Real}
     )
-    gw_distance = ratio .* [luminosity_distance(cosmo, z) for z in model.redshift]
-    distance_factor = @. (model.reference_distance / gw_distance)^2
+    gw_distance = ratio .* [luminosity_distance(cosmo, z) for z in bg.redshift]
+    distance_factor = @. (bg.reference_distance / gw_distance)^2
     return kernel .* distance_factor
 end
 
 # Add an interpolated node Gram, including the node's squared amplitude.
-function _add_node_second_moment!(moment, model::CatalogModel, gram, node, weight)
-    nfreq = size(model.interp_index, 1)
-    coeff = weight * model.amplitude[node]^2
+function _add_node_second_moment!(
+        moment, prepared::_PreparedCompactBinaryBackground, gram, node, weight
+    )
+    bg = prepared.background
+    nfreq = size(prepared.interp_index, 1)
+    coeff = weight * bg.amplitude[node]^2
     @inbounds for b2 in 1:nfreq
-        j = model.interp_index[b2, node]
+        j = prepared.interp_index[b2, node]
         j == 0 && continue
-        f2 = model.interp_fraction[b2, node]
+        f2 = prepared.interp_fraction[b2, node]
         w2_0 = 1 - f2
         w2_1 = f2
         for b1 in 1:b2
-            i = model.interp_index[b1, node]
+            i = prepared.interp_index[b1, node]
             i == 0 && continue
-            f1 = model.interp_fraction[b1, node]
+            f1 = prepared.interp_fraction[b1, node]
             w1_0 = 1 - f1
             w1_1 = f1
             val = w1_0 * (w2_0 * gram[i, j] + w2_1 * gram[i, j + 1]) +
@@ -505,75 +558,128 @@ function _add_node_second_moment!(moment, model::CatalogModel, gram, node, weigh
     return moment
 end
 
-function _second_moment_from_weights(model::CatalogModel, cosmo, kernel, ratio, weights)
-    gram = _gram(model.weighting, model, weights)
-    variance_kernel = _second_moment_weights(model, cosmo, kernel, ratio)
-    return _second_moment_from_gram(model, gram, variance_kernel)
+function _second_moment_from_weights(
+        prepared::_PreparedCompactBinaryBackground, cosmo, kernel, ratio, weights
+    )
+    gram = _gram(prepared, weights)
+    variance_kernel = _second_moment_weights(prepared.background, cosmo, kernel, ratio)
+    return _second_moment_from_gram(prepared, gram, variance_kernel)
 end
 
-function _second_moment_from_gram(model::CatalogModel, gram, variance_kernel)
-    nfreq, nnode = size(model.interp_index)
+function _second_moment_from_gram(
+        prepared::_PreparedCompactBinaryBackground, gram, variance_kernel
+    )
+    nfreq, nnode = size(prepared.interp_index)
     T = promote_type(eltype(gram), eltype(variance_kernel))
     moment = zeros(T, nfreq, nfreq)
     for node in 1:nnode
-        _add_node_second_moment!(moment, model, gram, node, variance_kernel[node])
+        _add_node_second_moment!(moment, prepared, gram, node, variance_kernel[node])
     end
     return INCLINATION_RAW_SECOND_MOMENT .* moment
 end
 
-function _kernel_state(model::CatalogModel, Λ::NamedTuple)
-    cosmo = _cosmology(model, Λ)
-    rate = _merger_rate(model, Λ)
-    ratio = propagation_distance_ratio(model.redshift, Λ)
-    return cosmo, rate, ratio, _phinney_kernel_weights(model, cosmo, rate, ratio)
+function _kernel_state(bg::CompactBinaryBackground, Λ::NamedTuple)
+    cosmo = _cosmology(bg, Λ)
+    rate = _merger_rate(bg, Λ)
+    ratio = propagation_distance_ratio(bg.redshift, Λ)
+    return cosmo, rate, ratio, _phinney_kernel_weights(bg, cosmo, rate, ratio)
 end
 
-_spectrum(model::CatalogModel, kernel, weights) =
-    INCLINATION_MEAN .* (_node_intensity(model, _mean_intensity(model.weighting, model, weights)) * kernel)
+function _spectrum(prepared::_PreparedCompactBinaryBackground, kernel, ::Nothing)
+    return INCLINATION_MEAN .* (prepared.node_intensity * kernel)
+end
+
+function _spectrum(prepared::_PreparedCompactBinaryBackground, kernel, weights)
+    bg = prepared.background
+    mean_intensity = _mean_intensity(bg.weighting, bg, weights)
+    nodes = _node_intensity(bg, prepared.interp_index, prepared.interp_fraction, mean_intensity)
+    return INCLINATION_MEAN .* (nodes * kernel)
+end
 
 # `Val` dispatch keeps `_catalog_moments` type-stable: the second-moment field is `Nothing` or an
 # array, decided at compile time.
 _maybe_second_moment(::Val{false}, args...) = nothing
 _maybe_second_moment(::Val{true}, args...) = _second_moment_from_weights(args...)
 
-background_moments(model::CatalogModel, Λ::NamedTuple) =
-    first(_catalog_moments(model, Λ, Val(true)))
-
 function _catalog_moments(
-        model::CatalogModel, Λ::NamedTuple, need_second_moment::Val; strict::Bool = true
+        prepared::_PreparedCompactBinaryBackground,
+        Λ::NamedTuple,
+        need_second_moment::Val;
+        strict::Bool = true
     )
-    cosmo, rate, ratio, kernel = _kernel_state(model, Λ)
-    log_weights, weights = _importance(model, Λ; strict)
+    bg = prepared.background
+    cosmo, rate, ratio, kernel = _kernel_state(bg, Λ)
+    log_weights, weights = _importance(bg, Λ; strict)
     second_moment = _maybe_second_moment(
-        need_second_moment, model, cosmo, kernel, ratio, weights
+        need_second_moment, prepared, cosmo, kernel, ratio, weights
     )
     moments = BackgroundMoments(
-        _spectrum(model, kernel, weights), second_moment, _total_merger_rate(model, cosmo, rate)
+        _spectrum(prepared, kernel, weights), second_moment, _total_merger_rate(bg, cosmo, rate)
     )
-    return moments, _relative_ess(model.weighting, log_weights; strict)
+    return moments, _relative_ess(bg.weighting, log_weights; strict)
 end
 
-"""Mean spectral density `S_h(f)` in strain² Hz⁻¹."""
-function spectral_density(model::CatalogModel, Λ::NamedTuple)
-    _, _, _, kernel = _kernel_state(model, Λ)
-    return _spectrum(model, kernel, _importance(model, Λ).weights)
+function spectral_density(prepared::_PreparedCompactBinaryBackground, Λ::NamedTuple)
+    _, _, _, kernel = _kernel_state(prepared.background, Λ)
+    return _spectrum(prepared, kernel, _importance(prepared.background, Λ).weights)
 end
 
-"""Intensity second moment on the observed grid, per unit time."""
-function intensity_second_moment(model::CatalogModel, Λ::NamedTuple)
-    cosmo, _, ratio, kernel = _kernel_state(model, Λ)
-    weights = _importance(model, Λ).weights
-    return _second_moment_from_weights(model, cosmo, kernel, ratio, weights)
+function spectral_density(bg::CompactBinaryBackground, frequencies::AbstractVector{<:Real})
+    prepared = _prepare_background(bg, frequencies)
+    return Λ -> spectral_density(prepared, Λ)
 end
 
-"""Observer-frame merger rate in events per second."""
-function total_merger_rate(model::CatalogModel, Λ::NamedTuple)
-    return _total_merger_rate(model, _cosmology(model, Λ), _merger_rate(model, Λ))
+function spectral_density(
+        bg::CompactBinaryBackground, frequencies::AbstractVector{<:Real}, Λ::NamedTuple
+    )
+    return spectral_density(_prepare_background(bg, frequencies), Λ)
 end
 
-"""Importance-weight effective sample size as a fraction of the catalog."""
-function importance_relative_ess(model::CatalogModel, Λ::NamedTuple)
-    return _relative_ess(model.weighting, _importance(model, Λ).log_weights)
+function intensity_second_moment(prepared::_PreparedCompactBinaryBackground, Λ::NamedTuple)
+    cosmo, _, ratio, kernel = _kernel_state(prepared.background, Λ)
+    weights = _importance(prepared.background, Λ).weights
+    return _second_moment_from_weights(prepared, cosmo, kernel, ratio, weights)
+end
+
+function intensity_second_moment(
+        bg::CompactBinaryBackground, frequencies::AbstractVector{<:Real}
+    )
+    prepared = _prepare_background(bg, frequencies; need_gram = Val(true))
+    return Λ -> intensity_second_moment(prepared, Λ)
+end
+
+function intensity_second_moment(
+        bg::CompactBinaryBackground, frequencies::AbstractVector{<:Real}, Λ::NamedTuple
+    )
+    return intensity_second_moment(
+        _prepare_background(bg, frequencies; need_gram = Val(true)), Λ
+    )
+end
+
+background_moments(prepared::_PreparedCompactBinaryBackground, Λ::NamedTuple) =
+    first(_catalog_moments(prepared, Λ, Val(true)))
+
+function background_moments(
+        bg::CompactBinaryBackground, frequencies::AbstractVector{<:Real}
+    )
+    prepared = _prepare_background(bg, frequencies; need_gram = Val(true))
+    return Λ -> background_moments(prepared, Λ)
+end
+
+function background_moments(
+        bg::CompactBinaryBackground, frequencies::AbstractVector{<:Real}, Λ::NamedTuple
+    )
+    return background_moments(
+        _prepare_background(bg, frequencies; need_gram = Val(true)), Λ
+    )
+end
+
+function total_merger_rate(bg::CompactBinaryBackground, Λ::NamedTuple)
+    return _total_merger_rate(bg, _cosmology(bg, Λ), _merger_rate(bg, Λ))
+end
+
+function importance_relative_ess(bg::CompactBinaryBackground, Λ::NamedTuple)
+    return _relative_ess(bg.weighting, _importance(bg, Λ).log_weights)
 end
 
 # Matrix-vector contraction for intensity matrices. A ForwardDiff.Dual overload lives in

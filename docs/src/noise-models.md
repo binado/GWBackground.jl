@@ -68,7 +68,7 @@ oriented quadrupoles, the code uses
 
 ## Linear structure in the redshift nodes
 
-A [`CatalogModel`](@ref) approximates the integral over redshift by a
+A [`CompactBinaryBackground`](@ref) approximates the integral over redshift by a
 weighted sum over ``K`` redshifts, called *quadrature nodes*. With
 `UniformWeights()`, the average spectrum and second moment of the catalog
 events at each node stay fixed as ``\Lambda`` changes.

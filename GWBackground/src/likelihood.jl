@@ -15,6 +15,7 @@ outside a detector's band drop out of the likelihood, as in the Python stack. `m
 `(npair, nfreq)` matrix with [`observation_vector`](@ref).
 """
 struct DetectorNoise <: AbstractNoiseModel
+    frequencies::Vector{Float64}
     overlap::Matrix{Float64}
     counted::BitMatrix
     index::Vector{Int}
@@ -61,7 +62,7 @@ function DetectorNoise(network::Network, frequencies; observation_time::Real, ma
     # Pair-major position of each counted entry in the flattened (npair, nfreq) matrix.
     index = findall(vec(permutedims(counted)))
     variance = Diagonal(vec(permutedims(sigma))[index] .^ 2)
-    return DetectorNoise(overlap, counted, index, variance)
+    return DetectorNoise(frequencies, overlap, counted, index, variance)
 end
 
 """
@@ -86,7 +87,7 @@ analysis_mask(obs::DetectorNoise) = copy(obs.counted)
 """Preparation strategies for catalog shot noise in a detector-pair observation."""
 module ShotNoise
 
-    using ..GWBackground: CatalogModel
+    using ..GWBackground: CompactBinaryBackground
 
     """Evaluate the full population-dependent shot covariance at every proposal."""
     struct Full end
@@ -97,7 +98,7 @@ module ShotNoise
     Evaluate and factorize the detector-plus-shot covariance at `fiducials`.
     The mean continues to vary with the population.
     """
-    struct Fixed{M <: CatalogModel, P <: NamedTuple}
+    struct Fixed{M <: CompactBinaryBackground, P <: NamedTuple}
         model::M
         fiducials::P
     end
@@ -109,7 +110,7 @@ module ShotNoise
     the detector-whitened shot covariance at `fiducials`. Use the same uniformly
     weighted catalog model and observed frequency grid throughout inference.
     """
-    struct Projected{M <: CatalogModel, P <: NamedTuple}
+    struct Projected{M <: CompactBinaryBackground, P <: NamedTuple}
         model::M
         fiducials::P
         rank::Int
@@ -137,7 +138,7 @@ struct FixedShotNoise{T <: Real, P <: PDMat{T}}
     shot_diagonal::Vector{T}
 end
 
-struct ProjectedShotNoise{M <: CatalogModel}
+struct ProjectedShotNoise{M <: CompactBinaryBackground}
     model::M
     basis::Matrix{Float64}
     nodes::Matrix{Float64}
@@ -182,8 +183,6 @@ function _prepare_shot_noise(::ShotNoise.Full, detector, network, frequencies, s
 end
 
 function _prepare_shot_noise(strategy::ShotNoise.Fixed, detector, network, frequencies, sky, observation_time)
-    strategy.model.frequencies == frequencies ||
-        throw(ArgumentError("ShotNoise.Fixed requires the same observed frequencies as its catalog model"))
     full = _prepare_shot_noise(ShotNoise.Full(), detector, network, frequencies, sky, observation_time)
     return fix_shot_noise(full, strategy.model, strategy.fiducials)
 end
@@ -193,18 +192,18 @@ observation_vector(obs::DetectorAndShotNoise, data::AbstractMatrix{<:Real}) =
 analysis_mask(obs::DetectorAndShotNoise) = analysis_mask(obs.detector)
 
 # Keep ESS separate from the physical moments while sharing the catalog integration.
-_evaluate(model::AbstractBackgroundModel, Λ, ::DetectorNoise; strict = true) =
-    (background_moments(model, Λ), nothing)
-_evaluate(model::CatalogModel, Λ, ::DetectorNoise; strict = true) =
-    _catalog_moments(model, Λ, Val(false); strict)
-_evaluate(model::CatalogModel, Λ, ::DetectorAndShotNoise{PopulationDependentShotNoise}; strict = true) =
-    _catalog_moments(model, Λ, Val(true); strict)
-_evaluate(model::AbstractBackgroundModel, Λ, obs::DetectorAndShotNoise{<:FixedShotNoise}; strict = true) =
-    _evaluate(model, Λ, obs.detector; strict)
+_evaluate(bg::AbstractBackground, Λ, obs::DetectorNoise; strict = true) =
+    (background_moments(bg, obs.frequencies, Λ), nothing)
+_evaluate(bg::CompactBinaryBackground, Λ, obs::DetectorNoise; strict = true) =
+    _catalog_moments(_prepare_background(bg, obs.frequencies), Λ, Val(false); strict)
+_evaluate(bg::CompactBinaryBackground, Λ, obs::DetectorAndShotNoise{PopulationDependentShotNoise}; strict = true) =
+    _catalog_moments(_prepare_background(bg, obs.detector.frequencies; need_gram = Val(true)), Λ, Val(true); strict)
+_evaluate(bg::AbstractBackground, Λ, obs::DetectorAndShotNoise{<:FixedShotNoise}; strict = true) =
+    _evaluate(bg, Λ, obs.detector; strict)
 
 """Evaluate only the moments needed by the observation, using reduced shot covariance for projected noise."""
-background_moments(model::AbstractBackgroundModel, Λ::NamedTuple, obs::AbstractNoiseModel) =
-    first(_evaluate(model, Λ, obs))
+background_moments(bg::AbstractBackground, Λ::NamedTuple, obs::AbstractNoiseModel) =
+    first(_evaluate(bg, Λ, obs))
 
 _finite_moments(m::BackgroundMoments) = all(isfinite, m.spectral_density) &&
     (isnothing(m.intensity_second_moment) || all(isfinite, m.intensity_second_moment))
@@ -267,8 +266,10 @@ factorized at the reference population `Λ₀`. The detector and analysis mask a
 shared with `obs`. The returned model only needs the spectral density to construct
 the likelihood, and catalog evaluations still compute the merger rate and importance ESS.
 """
-function fix_shot_noise(obs::DetectorAndShotNoise{PopulationDependentShotNoise}, model::CatalogModel, Λ₀::NamedTuple)
-    m = background_moments(model, Λ₀, obs)
+function fix_shot_noise(
+        obs::DetectorAndShotNoise{PopulationDependentShotNoise}, bg::CompactBinaryBackground, Λ₀::NamedTuple
+    )
+    m = background_moments(bg, Λ₀, obs)
     shot_cov = _catalog_covariance(obs, m.intensity_second_moment, obs.shot.overlaps.connected)
     # Save the shot diagonal before adding detector noise to preserve small shot terms.
     shot_diagonal = diag(shot_cov)
