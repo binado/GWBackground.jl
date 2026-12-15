@@ -99,6 +99,9 @@ struct _PowerLawToy <: AbstractBackground end
 GWBackground.spectral_density(::_PowerLawToy, frequencies::AbstractVector{<:Real}, Λ::NamedTuple) =
     Λ.A .* (frequencies ./ 30.0) .^ Λ.α
 
+struct _SpectrumToy <: AbstractBackground end
+GWBackground.spectral_density(::_SpectrumToy, ::AbstractVector{<:Real}, Λ::NamedTuple) = Λ.spectrum
+
 const _DETECTORS = Network([:H1, :L1, :V1])
 const _Λ = (; H0 = 67.66, Ωm = 0.3, R₀ = 30.0)
 
@@ -304,7 +307,7 @@ end
 
     Λ₁ = merge(Λ₀, (; R₀ = Λ₀.R₀ / 2))
     @test cross_correlation_vector(fixed, expected_cross_correlation(fixed, Λ₁)) ≈ μ₀ / 2 rtol = 1.0e-13
-    @test covariance(fixed, Λ₁) === Σ₀
+    @test covariance(fixed, Λ₁) == Σ₀
     d₁ = distribution(fixed, Λ₁)
     @test mean(d₁) ≈ μ₀ / 2 rtol = 1.0e-13
     @test cov(d₁) ≈ Σ₀ rtol = 1.0e-13
@@ -315,10 +318,25 @@ end
     @test fix_comp.detector == var_comp.detector
     @test fix_comp.shot ≈ var_comp.shot rtol = 1.0e-13
     @test fix_comp.detector + fix_comp.shot ≈ Σ₀ rtol = 1.0e-13
+    @test fixed.background.gram === nothing
+    @test variable.background.gram isa Matrix
 
     # Dual-safe MvNormal at Λ ≠ Λ₀
     grad = ForwardDiff.derivative(r -> logpdf(distribution(fixed, merge(Λ₀, (; R₀ = r))), data), Λ₁.R₀)
     @test isfinite(grad) && !iszero(grad)
+
+    X = expected_cross_correlation(variable, Λ₁)
+    ℒ = likelihood(fixed, X)
+    ℒ_direct = GWBackground._direct_likelihood(fixed, X)
+    score = logpdf(d₁, cross_correlation_vector(fixed, X))
+    covariance(fixed, Λ₁)[1, 1] *= 2
+    fix_comp.detector[1, 1] *= 2
+    cov(d₁).mat[1, 1] *= 2
+    cov(d₁).chol.factors[1, 1] *= 2
+    @test covariance(fixed, Λ₁) == Σ₀
+    @test covariance_components(fixed, Λ₁).detector == var_comp.detector
+    @test loglikelihood(ℒ, Λ₁) ≈ score atol = 1.0e-12 rtol = 0
+    @test loglikelihood(ℒ_direct, Λ₁) ≈ score atol = 1.0e-12 rtol = 0
 end
 
 @testset "ShotNoise.Projected on a pair-specific mask and full-rank equivalence" begin
@@ -337,6 +355,7 @@ end
         shot_noise = ShotNoise.Projected(Λ₀; rank), sky
     )
     corr = projected(2)
+    @test corr.background.gram === nothing
     @test analysis_mask(corr) == mask
     @test cross_correlation_vector(corr, [1 2 3; 4 5 6; 7 8 9]) == [1, 3, 5, 6, 7, 8]
 
@@ -355,6 +374,8 @@ end
     @test covariance(corr, Λ) ≈ expected_cov rtol = 1.0e-12
     comp = covariance_components(corr, Λ)
     @test comp.detector + comp.shot ≈ expected_cov rtol = 1.0e-12
+    comp.detector[1, 1] *= 2
+    @test covariance_components(corr, Λ).detector == N_mat
     @test !isapprox(covariance(corr, Λ), covariance(corr, Λ₀); rtol = 1.0e-3)
 
     d = distribution(corr, Λ)
@@ -577,7 +598,7 @@ end
 
     # InspiralBackground and minimal custom AbstractBackground (ShotNoise.None)
     for (bg, Λ_bg, extract, θ0) in (
-            (inspiral_bg, Λ_inspiral, θ -> (; H0 = 67.66, Ωm = θ[1], R₀ = θ[2]), [0.3, 30.0]),
+            (inspiral_bg, Λ_inspiral, θ -> (; H0 = θ[1], Ωm = θ[2], R₀ = θ[3]), [67.66, 0.3, 30.0]),
             (toy_bg, Λ_toy, θ -> (; A = θ[1], α = θ[2]), [1.0e-46, -2.3]),
         )
         corr = CrossCorrelationModel(bg, _DETECTORS, frequencies; observation_time, mask = pair_mask)
@@ -773,4 +794,31 @@ end
     X_nan_masked = copy(X1)
     X_nan_masked[:, 2] .= NaN
     @test loglikelihood(likelihood(corr_reuse, X_nan_masked), Λ_base) == loglikelihood(ℒ1, Λ_base)
+end
+
+@testset "Custom spectra are validated against counted cross-power bins" begin
+    frequencies = [30.0, 60.0]
+    correlation = CrossCorrelationModel(
+        _SpectrumToy(), _DETECTORS, frequencies; observation_time = 1.0, mask = [true, false]
+    )
+    X = zeros(3, 2)
+    x = cross_correlation_vector(correlation, X)
+    ℒ = likelihood(correlation, X)
+    Λ_masked = (; spectrum = [1.0e-48, NaN])
+    Λ_counted = (; spectrum = [NaN, 1.0e-48])
+    Λ_short = (; spectrum = [1.0e-48])
+    d = distribution(correlation, Λ_masked)
+
+    @test isfinite(loglikelihood(ℒ, Λ_masked))
+    @test loglikelihood(ℒ, Λ_masked) ≈ logpdf(d, x) atol = 1.0e-12 rtol = 0
+    @test loglikelihood(ℒ, Λ_counted) == -Inf
+    @test_throws DimensionMismatch expected_cross_correlation(correlation, Λ_short)
+    @test_throws DimensionMismatch distribution(correlation, Λ_short)
+    @test_throws DimensionMismatch loglikelihood(ℒ, Λ_short)
+
+    Σ = covariance(correlation, Λ_masked)
+    covariance(correlation, Λ_masked)[1, 1] *= 2
+    covariance_components(correlation, Λ_masked).detector[1, 1] *= 2
+    cov(d).diag[1] *= 2
+    @test covariance(correlation, Λ_masked) == Σ
 end

@@ -7,7 +7,7 @@ end
 # Prepared once per observation; `model` is the catalog the node responses came from.
 struct _CompressedLikelihood{
         C <: CompactBinaryBackground, M <: _CompressedMean, T <: Real,
-    } <: _AbstractCrossCorrelationLikelihood
+    } <: _AbstractLikelihood
     model::C
     mean::M
     normalization::T
@@ -16,13 +16,12 @@ end
 struct _CompressedProjectedLikelihood{
         C <: CompactBinaryBackground,
         M <: _CompressedMean,
-        S <: _CrossCorrelationProjectedShotNoise,
         P,
         T <: Real,
-    } <: _AbstractCrossCorrelationLikelihood
+    } <: _AbstractLikelihood
     model::C
     mean::M
-    shot::S
+    shot::_ProjectedShotNoise
     projected::P
     normalization::T
 end
@@ -30,9 +29,10 @@ end
 # Catalogs whose intensity average does not depend on the hyperparameters.
 const _UniformCatalog = CompactBinaryBackground{<:Any, <:Any, <:Any, <:_UniformContraction}
 const _PreparedUniformCatalog = _PreparedCompactBinaryBackground{<:_UniformCatalog}
-# Observations whose covariance factor does not depend on the hyperparameters.
-const _CompressibleCrossCorrelationShot = Union{
-    _NoShotNoise, _CrossCorrelationFixedShotNoise, _CrossCorrelationProjectedShotNoise,
+# The mean can be compressed after whitening. For projected noise, compress the
+# complement of the fixed basis and keep the population-dependent modes separately.
+const _CompressibleShotNoise = Union{
+    _NoShotNoise, _FixedShotNoise, _ProjectedShotNoise,
 }
 
 @doc raw"""
@@ -56,13 +56,13 @@ end
 
 function _build_likelihood(
         correlation::CrossCorrelationModel{
-            <:_PreparedUniformCatalog, <:_CompressibleCrossCorrelationShot,
+            <:_PreparedUniformCatalog, <:_CompressibleShotNoise,
         },
         x::Vector{Float64}
     )
     prepared = correlation.background
     model = prepared.background
-    nodes = if correlation.shot isa _CrossCorrelationProjectedShotNoise
+    nodes = if correlation.shot isa _ProjectedShotNoise
         correlation.shot.mean_nodes
     else
         _mean_spectrum_nodes(prepared)
@@ -105,10 +105,10 @@ end
 _prepare_compressed(model, corr::CrossCorrelationModel{<:Any, _NoShotNoise}, F, data) =
     _compress_diagonal(model, corr.variance.diag, F, data)
 _prepare_compressed(
-    model, corr::CrossCorrelationModel{<:Any, <:_CrossCorrelationFixedShotNoise}, F, data
+    model, corr::CrossCorrelationModel{<:Any, <:_FixedShotNoise}, F, data
 ) = _compress_fixed(model, corr.shot.covariance, F, data)
 _prepare_compressed(
-    model, corr::CrossCorrelationModel{<:Any, _CrossCorrelationProjectedShotNoise}, F, data
+    model, corr::CrossCorrelationModel{<:Any, _ProjectedShotNoise}, F, data
 ) = _compress_projected(model, corr.shot, F, data)
 
 const _Compressed = Union{_CompressedLikelihood, _CompressedProjectedLikelihood}
