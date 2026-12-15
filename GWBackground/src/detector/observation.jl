@@ -90,7 +90,8 @@ end
 Inverse-variance combination of per-pair cross-correlation estimators
 ``X_{ab}(f) = \\Gamma_{ab}(f)\\,\\bar{C}^{\\mathrm{draft}}_{ab}(f)``. Its mean is
 ``S_h(f\\mid\\Lambda)`` when ``\\mathbb{E}[X_{ab}(f)\\mid\\Lambda] = \\Gamma_{ab}(f) S_h(f\\mid\\Lambda)``.
-Bins where every pair has ``\\Gamma_{ab}(f) = 0`` return `0.0`.
+Only pairs with finite noise PSDs and nonzero overlap contribute. Bins with
+no contributing pairs return `0.0`.
 """
 function network_spectral_density_estimator(
         cross_correlation_estimator::AbstractMatrix{<:Real},
@@ -110,9 +111,12 @@ function network_spectral_density_estimator(
         detector_2 = network[second]
         overlap = overlap_reduction_function(detector_1.detector, detector_2.detector, frequencies)
         product = psd.(frequencies, detector_1.psd; outside = :inf) .* psd.(frequencies, detector_2.psd; outside = :inf)
-        weight = overlap ./ product
-        numerator .+= weight .* cross_correlation_estimator[index, :]
-        denominator .+= weight .* overlap
+        for bin in eachindex(frequencies)
+            weight = overlap[bin] / product[bin]
+            iszero(weight) && continue
+            numerator[bin] += weight * cross_correlation_estimator[index, bin]
+            denominator[bin] += weight * overlap[bin]
+        end
     end
     spectrum = zeros(length(frequencies))
     for bin in eachindex(spectrum)

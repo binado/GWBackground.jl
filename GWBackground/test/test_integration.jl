@@ -89,6 +89,8 @@ using Turing: DynamicPPL
         write(tmp_h5, CrossCorrelationMeasurement(uniform_freqs, X_expected, [4, 4]))
         measurement = read(tmp_h5, CrossCorrelationMeasurement)
         X = measurement.cross_correlation_estimator
+        x = [70.0, 0.31, 35.0]
+        params(v) = (; H0 = v[1], Ωm = v[2], R₀ = v[3])
 
         for (label, bg) in (("CompactBinaryBackground", cbc), ("InspiralBackground", inspiral))
             @testset "$label masked likelihood and gradients" begin
@@ -100,15 +102,6 @@ using Turing: DynamicPPL
                 )
                 ℒ = likelihood(corr, X)
                 ℒ_dir = _direct_likelihood(corr, X)
-
-                if bg isa CompactBinaryBackground
-                    x = [70.0, 0.31, 35.0]
-                    params = v -> (; H0 = v[1], Ωm = v[2], R₀ = v[3])
-                else
-                    # InspiralBackground calls BackgroundCosmology.hubble_constant_si(::Float64) on H0.
-                    x = [0.31, 35.0]
-                    params = v -> (; H0 = Λ.H0, Ωm = v[1], R₀ = v[2])
-                end
 
                 @test loglikelihood(ℒ, params(x)) ≈ loglikelihood(ℒ_dir, params(x)) atol = 1.0e-10 rtol = 0
                 g_comp = ForwardDiff.gradient(v -> loglikelihood(ℒ, params(v)), x)

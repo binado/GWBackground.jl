@@ -176,11 +176,14 @@ end
     )
 
     insp_sd = spectral_density(bg_inspiral, f1)
-    @test ForwardDiff.gradient(x -> sum(insp_sd((; H0 = 67.66, Ωm = x[1], R₀ = x[2]))), [0.3, 100.0]) ≈
-        ForwardDiff.gradient(
-        x -> sum(spectral_density(bg_inspiral, f1, (; H0 = 67.66, Ωm = x[1], R₀ = x[2]))),
-        [0.3, 100.0]
+    x = [Λ.H0, Λ.Ωm, Λ.R₀]
+    params(v) = (; H0 = v[1], Ωm = v[2], R₀ = v[3])
+    g_bound = ForwardDiff.gradient(v -> sum(insp_sd(params(v))), x)
+    g_direct = ForwardDiff.gradient(
+        v -> sum(spectral_density(bg_inspiral, f1, params(v))), x
     )
+    @test g_bound ≈ g_direct
+    @test g_bound[1] ≈ -sum(insp_sd(Λ)) / Λ.H0 rtol = 1.0e-12
 
     # Bound callables reuse prepared grid state across repeated calls.
     @test any(

@@ -9,7 +9,7 @@ const _ASTROPHYSICAL_STRAIN_COEFFICIENT = 2 *
     (
     3 * π^(1 / 3) * SPEED_OF_LIGHT^2 *
         _GIGAPARSEC^3 *
-        JULIAN_YEAR_SEC
+        JULIAN_YEAR_SEC * hubble_constant_si(1.0)
 )
 
 """`ϕ(M, x) = M^(11/3)/44 − (3/10) x² M^(5/3) + (1/2) x³ M^(2/3)`."""
@@ -213,7 +213,7 @@ function spectral_density(prepared::_PreparedInspiralBackground, Λ::NamedTuple)
             for node in eachindex(bg.redshift)
     ]
     contracted = prepared.moments * integrand
-    coefficient = _ASTROPHYSICAL_STRAIN_COEFFICIENT / hubble_constant_si(H0(cosmo))
+    coefficient = _ASTROPHYSICAL_STRAIN_COEFFICIENT / H0(cosmo)
     return coefficient .* prepared.f_factor .* contracted
 end
 
