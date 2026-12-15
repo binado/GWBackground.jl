@@ -288,7 +288,7 @@ the retained modes.
 Check the approximation away from ``\Lambda_0`` and increase `rank` until
 the posterior stops changing. At ``r = n``, the result agrees with
 `ShotNoise.Full()` up to rounding error. For diagnostics, `cov(d)` and
-`covariance(correlation, Λ)` rebuild the dense covariance.
+`covariance(family, Λ)` rebuild the dense covariance.
 
 ## QR compression of the mean
 
@@ -361,7 +361,7 @@ and use them to compute ``y`` at each proposal.
 
 ### When the compression applies
 
-[`likelihood`](@ref)`(correlation, X)` uses QR automatically when two conditions hold.
+[`likelihood`](@ref)`(family, X)` uses QR automatically when two conditions hold.
 
 1. **The whitening stays fixed.** This holds for detector noise, fixed
    shot noise and the complement of the projected modes. With

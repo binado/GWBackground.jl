@@ -1,4 +1,4 @@
-"""Preparation strategies for catalog shot noise in a Gaussian family from [`distribution`](@ref)."""
+"""Preparation strategies for catalog shot noise in a Gaussian family from [`distribution`](@ref GWBackground.distribution)."""
 module ShotNoise
 
     """Ignore catalog shot noise; include detector noise only."""
