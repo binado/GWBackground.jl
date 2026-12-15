@@ -4,7 +4,10 @@ using GWBackground:
     GWBackground,
     AbstractBackground,
     CompactBinaryBackground,
-    CrossCorrelationModel,
+    CBCBackgroundInjection,
+    CrossCorrelationEstimator,
+    CrossCorrelationMeasurement,
+    FixedSpectrumInjection,
     InspiralBackground,
     NORMALIZED_ORF_SCALE,
     Network,
@@ -26,14 +29,15 @@ using GWBackground:
     likelihood,
     loglikelihood,
     network_spectral_density_estimator,
-    simulate_cross_correlation,
+    simulation,
     spectral_density,
     stokes_overlap_reduction_functions,
     total_merger_rate
-using GWDistributions: year_to_second
+using GWDistributions: second_to_year, year_to_second
 using Distributions: MvNormal, logpdf, mean, cov, var
 using LinearAlgebra: Diagonal, Symmetric, I, diag, eigen, logdet
-using Random: MersenneTwister
+using FrequencyDomainWaveforms: TaylorF2
+using Random: MersenneTwister, Xoshiro
 using Test
 
 function _likelihood_model()
@@ -105,6 +109,13 @@ GWBackground.spectral_density(::_SpectrumToy, ::AbstractVector{<:Real}, Λ::Name
 const _DETECTORS = Network([:H1, :L1, :V1])
 const _Λ = (; H0 = 67.66, Ωm = 0.3, R₀ = 30.0)
 
+# One effective segment spanning `observation_time` Julian years.
+function _likelihood_estimator(network, frequencies, observation_time)
+    return CrossCorrelationEstimator(
+        network, frequencies; num_segments = 1, segment_duration = year_to_second(observation_time)
+    )
+end
+
 function _sky(shift = 0.0)
     return SkySample(
         [0.2 + shift, 1.4, 2.6, 4.0],
@@ -113,14 +124,183 @@ function _sky(shift = 0.0)
     )
 end
 
-@testset "CrossCorrelationModel expected signal, covariance components, and callables" begin
+function _likelihood_event_pool(n)
+    return (;
+        mass_1 = fill(36.0, n),
+        mass_2 = fill(29.0, n),
+        luminosity_distance = range(300.0, 600.0; length = n),
+        right_ascension = range(0.1, 6.0; length = n),
+        declination = range(-1.0, 1.0; length = n),
+        polarization_angle = range(0.0, 3.0; length = n),
+        a_1 = zeros(n),
+        a_2 = zeros(n),
+        tilt_1 = zeros(n),
+        tilt_2 = zeros(n),
+    )
+end
+
+@testset "CrossCorrelationEstimator timing, derived years, and equal-exposure segmentations" begin
+    frequencies = [30.0, 60.0]
+
+    # Invalid timing and networks raise ArgumentError; both timing keywords are required.
+    for (num_segments, segment_duration) in (
+            (0, 4.0), (-3, 4.0), (10, 0.0), (10, -4.0), (10, Inf), (10, NaN),
+        )
+        @test_throws ArgumentError CrossCorrelationEstimator(
+            _DETECTORS, frequencies; num_segments, segment_duration
+        )
+    end
+    @test_throws ArgumentError CrossCorrelationEstimator(
+        Network([:H1]), frequencies; num_segments = 1, segment_duration = 4.0
+    )
+    @test_throws UndefKeywordError CrossCorrelationEstimator(_DETECTORS, frequencies; num_segments = 1)
+    @test_throws UndefKeywordError CrossCorrelationEstimator(_DETECTORS, frequencies; segment_duration = 4.0)
+
+    # The sole derived time field is the total exposure in Julian years.
+    estimator = CrossCorrelationEstimator(_DETECTORS, frequencies; num_segments = 250, segment_duration = 4)
+    @test estimator.num_segments === 250
+    @test estimator.segment_duration === 4.0
+    @test estimator.observation_time ≈ second_to_year(1000.0) rtol = 1.0e-15
+    @test _likelihood_estimator(_DETECTORS, frequencies, 0.4).observation_time ≈ 0.4 rtol = 1.0e-15
+    @test cross_correlation_standard_deviation(estimator) == cross_correlation_standard_deviation(
+        _DETECTORS, frequencies; observation_time = estimator.observation_time
+    )
+
+    # Segmentations with equal total duration share noise, families, likelihoods and
+    # noise-free fixed power; only the per-segment count metadata differs.
+    model = _likelihood_model()
+    sky = _sky()
+    seconds = 4.0e6
+    segmentations = [
+        CrossCorrelationEstimator(_DETECTORS, frequencies; num_segments, segment_duration = seconds / num_segments)
+            for num_segments in (1, 100, 1000)
+    ]
+    reference = first(segmentations)
+    X = expected_cross_correlation(distribution(reference, model), _Λ) .* [1.1 0.9; 0.8 1.2; 1.3 0.7]
+    spectrum = spectral_density(model, frequencies, _Λ)
+    for e in segmentations
+        @test e.observation_time ≈ reference.observation_time rtol = 1.0e-14
+        @test cross_correlation_standard_deviation(e) ≈
+            cross_correlation_standard_deviation(reference) rtol = 1.0e-14
+        for shot_noise in (ShotNoise.None(), ShotNoise.Full())
+            family = distribution(e, model; shot_noise, sky)
+            family_ref = distribution(reference, model; shot_noise, sky)
+            @test covariance(family, _Λ) ≈ covariance(family_ref, _Λ) rtol = 1.0e-12
+            @test loglikelihood(likelihood(family, X), _Λ) ≈
+                loglikelihood(likelihood(family_ref, X), _Λ) rtol = 1.0e-12
+        end
+        noise_free = rand(Xoshiro(5), simulation(e, FixedSpectrumInjection(spectrum)))
+        reference_draw = rand(Xoshiro(6), simulation(reference, FixedSpectrumInjection(spectrum)))
+        @test length(noise_free.segment_counts) == e.num_segments
+        @test noise_free.cross_correlation_estimator == reference_draw.cross_correlation_estimator
+    end
+end
+
+@testset "CBC-only grid restrictions leave inference and fixed spectra unrestricted" begin
+    network = Network([:H1, :L1])
+    injection = CBCBackgroundInjection(_likelihood_event_pool(4), TaylorF2(); observer_rate_hz = 0.0)
+    toy_Λ = (; A = 1.0e-46, α = -2 / 3)
+    restricted = (
+        # A frequency vector rather than a range
+        CrossCorrelationEstimator(network, [30.0, 40.0, 50.0]; num_segments = 2, segment_duration = 4.0),
+        # Fractional Fourier modes per bin (0.15 s × 10 Hz = 1.5 modes)
+        CrossCorrelationEstimator(network, 30.0:10.0:50.0; num_segments = 2, segment_duration = 0.15),
+        # Fewer than one Fourier mode per bin
+        CrossCorrelationEstimator(network, 30.0:10.0:50.0; num_segments = 2, segment_duration = 0.05),
+    )
+    for e in restricted
+        @test_throws ArgumentError simulation(e, injection)
+        family = distribution(e, _PowerLawToy())
+        spectrum = spectral_density(_PowerLawToy(), e.frequencies, toy_Λ)
+        measurement = rand(Xoshiro(1), simulation(e, FixedSpectrumInjection(spectrum)))
+        X = measurement.cross_correlation_estimator
+        @test cross_correlation_vector(family, X) ≈ mean(family(toy_Λ)) rtol = 1.0e-12
+        @test isfinite(loglikelihood(likelihood(family, measurement), toy_Λ))
+    end
+    whole = CrossCorrelationEstimator(network, 30.0:10.0:50.0; num_segments = 2, segment_duration = 0.2)
+    @test rand(Xoshiro(1), simulation(whole, injection)).segment_counts == [0, 0]
+end
+
+@testset "simulation and inference share one estimator" begin
+    model = _likelihood_model()
+    frequencies = [30.0, 60.0]
+    mask = Bool[1 0; 1 1; 0 1]
+    estimator = CrossCorrelationEstimator(
+        _DETECTORS, frequencies; num_segments = 50, segment_duration = 2.0e5
+    )
+    spectrum = spectral_density(model, frequencies, _Λ)
+    injection = FixedSpectrumInjection(spectrum)
+    family = distribution(estimator, model; mask)
+    gaussian = family(_Λ)
+
+    # Noise-free fixed power is the family mean on counted entries and Γ Sₕ on the full grid.
+    noise_free = rand(MersenneTwister(7), simulation(estimator, injection))
+    @test noise_free.frequencies == frequencies
+    @test noise_free.cross_correlation_estimator ≈ expected_cross_correlation(family, _Λ) rtol = 1.0e-13
+    @test cross_correlation_vector(family, noise_free.cross_correlation_estimator) ≈
+        mean(gaussian) rtol = 1.0e-13
+
+    # Squared detector standard deviations are the counted detector variance.
+    sigma = cross_correlation_standard_deviation(estimator)
+    counted_sigma = vec(permutedims(sigma))[findall(vec(permutedims(mask)))]
+    @test diag(covariance_components(family, _Λ).detector) ≈ counted_sigma .^ 2 rtol = 1.0e-14
+    @test var(gaussian) ≈ counted_sigma .^ 2 rtol = 1.0e-14
+
+    # Noisy fixed draws scatter about the family mean with the family's detector variance.
+    noisy = simulation(estimator, injection; detector_noise = true)
+    rng = Xoshiro(2024)
+    num_draws = 4000
+    residuals = reduce(
+        hcat, (
+            cross_correlation_vector(family, rand(rng, noisy).cross_correlation_estimator) .- mean(gaussian)
+                for _ in 1:num_draws
+        )
+    )
+    @test all(abs.(vec(sum(residuals; dims = 2)) ./ num_draws ./ counted_sigma) .< 0.1)
+    @test vec(sum(abs2, residuals; dims = 2)) ./ num_draws ≈ counted_sigma .^ 2 rtol = 0.1
+
+    # Measurements and their matrices bind to the same likelihood, which matches the family.
+    measurement = rand(MersenneTwister(8), noisy)
+    X = measurement.cross_correlation_estimator
+    for Λ in (_Λ, merge(_Λ, (; R₀ = 45.0)), merge(_Λ, (; H0 = 72.0)))
+        @test loglikelihood(likelihood(family, measurement), Λ) ==
+            loglikelihood(likelihood(family, X), Λ)
+        @test loglikelihood(likelihood(family, measurement), Λ) ≈
+            logpdf(family(Λ), cross_correlation_vector(family, X)) atol = 1.0e-12 rtol = 0
+    end
+    @test length(rand(MersenneTwister(9), gaussian)) == count(mask)
+
+    # A shifted grid of equal length and mismatched matrix shapes are rejected.
+    shifted = CrossCorrelationMeasurement(frequencies .+ 1.0, copy(X), copy(measurement.segment_counts))
+    @test_throws DimensionMismatch likelihood(family, shifted)
+    @test_throws DimensionMismatch likelihood(family, X[1:2, :])
+    short = CrossCorrelationMeasurement([30.0], X[:, 1:1], [0])
+    @test_throws DimensionMismatch likelihood(family, short)
+
+    # A CBC draw from the shared estimator binds to a family on the same grid.
+    network = Network([:H1, :L1])
+    grid = range(30.0; step = 10.0, length = 4)
+    cbc_estimator = CrossCorrelationEstimator(network, grid; num_segments = 3, segment_duration = 4.0)
+    cbc = CBCBackgroundInjection(_likelihood_event_pool(40), TaylorF2(); observer_rate_hz = 0.5)
+    draw = rand(Xoshiro(3), simulation(cbc_estimator, cbc; detector_noise = true))
+    cbc_family = distribution(cbc_estimator, _PowerLawToy())
+    toy_Λ = (; A = 1.0e-46, α = -2 / 3)
+    @test draw.frequencies == cbc_family.frequencies
+    @test length(draw.segment_counts) == cbc_estimator.num_segments
+    x = cross_correlation_vector(cbc_family, draw.cross_correlation_estimator)
+    @test loglikelihood(likelihood(cbc_family, draw), toy_Λ) ≈
+        logpdf(cbc_family(toy_Λ), x) atol = 1.0e-12 rtol = 0
+end
+
+@testset "Gaussian family expected signal, covariance components, and callables" begin
     model = _likelihood_model()
     frequencies = [30.0, 60.0]
     observation_time = 0.4
     sky = _sky()
-    none = CrossCorrelationModel(model, _DETECTORS, frequencies; observation_time)
-    full = CrossCorrelationModel(
-        model, _DETECTORS, frequencies; observation_time, shot_noise = ShotNoise.Full(), sky
+    none = distribution(_likelihood_estimator(_DETECTORS, frequencies, observation_time), model)
+    full = distribution(
+        _likelihood_estimator(_DETECTORS, frequencies, observation_time), model;
+        shot_noise = ShotNoise.Full(), sky,
     )
 
     expected_fn = expected_cross_correlation(none)
@@ -163,18 +343,19 @@ end
     @test no_mergers.detector + no_mergers.shot == no_mergers.detector
 end
 
-@testset "CrossCorrelationModel distribution, amplitude weights, and ForwardDiff" begin
+@testset "Gaussian family at Λ, amplitude weights, and ForwardDiff" begin
     model = _likelihood_model()
     frequencies = [30.0, 60.0]
     sky = _sky()
-    none = CrossCorrelationModel(model, _DETECTORS, frequencies; observation_time = 1.0)
-    full = CrossCorrelationModel(
-        model, _DETECTORS, frequencies; observation_time = 1.0, shot_noise = ShotNoise.Full(), sky
+    none = distribution(_likelihood_estimator(_DETECTORS, frequencies, 1.0), model)
+    full = distribution(
+        _likelihood_estimator(_DETECTORS, frequencies, 1.0), model;
+        shot_noise = ShotNoise.Full(), sky,
     )
     signal = cross_correlation_vector(none, expected_cross_correlation(none, _Λ))
 
     for corr in (none, full)
-        d = distribution(corr, _Λ)
+        d = corr(_Λ)
         @test d isa MvNormal
         @test mean(d) ≈ signal
         @test cov(d) ≈ covariance(corr, _Λ)
@@ -194,13 +375,13 @@ end
     μ_high = cross_correlation_vector(full, expected_cross_correlation(full, Λ_high))
     observed = 1.3 .* μ_high
     @test !isapprox(
-        logpdf(distribution(full, Λ_high), observed),
-        logpdf(distribution(none, Λ_high), observed);
+        logpdf(full(Λ_high), observed),
+        logpdf(none(Λ_high), observed);
         rtol = 1.0e-3
     )
 
     # ForwardDiff gradients on Uniform and Reweighting models
-    score(corr, Λ) = logpdf(distribution(corr, Λ), signal)
+    score(corr, Λ) = logpdf(corr(Λ), signal)
     for corr in (none, full)
         dR0 = ForwardDiff.derivative(r -> score(corr, merge(_Λ, (; R₀ = r))), 40.0)
         @test isfinite(dR0) && !iszero(dR0)
@@ -210,11 +391,12 @@ end
 
     reweighted = _reweighted_model()
     for shot_noise in (ShotNoise.None(), ShotNoise.Full())
-        corr = CrossCorrelationModel(
-            reweighted, _DETECTORS, frequencies; observation_time = 1.0, shot_noise, sky
+        corr = distribution(
+            _likelihood_estimator(_DETECTORS, frequencies, 1.0), reweighted;
+            shot_noise, sky,
         )
         obs_vec = 0.8 .* cross_correlation_vector(corr, expected_cross_correlation(corr, merge(_Λ, (; μ = 30.0))))
-        rscore(μ) = logpdf(distribution(corr, merge(_Λ, (; μ))), obs_vec)
+        rscore(μ) = logpdf(corr(merge(_Λ, (; μ))), obs_vec)
         grad = ForwardDiff.derivative(rscore, 32.0)
         step = 1.0e-4
         finite = (rscore(32.0 + step) - rscore(32.0 - step)) / (2 * step)
@@ -231,11 +413,11 @@ end
         maximum_component_mass = 30.0,
         redshift_quadrature_order = 8
     )
-    insp_corr = CrossCorrelationModel(inspiral, _DETECTORS, frequencies; observation_time = 1.0)
-    @test isfinite(logpdf(distribution(insp_corr, _Λ), signal))
+    insp_corr = distribution(_likelihood_estimator(_DETECTORS, frequencies, 1.0), inspiral)
+    @test isfinite(logpdf(insp_corr(_Λ), signal))
 
-    toy_corr = CrossCorrelationModel(_PowerLawToy(), _DETECTORS, frequencies; observation_time = 1.0)
-    @test isfinite(logpdf(distribution(toy_corr, (; A = 1.0e-47, α = -2 / 3)), signal))
+    toy_corr = distribution(_likelihood_estimator(_DETECTORS, frequencies, 1.0), _PowerLawToy())
+    @test isfinite(logpdf(toy_corr((; A = 1.0e-47, α = -2 / 3)), signal))
 end
 
 @testset "masks, out-of-band bins, and irregular pair selections" begin
@@ -245,13 +427,15 @@ end
     mask = Bool[1 0; 1 1; 0 1]
     counted = findall(vec(permutedims(mask)))
 
-    full_none = CrossCorrelationModel(model, _DETECTORS, frequencies; observation_time = 1.0)
-    full_shot = CrossCorrelationModel(
-        model, _DETECTORS, frequencies; observation_time = 1.0, shot_noise = ShotNoise.Full(), sky
+    full_none = distribution(_likelihood_estimator(_DETECTORS, frequencies, 1.0), model)
+    full_shot = distribution(
+        _likelihood_estimator(_DETECTORS, frequencies, 1.0), model;
+        shot_noise = ShotNoise.Full(), sky,
     )
-    masked_none = CrossCorrelationModel(model, _DETECTORS, frequencies; observation_time = 1.0, mask)
-    masked_shot = CrossCorrelationModel(
-        model, _DETECTORS, frequencies; observation_time = 1.0, mask, shot_noise = ShotNoise.Full(), sky
+    masked_none = distribution(_likelihood_estimator(_DETECTORS, frequencies, 1.0), model; mask)
+    masked_shot = distribution(
+        _likelihood_estimator(_DETECTORS, frequencies, 1.0), model;
+        mask, shot_noise = ShotNoise.Full(), sky,
     )
 
     @test analysis_mask(masked_none) == mask
@@ -267,8 +451,9 @@ end
     @test_throws DimensionMismatch cross_correlation_vector(masked_none, ones(2, 3))
 
     # Vector mask
-    band = CrossCorrelationModel(
-        model, _DETECTORS, frequencies; observation_time = 1.0, mask = [true, false]
+    band = distribution(
+        _likelihood_estimator(_DETECTORS, frequencies, 1.0), model;
+        mask = [true, false],
     )
     @test analysis_mask(band) == Bool[1 0; 1 0; 1 0]
     @test analysis_mask(full_none) == trues(3, 2)
@@ -278,7 +463,7 @@ end
     sigma = cross_correlation_standard_deviation(_DETECTORS, oob_freqs; observation_time = 1.0)
     in_band = isfinite.(sigma)
     @test any(in_band) && !all(in_band)
-    oob_corr = CrossCorrelationModel(_PowerLawToy(), _DETECTORS, oob_freqs; observation_time = 1.0)
+    oob_corr = distribution(_likelihood_estimator(_DETECTORS, oob_freqs, 1.0), _PowerLawToy())
     @test analysis_mask(oob_corr) == in_band
     @test diag(oob_corr.variance) == vec(permutedims(sigma))[findall(vec(permutedims(in_band)))] .^ 2
     @test all(isfinite, diag(oob_corr.variance))
@@ -290,25 +475,27 @@ end
     mask = Bool[1 0; 1 1; 0 1]
     sky = _sky()
     Λ₀ = merge(_Λ, (; R₀ = 3.0e6))
-    variable = CrossCorrelationModel(
-        model, _DETECTORS, frequencies; observation_time = 1.0, mask, shot_noise = ShotNoise.Full(), sky
+    variable = distribution(
+        _likelihood_estimator(_DETECTORS, frequencies, 1.0), model;
+        mask, shot_noise = ShotNoise.Full(), sky,
     )
-    fixed = CrossCorrelationModel(
-        model, _DETECTORS, frequencies; observation_time = 1.0, mask, shot_noise = ShotNoise.Fixed(Λ₀), sky
+    fixed = distribution(
+        _likelihood_estimator(_DETECTORS, frequencies, 1.0), model;
+        mask, shot_noise = ShotNoise.Fixed(Λ₀), sky,
     )
     @test analysis_mask(fixed) == mask
     @test cross_correlation_vector(fixed, [1.0 2.0; 3.0 4.0; 5.0 6.0]) == [1.0, 3.0, 4.0, 6.0]
 
     μ₀ = cross_correlation_vector(variable, expected_cross_correlation(variable, Λ₀))
     data = 1.3 .* μ₀
-    @test logpdf(distribution(fixed, Λ₀), data) ≈ logpdf(distribution(variable, Λ₀), data) rtol = 1.0e-12
+    @test logpdf(fixed(Λ₀), data) ≈ logpdf(variable(Λ₀), data) rtol = 1.0e-12
     Σ₀ = covariance(fixed, Λ₀)
     @test Σ₀ ≈ covariance(variable, Λ₀) rtol = 1.0e-13
 
     Λ₁ = merge(Λ₀, (; R₀ = Λ₀.R₀ / 2))
     @test cross_correlation_vector(fixed, expected_cross_correlation(fixed, Λ₁)) ≈ μ₀ / 2 rtol = 1.0e-13
     @test covariance(fixed, Λ₁) == Σ₀
-    d₁ = distribution(fixed, Λ₁)
+    d₁ = fixed(Λ₁)
     @test mean(d₁) ≈ μ₀ / 2 rtol = 1.0e-13
     @test cov(d₁) ≈ Σ₀ rtol = 1.0e-13
     @test isfinite(logpdf(d₁, rand(MersenneTwister(1), d₁)))
@@ -322,7 +509,7 @@ end
     @test variable.background.gram isa Matrix
 
     # Dual-safe MvNormal at Λ ≠ Λ₀
-    grad = ForwardDiff.derivative(r -> logpdf(distribution(fixed, merge(Λ₀, (; R₀ = r))), data), Λ₁.R₀)
+    grad = ForwardDiff.derivative(r -> logpdf(fixed(merge(Λ₀, (; R₀ = r))), data), Λ₁.R₀)
     @test isfinite(grad) && !iszero(grad)
 
     X = expected_cross_correlation(variable, Λ₁)
@@ -347,12 +534,13 @@ end
     Λ₀ = merge(_Λ, (; γ = 1.6, Ξ₀ = 1.0, Ξₙ = 2.0))
     Λ = merge(Λ₀, (; H0 = 72.0, R₀ = 35.0, γ = 2.3, Ξ₀ = 0.92))
 
-    full = CrossCorrelationModel(
-        model, _DETECTORS, frequencies; observation_time = 1.0, mask, shot_noise = ShotNoise.Full(), sky
+    full = distribution(
+        _likelihood_estimator(_DETECTORS, frequencies, 1.0), model;
+        mask, shot_noise = ShotNoise.Full(), sky,
     )
-    projected(rank) = CrossCorrelationModel(
-        model, _DETECTORS, frequencies; observation_time = 1.0, mask,
-        shot_noise = ShotNoise.Projected(Λ₀; rank), sky
+    projected(rank) = distribution(
+        _likelihood_estimator(_DETECTORS, frequencies, 1.0), model;
+        mask, shot_noise = ShotNoise.Projected(Λ₀; rank), sky,
     )
     corr = projected(2)
     @test corr.background.gram === nothing
@@ -378,7 +566,7 @@ end
     @test covariance_components(corr, Λ).detector == N_mat
     @test !isapprox(covariance(corr, Λ), covariance(corr, Λ₀); rtol = 1.0e-3)
 
-    d = distribution(corr, Λ)
+    d = corr(Λ)
     reference = MvNormal(μ, expected_cov)
     @test cov(d) ≈ expected_cov rtol = 1.0e-12
     @test var(d) ≈ diag(expected_cov) rtol = 1.0e-12
@@ -392,14 +580,14 @@ end
     full_rank = projected(count(mask))
     @test covariance(full_rank, Λ) ≈ covariance(full, Λ) rtol = 1.0e-12
     parameters(x) = merge(Λ, (; H0 = x[1], γ = x[2], Ξ₀ = x[3]))
-    score(c, x) = logpdf(distribution(c, parameters(x)), data)
+    score(c, x) = logpdf(c(parameters(x)), data)
     x = [Λ.H0, Λ.γ, Λ.Ξ₀]
     @test score(full_rank, x) ≈ score(full, x) atol = 1.0e-12 rtol = 0
     @test ForwardDiff.gradient(y -> score(full_rank, y), x) ≈
         ForwardDiff.gradient(y -> score(full, y), x) rtol = 1.0e-10
 end
 
-@testset "CrossCorrelationModel invalid construction rejections" begin
+@testset "distribution invalid preparation rejections" begin
     model = _likelihood_model()
     reweighted = _reweighted_model()
     inspiral = InspiralBackground(
@@ -412,82 +600,48 @@ end
     )
     frequencies = [30.0, 60.0]
     sky = _sky()
+    estimator = _likelihood_estimator(_DETECTORS, frequencies, 1.0)
 
-    # Invalid network / observation_time / mask
-    @test_throws ArgumentError CrossCorrelationModel(
-        model, Network([:H1]), frequencies; observation_time = 1.0
-    )
-    @test_throws ArgumentError CrossCorrelationModel(
-        model, _DETECTORS, frequencies; observation_time = 0.0
-    )
-    @test_throws DimensionMismatch CrossCorrelationModel(
-        model, _DETECTORS, frequencies; observation_time = 1.0, mask = [true]
-    )
-    @test_throws DimensionMismatch CrossCorrelationModel(
-        model, _DETECTORS, frequencies; observation_time = 1.0, mask = trues(2, 2)
-    )
-    @test_throws ArgumentError CrossCorrelationModel(
-        model, _DETECTORS, frequencies; observation_time = 1.0, mask = falses(2)
-    )
+    # Invalid mask (invalid networks and timing are rejected by CrossCorrelationEstimator)
+    @test_throws DimensionMismatch distribution(estimator, model; mask = [true])
+    @test_throws DimensionMismatch distribution(estimator, model; mask = trues(2, 2))
+    @test_throws ArgumentError distribution(estimator, model; mask = falses(2))
 
     # Missing sky
     for shot_noise in (ShotNoise.Full(), ShotNoise.Fixed(_Λ), ShotNoise.Projected(_Λ; rank = 2))
-        @test_throws ArgumentError CrossCorrelationModel(
-            model, _DETECTORS, frequencies; observation_time = 1.0, shot_noise
-        )
+        @test_throws ArgumentError distribution(estimator, model; shot_noise)
     end
 
     # Spectrum-only background + shot noise
     for shot_noise in (ShotNoise.Full(), ShotNoise.Fixed(_Λ), ShotNoise.Projected(_Λ; rank = 2))
-        @test_throws ArgumentError CrossCorrelationModel(
-            inspiral, _DETECTORS, frequencies; observation_time = 1.0, shot_noise, sky
-        )
-        @test_throws ArgumentError CrossCorrelationModel(
-            _PowerLawToy(), _DETECTORS, frequencies; observation_time = 1.0, shot_noise, sky
-        )
+        @test_throws ArgumentError distribution(estimator, inspiral; shot_noise, sky)
+        @test_throws ArgumentError distribution(estimator, _PowerLawToy(); shot_noise, sky)
     end
 
     # Reweighted catalog + ShotNoise.Projected
-    @test_throws ArgumentError CrossCorrelationModel(
-        reweighted, _DETECTORS, frequencies;
-        observation_time = 1.0, shot_noise = ShotNoise.Projected(_Λ; rank = 2), sky
-    )
+    @test_throws ArgumentError distribution(estimator, reweighted; shot_noise = ShotNoise.Projected(_Λ; rank = 2), sky)
 
     # Invalid rank (< 1, > N, non-integer)
     @test_throws ArgumentError ShotNoise.Projected(_Λ; rank = 1.5)
-    @test_throws ArgumentError CrossCorrelationModel(
-        model, _DETECTORS, frequencies;
-        observation_time = 1.0, shot_noise = ShotNoise.Projected(_Λ; rank = 0), sky
-    )
-    @test_throws ArgumentError CrossCorrelationModel(
-        model, _DETECTORS, frequencies;
-        observation_time = 1.0, shot_noise = ShotNoise.Projected(_Λ; rank = 7), sky
-    )
+    @test_throws ArgumentError distribution(estimator, model; shot_noise = ShotNoise.Projected(_Λ; rank = 0), sky)
+    @test_throws ArgumentError distribution(estimator, model; shot_noise = ShotNoise.Projected(_Λ; rank = 7), sky)
 end
 
-@testset "reusing one CrossCorrelationModel across multiple datasets" begin
+@testset "reusing one Gaussian family across multiple simulated datasets" begin
     model = _likelihood_model()
     frequencies = [30.0, 60.0]
     sky = _sky()
-    corr = CrossCorrelationModel(
-        model, _DETECTORS, frequencies;
-        observation_time = 1.0, shot_noise = ShotNoise.Fixed(_Λ), sky
-    )
+    estimator = _likelihood_estimator(_DETECTORS, frequencies, 1.0)
+    corr = distribution(estimator, model; shot_noise = ShotNoise.Fixed(_Λ), sky)
     spectrum_1 = spectral_density(model, frequencies, _Λ)
     spectrum_2 = spectral_density(model, frequencies, merge(_Λ, (; R₀ = 60.0)))
-    m1 = simulate_cross_correlation(
-        MersenneTwister(11), spectrum_1, _DETECTORS, frequencies;
-        observation_time = 1.0, simulate_detector_noise = true
-    )
-    m2 = simulate_cross_correlation(
-        MersenneTwister(12), spectrum_2, _DETECTORS, frequencies;
-        observation_time = 1.0, simulate_detector_noise = true
-    )
+    m1 = rand(MersenneTwister(11), simulation(estimator, FixedSpectrumInjection(spectrum_1); detector_noise = true))
+    m2 = rand(MersenneTwister(12), simulation(estimator, FixedSpectrumInjection(spectrum_2); detector_noise = true))
     v1 = cross_correlation_vector(corr, m1.cross_correlation_estimator)
     v2 = cross_correlation_vector(corr, m2.cross_correlation_estimator)
     @test v1 != v2
-    @test isfinite(logpdf(distribution(corr, _Λ), v1))
-    @test isfinite(logpdf(distribution(corr, _Λ), v2))
+    @test isfinite(logpdf(corr(_Λ), v1))
+    @test isfinite(logpdf(corr(_Λ), v2))
 end
 
 @testset "QR mean compression resolves a small residual near a large signal" begin
@@ -498,7 +652,7 @@ end
     @test GWBackground._residual_norm2(mean, a) ≈ sum(abs2, b - W * a) rtol = 1.0e-4
 end
 
-@testset "likelihood and loglikelihood match distribution logpdf and gradients" begin
+@testset "likelihood and loglikelihood match family logpdf and gradients" begin
     frequencies = [20.0, 45.0, 70.0]
     sky = _sky()
     observation_time = 0.5
@@ -531,23 +685,20 @@ end
             ("Fixed", ShotNoise.Fixed(Λ_uniform), pair_mask),
             ("Projected", ShotNoise.Projected(Λ_uniform; rank = 2), pair_mask),
         )
-        corr = CrossCorrelationModel(
-            uniform_bg, _DETECTORS, frequencies;
-            observation_time, mask = active_mask, shot_noise, sky,
-        )
-        sim = simulate_cross_correlation(
-            MersenneTwister(101), spectral_density(uniform_bg, frequencies, Λ_uniform),
-            _DETECTORS, frequencies; observation_time, simulate_detector_noise = true,
-        )
+        estimator = _likelihood_estimator(_DETECTORS, frequencies, observation_time)
+        corr = distribution(estimator, uniform_bg; mask = active_mask, shot_noise, sky)
+        injection = FixedSpectrumInjection(spectral_density(uniform_bg, frequencies, Λ_uniform))
+        sim = rand(MersenneTwister(101), simulation(estimator, injection; detector_noise = true))
         X = sim.cross_correlation_estimator
         x = cross_correlation_vector(corr, X)
 
         ℒ = likelihood(corr, X)
         ℒ_ref = GWBackground._direct_likelihood(corr, X)
         eval = GWBackground._evaluate_likelihood(ℒ, Λ_uniform)
-        ref_score = logpdf(distribution(corr, Λ_uniform), x)
+        ref_score = logpdf(corr(Λ_uniform), x)
 
         @test loglikelihood(ℒ, Λ_uniform) ≈ ref_score atol = 1.0e-12 rtol = 0
+        @test loglikelihood(likelihood(corr, sim), Λ_uniform) == loglikelihood(ℒ, Λ_uniform)
         @test loglikelihood(ℒ_ref, Λ_uniform) ≈ ref_score atol = 1.0e-12 rtol = 0
         @test eval.loglikelihood ≈ ref_score atol = 1.0e-12 rtol = 0
         @test eval.total_merger_rate ≈ total_merger_rate(uniform_bg, Λ_uniform)
@@ -558,7 +709,7 @@ end
             [Λ_uniform.H0, Λ_uniform.R₀, Λ_uniform.γ],
         )
         grad_ref = ForwardDiff.gradient(
-            θ -> logpdf(distribution(corr, (; H0 = θ[1], Ωm = 0.3, R₀ = θ[2], γ = θ[3])), x),
+            θ -> logpdf(corr((; H0 = θ[1], Ωm = 0.3, R₀ = θ[2], γ = θ[3])), x),
             [Λ_uniform.H0, Λ_uniform.R₀, Λ_uniform.γ],
         )
         @test grad_ll ≈ grad_ref rtol = 1.0e-11
@@ -567,21 +718,18 @@ end
     # CompactBinaryBackground (reweighted) × supported ShotNoise (None, Full, Fixed)
     rew_freqs = [20.0, 40.0, 60.0]
     for shot_noise in (ShotNoise.None(), ShotNoise.Full(), ShotNoise.Fixed(Λ_reweighted))
-        corr = CrossCorrelationModel(
-            reweighted_bg, _DETECTORS, rew_freqs;
-            observation_time, mask = pair_mask, shot_noise, sky,
-        )
-        sim = simulate_cross_correlation(
-            MersenneTwister(102), spectral_density(reweighted_bg, rew_freqs, Λ_reweighted),
-            _DETECTORS, rew_freqs; observation_time, simulate_detector_noise = true,
-        )
+        estimator = _likelihood_estimator(_DETECTORS, rew_freqs, observation_time)
+        corr = distribution(estimator, reweighted_bg; mask = pair_mask, shot_noise, sky)
+        injection = FixedSpectrumInjection(spectral_density(reweighted_bg, rew_freqs, Λ_reweighted))
+        sim = rand(MersenneTwister(102), simulation(estimator, injection; detector_noise = true))
         X = sim.cross_correlation_estimator
         x = cross_correlation_vector(corr, X)
         ℒ = likelihood(corr, X)
         eval = GWBackground._evaluate_likelihood(ℒ, Λ_reweighted)
-        ref_score = logpdf(distribution(corr, Λ_reweighted), x)
+        ref_score = logpdf(corr(Λ_reweighted), x)
 
         @test loglikelihood(ℒ, Λ_reweighted) ≈ ref_score atol = 1.0e-12 rtol = 0
+        @test loglikelihood(likelihood(corr, sim), Λ_reweighted) == loglikelihood(ℒ, Λ_reweighted)
         @test eval.total_merger_rate ≈ total_merger_rate(reweighted_bg, Λ_reweighted)
         @test eval.importance_relative_ess ≈ GWBackground.importance_relative_ess(reweighted_bg, Λ_reweighted)
 
@@ -590,7 +738,7 @@ end
             [Λ_reweighted.H0, Λ_reweighted.R₀, Λ_reweighted.μ],
         )
         grad_ref = ForwardDiff.gradient(
-            θ -> logpdf(distribution(corr, (; H0 = θ[1], Ωm = 0.3, R₀ = θ[2], μ = θ[3])), x),
+            θ -> logpdf(corr((; H0 = θ[1], Ωm = 0.3, R₀ = θ[2], μ = θ[3])), x),
             [Λ_reweighted.H0, Λ_reweighted.R₀, Λ_reweighted.μ],
         )
         @test grad_ll ≈ grad_ref rtol = 1.0e-11
@@ -601,22 +749,22 @@ end
             (inspiral_bg, Λ_inspiral, θ -> (; H0 = θ[1], Ωm = θ[2], R₀ = θ[3]), [67.66, 0.3, 30.0]),
             (toy_bg, Λ_toy, θ -> (; A = θ[1], α = θ[2]), [1.0e-46, -2.3]),
         )
-        corr = CrossCorrelationModel(bg, _DETECTORS, frequencies; observation_time, mask = pair_mask)
-        sim = simulate_cross_correlation(
-            MersenneTwister(103), spectral_density(bg, frequencies, Λ_bg),
-            _DETECTORS, frequencies; observation_time, simulate_detector_noise = true,
-        )
+        estimator = _likelihood_estimator(_DETECTORS, frequencies, observation_time)
+        corr = distribution(estimator, bg; mask = pair_mask)
+        injection = FixedSpectrumInjection(spectral_density(bg, frequencies, Λ_bg))
+        sim = rand(MersenneTwister(103), simulation(estimator, injection; detector_noise = true))
         X = sim.cross_correlation_estimator
         x = cross_correlation_vector(corr, X)
         ℒ = likelihood(corr, X)
         eval = GWBackground._evaluate_likelihood(ℒ, Λ_bg)
-        ref_score = logpdf(distribution(corr, Λ_bg), x)
+        ref_score = logpdf(corr(Λ_bg), x)
 
         @test loglikelihood(ℒ, Λ_bg) ≈ ref_score atol = 1.0e-12 rtol = 0
+        @test loglikelihood(likelihood(corr, sim), Λ_bg) == loglikelihood(ℒ, Λ_bg)
         @test eval.total_merger_rate === nothing
         @test eval.importance_relative_ess === nothing
         @test ForwardDiff.gradient(θ -> loglikelihood(ℒ, extract(θ)), θ0) ≈
-            ForwardDiff.gradient(θ -> logpdf(distribution(corr, extract(θ)), x), θ0) rtol = 1.0e-12
+            ForwardDiff.gradient(θ -> logpdf(corr(extract(θ)), x), θ0) rtol = 1.0e-12
     end
 end
 
@@ -660,7 +808,10 @@ end
     X = zeros(3, 3)
 
     for shot_noise in (ShotNoise.None(), ShotNoise.Full(), ShotNoise.Fixed(Λ_rew))
-        corr = CrossCorrelationModel(counted_reweighted, _DETECTORS, frequencies; observation_time, shot_noise, sky)
+        corr = distribution(
+            _likelihood_estimator(_DETECTORS, frequencies, observation_time), counted_reweighted;
+            shot_noise, sky,
+        )
         ℒ = likelihood(corr, X)
 
         rate_calls[] = 0
@@ -676,9 +827,9 @@ end
         @test log_prob_calls[] == 1
     end
 
-    corr_proj = CrossCorrelationModel(
-        counted_uniform, _DETECTORS, frequencies;
-        observation_time, shot_noise = ShotNoise.Projected(_Λ; rank = 2), sky,
+    corr_proj = distribution(
+        _likelihood_estimator(_DETECTORS, frequencies, observation_time), counted_uniform;
+        shot_noise = ShotNoise.Projected(_Λ; rank = 2), sky,
     )
     ℒ_proj = likelihood(corr_proj, X)
     rate_calls[] = 0
@@ -697,7 +848,9 @@ end
 
     # Nonfinite merger rate -> -Inf
     uniform_bg = _projection_catalog()
-    corr_none = CrossCorrelationModel(uniform_bg, _DETECTORS, frequencies; observation_time)
+    corr_none = distribution(
+        _likelihood_estimator(_DETECTORS, frequencies, observation_time), uniform_bg,
+    )
     ℒ_none = likelihood(corr_none, X)
     @test loglikelihood(ℒ_none, (; H0 = 67.66, Ωm = 0.3, R₀ = NaN, γ = 2.0)) == -Inf
     @test loglikelihood(ℒ_none, (; H0 = 67.66, Ωm = 0.3, R₀ = Inf, γ = 2.0)) == -Inf
@@ -705,7 +858,10 @@ end
     # Non-PD covariance -> -Inf without throwing PosDefException
     Λ_base = (; H0 = 67.66, Ωm = 0.3, R₀ = 30.0, γ = 2.0)
     for shot_noise in (ShotNoise.Full(), ShotNoise.Projected(Λ_base; rank = 2))
-        corr = CrossCorrelationModel(uniform_bg, _DETECTORS, frequencies; observation_time, shot_noise, sky)
+        corr = distribution(
+            _likelihood_estimator(_DETECTORS, frequencies, observation_time), uniform_bg;
+            shot_noise, sky,
+        )
         ℒ = likelihood(corr, X)
         @test loglikelihood(ℒ, (; H0 = 67.66, Ωm = 0.3, R₀ = -1.0e30, γ = 2.0)) == -Inf
     end
@@ -729,7 +885,10 @@ end
     )
     rew_freqs = [20.0, 40.0, 60.0]
     for shot_noise in (ShotNoise.None(), ShotNoise.Full(), ShotNoise.Fixed((; H0 = 67.66, Ωm = 0.3, R₀ = 30.0, w = 0.0)))
-        corr = CrossCorrelationModel(flagged_bg, _DETECTORS, rew_freqs; observation_time, shot_noise, sky)
+        corr = distribution(
+            _likelihood_estimator(_DETECTORS, rew_freqs, observation_time), flagged_bg;
+            shot_noise, sky,
+        )
         ℒ = likelihood(corr, X)
         @test loglikelihood(ℒ, (; H0 = 67.66, Ωm = 0.3, R₀ = 30.0, w = NaN)) == -Inf
         @test loglikelihood(ℒ, (; H0 = 67.66, Ωm = 0.3, R₀ = 30.0, w = Inf)) == -Inf
@@ -746,7 +905,11 @@ end
         minimum_redshift = 0.05,
         maximum_redshift = 1.0,
     )
-    ℒ_bad_rate = likelihood(CrossCorrelationModel(bad_rate_bg, _DETECTORS, rew_freqs; observation_time), X)
+    ℒ_bad_rate = likelihood(
+        distribution(
+            _likelihood_estimator(_DETECTORS, rew_freqs, observation_time), bad_rate_bg
+        ), X,
+    )
     @test_throws FieldError loglikelihood(ℒ_bad_rate, _Λ)
 
     bounds_rate_bg = CompactBinaryBackground(
@@ -756,7 +919,11 @@ end
         minimum_redshift = 0.05,
         maximum_redshift = 1.0,
     )
-    ℒ_bounds = likelihood(CrossCorrelationModel(bounds_rate_bg, _DETECTORS, rew_freqs; observation_time), X)
+    ℒ_bounds = likelihood(
+        distribution(
+            _likelihood_estimator(_DETECTORS, rew_freqs, observation_time), bounds_rate_bg
+        ), X,
+    )
     @test_throws BoundsError loglikelihood(ℒ_bounds, _Λ)
 
     bad_logprob_bg = CompactBinaryBackground(
@@ -767,13 +934,17 @@ end
         maximum_redshift = 1.0,
         weighting = Reweighting((intrinsic, Λ) -> [1.0][2] .+ zeros(2)),
     )
-    ℒ_bad_lp = likelihood(CrossCorrelationModel(bad_logprob_bg, _DETECTORS, rew_freqs; observation_time), X)
+    ℒ_bad_lp = likelihood(
+        distribution(
+            _likelihood_estimator(_DETECTORS, rew_freqs, observation_time), bad_logprob_bg
+        ), X,
+    )
     @test_throws BoundsError loglikelihood(ℒ_bad_lp, _Λ)
 
-    # Reuse one CrossCorrelationModel across X₁, X₂, and reject nonfinite counted data
-    corr_reuse = CrossCorrelationModel(
-        uniform_bg, _DETECTORS, frequencies;
-        observation_time, mask = [true, false, true],
+    # Reuse one Gaussian family across X₁, X₂, and reject nonfinite counted data
+    corr_reuse = distribution(
+        _likelihood_estimator(_DETECTORS, frequencies, observation_time), uniform_bg;
+        mask = [true, false, true],
     )
     X1 = ones(3, 3)
     X2 = 2.0 .* ones(3, 3)
@@ -798,27 +969,28 @@ end
 
 @testset "Custom spectra are validated against counted cross-power bins" begin
     frequencies = [30.0, 60.0]
-    correlation = CrossCorrelationModel(
-        _SpectrumToy(), _DETECTORS, frequencies; observation_time = 1.0, mask = [true, false]
+    family = distribution(
+        _likelihood_estimator(_DETECTORS, frequencies, 1.0), _SpectrumToy();
+        mask = [true, false],
     )
     X = zeros(3, 2)
-    x = cross_correlation_vector(correlation, X)
-    ℒ = likelihood(correlation, X)
+    x = cross_correlation_vector(family, X)
+    ℒ = likelihood(family, X)
     Λ_masked = (; spectrum = [1.0e-48, NaN])
     Λ_counted = (; spectrum = [NaN, 1.0e-48])
     Λ_short = (; spectrum = [1.0e-48])
-    d = distribution(correlation, Λ_masked)
+    d = family(Λ_masked)
 
     @test isfinite(loglikelihood(ℒ, Λ_masked))
     @test loglikelihood(ℒ, Λ_masked) ≈ logpdf(d, x) atol = 1.0e-12 rtol = 0
     @test loglikelihood(ℒ, Λ_counted) == -Inf
-    @test_throws DimensionMismatch expected_cross_correlation(correlation, Λ_short)
-    @test_throws DimensionMismatch distribution(correlation, Λ_short)
+    @test_throws DimensionMismatch expected_cross_correlation(family, Λ_short)
+    @test_throws DimensionMismatch family(Λ_short)
     @test_throws DimensionMismatch loglikelihood(ℒ, Λ_short)
 
-    Σ = covariance(correlation, Λ_masked)
-    covariance(correlation, Λ_masked)[1, 1] *= 2
-    covariance_components(correlation, Λ_masked).detector[1, 1] *= 2
+    Σ = covariance(family, Λ_masked)
+    covariance(family, Λ_masked)[1, 1] *= 2
+    covariance_components(family, Λ_masked).detector[1, 1] *= 2
     cov(d).diag[1] *= 2
-    @test covariance(correlation, Λ_masked) == Σ
+    @test covariance(family, Λ_masked) == Σ
 end
