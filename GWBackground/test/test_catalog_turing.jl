@@ -5,7 +5,7 @@ using GWBackground:
     GWBackground,
     AbstractBackground,
     CompactBinaryBackground,
-    CrossCorrelationModel,
+    CrossCorrelationEstimator,
     InspiralBackground,
     Network,
     ReferenceIntensityCatalog,
@@ -22,6 +22,7 @@ using GWBackground:
     loglikelihood,
     total_merger_rate
 using LinearAlgebra: diag
+using GWDistributions: year_to_second
 using Test
 using Turing
 using Turing: DynamicPPL
@@ -51,6 +52,13 @@ const _DETECTORS = Network([:H1, :L1, :V1])
 const _Λ = (; H0 = 67.66, Ωm = 0.3, R₀ = 30.0)
 const _SKY = SkySample([0.2, 1.4, 2.6, 4.0], [0.3, -0.4, 0.8, -0.2], fill(0.25, 4))
 
+# One effective segment spanning `observation_time` Julian years.
+function _turing_estimator(network, frequencies, observation_time)
+    return CrossCorrelationEstimator(
+        network, frequencies; num_segments = 1, segment_duration = year_to_second(observation_time)
+    )
+end
+
 function _prior_density(Λ)
     return logpdf(Uniform(40.0, 100.0), Λ.H0) +
         logpdf(Uniform(0.1, 0.5), Λ.Ωm) +
@@ -79,14 +87,14 @@ function _catalog(weighting = UniformWeights(); merger_rate = (z, Λ) -> Λ.R₀
     )
 end
 
-function _observed_matrix(correlation, Λ = _Λ)
-    expected = expected_cross_correlation(correlation, Λ)
-    σ = sqrt.(diag(GWBackground.covariance(correlation, Λ)))
+function _observed_matrix(family, Λ = _Λ)
+    expected = expected_cross_correlation(family, Λ)
+    σ = sqrt.(diag(GWBackground.covariance(family, Λ)))
     n = length(σ)
     # Perturb counted entries deterministically so residuals are non-zero.
     perturbation = similar(expected, Float64)
     fill!(perturbation, 0.0)
-    mask = GWBackground.analysis_mask(correlation)
+    mask = GWBackground.analysis_mask(family)
     k = 0
     for pair in axes(mask, 1), bin in axes(mask, 2)
         if mask[pair, bin]
@@ -124,8 +132,9 @@ end
 
     for (label, bg, shot_noise, sky) in configs
         @testset "$label (masked)" begin
-            corr = CrossCorrelationModel(
-                bg, _DETECTORS, frequencies; observation_time = 1.0, mask, shot_noise, sky
+            corr = distribution(
+                _turing_estimator(_DETECTORS, frequencies, 1.0), bg;
+                mask, shot_noise, sky,
             )
             X = _observed_matrix(corr, _Λ)
             ℒ = likelihood(corr, X)
@@ -170,7 +179,7 @@ end
         maximum_component_mass = 30.0,
         redshift_quadrature_order = 8,
     )
-    insp_corr = CrossCorrelationModel(inspiral, _DETECTORS, _BAND; observation_time = 1.0)
+    insp_corr = distribution(_turing_estimator(_DETECTORS, _BAND, 1.0), inspiral)
     insp_X = _observed_matrix(insp_corr, _Λ)
     insp_ℒ = likelihood(insp_corr, insp_X)
     insp_tm = gwbackground_turing_model(insp_ℒ, _full_prior())
@@ -189,7 +198,7 @@ end
 
     toy = _TuringPowerLawToy()
     toy_Λ = (; A = 2.0e-47, α = -0.6)
-    toy_corr = CrossCorrelationModel(toy, _DETECTORS, _BAND; observation_time = 1.0)
+    toy_corr = distribution(_turing_estimator(_DETECTORS, _BAND, 1.0), toy)
     toy_X = _observed_matrix(toy_corr, toy_Λ)
     toy_ℒ = likelihood(toy_corr, toy_X)
     toy_tm = gwbackground_turing_model(toy_ℒ, _power_law_prior())
@@ -206,8 +215,9 @@ end
     bad_reweighting = _catalog(Reweighting((intrinsic, Λ) -> Λ.R₀ > 40 ? [NaN, 0.0] : zeros(2)))
     for shot_noise in (ShotNoise.None(), ShotNoise.Full(), ShotNoise.Fixed(_Λ))
         sky = shot_noise isa ShotNoise.None ? nothing : _SKY
-        corr = CrossCorrelationModel(
-            bad_reweighting, _DETECTORS, _BAND; observation_time = 1.0, shot_noise, sky
+        corr = distribution(
+            _turing_estimator(_DETECTORS, _BAND, 1.0), bad_reweighting;
+            shot_noise, sky,
         )
         X = _observed_matrix(corr, _Λ)
         ℒ = likelihood(corr, X)
@@ -224,9 +234,9 @@ end
         return Λ.R₀ * (1 + z)^Λ.Ωm
     end
     proj_bg = _catalog(; merger_rate = rate)
-    proj_corr = CrossCorrelationModel(
-        proj_bg, _DETECTORS, _BAND;
-        observation_time = 1.0, shot_noise = ShotNoise.Projected(_Λ; rank = 2), sky = _SKY
+    proj_corr = distribution(
+        _turing_estimator(_DETECTORS, _BAND, 1.0), proj_bg;
+        shot_noise = ShotNoise.Projected(_Λ; rank = 2), sky = _SKY,
     )
     proj_tm = gwbackground_turing_model(likelihood(proj_corr, _observed_matrix(proj_corr, _Λ)), _full_prior())
     @test Turing.logjoint(proj_tm, merge(_Λ, (; R₀ = 50.0))) == -Inf
@@ -235,15 +245,16 @@ end
     # Unrelated programming errors in user-supplied callables propagate rather than returning -Inf.
     struct _BoomError <: Exception end
     boom_bg = _catalog(; merger_rate = (z, Λ) -> throw(_BoomError()))
-    boom_corr = CrossCorrelationModel(boom_bg, _DETECTORS, _BAND; observation_time = 1.0)
+    boom_corr = distribution(_turing_estimator(_DETECTORS, _BAND, 1.0), boom_bg)
     boom_tm = gwbackground_turing_model(likelihood(boom_corr, zeros(3, length(_BAND))), _full_prior())
     @test_throws _BoomError Turing.logjoint(boom_tm, _Λ)
 end
 
 @testset "NUTS smoke sample on conditioned bound likelihood" begin
     bg = _catalog()
-    corr = CrossCorrelationModel(
-        bg, _DETECTORS, _BAND; observation_time = 1.0, shot_noise = ShotNoise.Full(), sky = _SKY
+    corr = distribution(
+        _turing_estimator(_DETECTORS, _BAND, 1.0), bg;
+        shot_noise = ShotNoise.Full(), sky = _SKY,
     )
     X = _observed_matrix(corr, _Λ)
     tm = gwbackground_turing_model(likelihood(corr, X), _full_prior()) | (; R₀ = _Λ.R₀)
