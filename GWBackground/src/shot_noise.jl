@@ -1,4 +1,4 @@
-"""Preparation strategies for catalog shot noise in a [`GWBackground.CrossCorrelationModel`](@ref)."""
+"""Preparation strategies for catalog shot noise in a Gaussian family from [`distribution`](@ref)."""
 module ShotNoise
 
     """Ignore catalog shot noise; include detector noise only."""

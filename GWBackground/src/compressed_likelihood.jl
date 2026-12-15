@@ -55,23 +55,23 @@ function _residual_norm2(mean::_CompressedMean, a)
 end
 
 function _build_likelihood(
-        correlation::CrossCorrelationModel{
+        family::_CrossCorrelationFamily{
             <:_PreparedUniformCatalog, <:_CompressibleShotNoise,
         },
         x::Vector{Float64}
     )
-    prepared = correlation.background
+    prepared = family.background
     model = prepared.background
-    nodes = if correlation.shot isa _ProjectedShotNoise
-        correlation.shot.mean_nodes
+    nodes = if family.shot isa _ProjectedShotNoise
+        family.shot.mean_nodes
     else
         _mean_spectrum_nodes(prepared)
     end
     F = Matrix{Float64}(undef, length(x), size(nodes, 2))
     for k in axes(nodes, 2)
-        F[:, k] = _mean_cross_power(correlation, view(nodes, :, k))
+        F[:, k] = _mean_cross_power(family, view(nodes, :, k))
     end
-    return _prepare_compressed(model, correlation, F, x)
+    return _prepare_compressed(model, family, F, x)
 end
 
 # For detector-only or fixed noise the covariance is ``LL^T``; whiten the data and each
@@ -102,14 +102,14 @@ function _compress_projected(model, shot, F, data)
     return _CompressedProjectedLikelihood(model, mean, shot, projected, normalization)
 end
 
-_prepare_compressed(model, corr::CrossCorrelationModel{<:Any, _NoShotNoise}, F, data) =
-    _compress_diagonal(model, corr.variance.diag, F, data)
+_prepare_compressed(model, family::_CrossCorrelationFamily{<:Any, _NoShotNoise}, F, data) =
+    _compress_diagonal(model, family.variance.diag, F, data)
 _prepare_compressed(
-    model, corr::CrossCorrelationModel{<:Any, <:_FixedShotNoise}, F, data
-) = _compress_fixed(model, corr.shot.covariance, F, data)
+    model, family::_CrossCorrelationFamily{<:Any, <:_FixedShotNoise}, F, data
+) = _compress_fixed(model, family.shot.covariance, F, data)
 _prepare_compressed(
-    model, corr::CrossCorrelationModel{<:Any, _ProjectedShotNoise}, F, data
-) = _compress_projected(model, corr.shot, F, data)
+    model, family::_CrossCorrelationFamily{<:Any, _ProjectedShotNoise}, F, data
+) = _compress_projected(model, family.shot, F, data)
 
 const _Compressed = Union{_CompressedLikelihood, _CompressedProjectedLikelihood}
 
