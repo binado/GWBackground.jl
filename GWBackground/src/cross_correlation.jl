@@ -1,23 +1,3 @@
-struct _NoShotNoise end
-
-struct _FullShotNoise
-    duration::Float64
-    connected::Array{Float64, 4}
-end
-
-struct _CrossCorrelationFixedShotNoise{T <: Real, P <: PDMat{T}}
-    covariance::P
-    shot_diagonal::Vector{T}
-end
-
-struct _CrossCorrelationProjectedShotNoise
-    basis::Matrix{Float64}
-    nodes::Matrix{Float64}
-    mean_nodes::Matrix{Float64}
-    detector_std::Vector{Float64}
-    detector_logdet::Float64
-end
-
 """
     CrossCorrelationModel(
         background::AbstractBackground,
@@ -55,146 +35,16 @@ struct CrossCorrelationModel{B, S}
     shot::S
 end
 
-_validate_shot_noise(::ShotNoise.None, ::AbstractBackground, ::Any, ::Int) = nothing
-
-function _validate_shot_noise(
-        ::Union{ShotNoise.Full, ShotNoise.Fixed}, background::AbstractBackground, sky, ::Int
-    )
-    sky isa SkySample || throw(ArgumentError("shot noise requires a SkySample via `sky`"))
-    background isa CompactBinaryBackground || throw(
-        ArgumentError(
-            "shot noise requires a background supporting intensity_second_moment (CompactBinaryBackground)"
-        )
-    )
-    return nothing
+_pair_mask(::Nothing, npair, nfreq) = trues(npair, nfreq)
+function _pair_mask(mask::AbstractVector{Bool}, npair, nfreq)
+    length(mask) == nfreq ||
+        throw(DimensionMismatch("a mask vector must have one entry per frequency"))
+    return trues(npair, nfreq) .& transpose(mask)
 end
-
-function _validate_shot_noise(
-        strategy::ShotNoise.Projected, background::AbstractBackground, sky, n::Int
-    )
-    sky isa SkySample || throw(ArgumentError("shot noise requires a SkySample via `sky`"))
-    background isa CompactBinaryBackground || throw(
-        ArgumentError(
-            "shot noise requires a background supporting intensity_second_moment (CompactBinaryBackground)"
-        )
-    )
-    background.weighting isa _UniformContraction ||
-        throw(ArgumentError("ShotNoise.Projected requires a CompactBinaryBackground with UniformWeights()"))
-    r = strategy.rank
-    1 <= r <= n || throw(ArgumentError("projection rank must be between 1 and $n, got $r"))
-    return nothing
-end
-
-_need_gram(::ShotNoise.None) = Val(false)
-_need_gram(::ShotNoise.Full) = Val(true)
-_need_gram(::ShotNoise.Fixed) = Val(false)
-_need_gram(::ShotNoise.Projected) = Val(true)
-
-function _connected_stokes_overlap(network, frequencies, sky)
-    stokes = stokes_overlap_reduction_functions(network, frequencies, sky)
-    connected = stokes.II
-    @. connected = connected + (stokes.QQ + stokes.UU) / 71 + (69 / 71) * stokes.VV
-    return connected
-end
-
-function _cc_catalog_covariance!(cov, index, nfreq, duration, overlap, moment)
-    scale = NORMALIZED_ORF_SCALE^2 / duration
-    @inbounds for (column, flat_column) in enumerate(index)
-        other, other_bin = fldmod1(flat_column, nfreq)
-        for (row, flat_row) in enumerate(index)
-            pair, bin = fldmod1(flat_row, nfreq)
-            cov[row, column] = scale * overlap[pair, bin, other, other_bin] * moment[bin, other_bin]
-        end
-    end
-    return cov
-end
-
-function _cc_catalog_covariance(index, nfreq, duration, overlap, moment::AbstractMatrix)
-    size(moment) == (nfreq, nfreq) ||
-        throw(DimensionMismatch("intensity second moment must match the frequency grid"))
-    T = promote_type(Float64, eltype(moment))
-    n = length(index)
-    cov = Matrix{T}(undef, n, n)
-    return _cc_catalog_covariance!(cov, index, nfreq, duration, overlap, moment)
-end
-
-function _prepare_cc_shot_noise(
-        ::ShotNoise.None, ::AbstractBackground, ::Any, ::Any, ::Any, ::Any, ::Any, ::Any, ::Any
-    )
-    return _NoShotNoise()
-end
-
-function _prepare_cc_shot_noise(
-        ::ShotNoise.Full, ::AbstractBackground, ::Any, network, frequencies, sky, observation_time, ::Any, ::Any
-    )
-    return _FullShotNoise(year_to_second(observation_time), _connected_stokes_overlap(network, frequencies, sky))
-end
-
-function _prepare_cc_shot_noise(
-        strategy::ShotNoise.Fixed,
-        background::CompactBinaryBackground,
-        ::Any,
-        network,
-        frequencies,
-        sky,
-        observation_time,
-        index,
-        variance
-    )
-    overlap = _connected_stokes_overlap(network, frequencies, sky)
-    moment = intensity_second_moment(background, frequencies, strategy.fiducials)
-    shot_cov = _cc_catalog_covariance(
-        index, length(frequencies), year_to_second(observation_time), overlap, moment
-    )
-    shot_diagonal = diag(shot_cov)
-    shot_cov[diagind(shot_cov)] .+= variance.diag
-    Σ = PDMat(Symmetric(shot_cov))
-    return _CrossCorrelationFixedShotNoise(Σ, shot_diagonal)
-end
-
-function _prepare_cc_shot_noise(
-        strategy::ShotNoise.Projected,
-        background::CompactBinaryBackground,
-        prepared::_PreparedCompactBinaryBackground,
-        network,
-        frequencies,
-        sky,
-        observation_time,
-        index,
-        variance
-    )
-    n = length(index)
-    r = strategy.rank
-    nfreq = length(frequencies)
-    duration = year_to_second(observation_time)
-    overlap = _connected_stokes_overlap(network, frequencies, sky)
-    std = sqrt.(variance.diag)
-    whitening = inv.(std)
-
-    gram = _gram(prepared, nothing)
-    cosmo, _, ratio, kernel = _kernel_state(background, strategy.fiducials)
-    weights = _second_moment_weights(background, cosmo, kernel, ratio)
-    moment = _second_moment_from_gram(prepared, gram, weights)
-    scratch = _cc_catalog_covariance(index, nfreq, duration, overlap, moment)
-    scratch .*= whitening .* transpose(whitening)
-    all(isfinite, scratch) || throw(ArgumentError("fiducial whitened shot covariance must be finite"))
-    modes = eigen!(Symmetric(scratch), (n - r + 1):n)
-    basis = reverse(modes.vectors; dims = 2)
-
-    nodes = Matrix{Float64}(undef, r^2, length(weights))
-    applied = similar(basis)
-    for node in eachindex(weights)
-        fill!(moment, 0)
-        _add_node_second_moment!(moment, prepared, gram, node, INCLINATION_RAW_SECOND_MOMENT)
-        _cc_catalog_covariance!(scratch, index, nfreq, duration, overlap, moment)
-        scratch .*= whitening .* transpose(whitening)
-        mul!(applied, scratch, basis)
-        mul!(reshape(view(nodes, :, node), r, r), transpose(basis), applied)
-    end
-
-    return _CrossCorrelationProjectedShotNoise(
-        basis, nodes, _mean_spectrum_nodes(prepared), std, sum(log, variance.diag)
-    )
+function _pair_mask(mask::AbstractMatrix{Bool}, npair, nfreq)
+    size(mask) == (npair, nfreq) ||
+        throw(DimensionMismatch("a mask matrix must be (npair, nfreq) = ($npair, $nfreq)"))
+    return BitMatrix(mask)
 end
 
 function CrossCorrelationModel(
@@ -236,10 +86,9 @@ function CrossCorrelationModel(
     variance = Diagonal(vec(permutedims(sigma))[index] .^ 2)
 
     _validate_shot_noise(shot_noise, background, sky, length(index))
-    prepared = _prepare_background(background, freq_vec; need_gram = _need_gram(shot_noise))
-    shot = _prepare_cc_shot_noise(
-        shot_noise, background, prepared, network, freq_vec, sky, observation_time, index, variance
-    )
+    prepared = _prepare_background(background, freq_vec; need_gram = Val(shot_noise isa ShotNoise.Full))
+    observation = (; network, frequencies = freq_vec, sky, duration = year_to_second(observation_time), index, variance)
+    shot = _prepare_shot_noise(shot_noise, prepared, observation)
     return CrossCorrelationModel(prepared, freq_vec, overlap, counted, index, variance, shot)
 end
 
@@ -276,16 +125,39 @@ on the bound frequency grid. The one-argument form returns a reusable callable `
 """
 function expected_cross_correlation(correlation::CrossCorrelationModel, Λ::NamedTuple)
     spectrum = spectral_density(correlation.background, Λ)
+    _check_spectrum_length(correlation, spectrum)
     return correlation.overlap .* transpose(spectrum)
 end
 
 expected_cross_correlation(correlation::CrossCorrelationModel) =
     Λ -> expected_cross_correlation(correlation, Λ)
 
-function _mean_cross_power(correlation::CrossCorrelationModel, spectrum::AbstractVector{<:Real})
+function _check_spectrum_length(correlation::CrossCorrelationModel, spectrum::AbstractVector{<:Real})
     length(spectrum) == length(correlation.frequencies) ||
         throw(DimensionMismatch("spectral density must match the observation frequency grid"))
-    return vec(transpose(correlation.overlap) .* spectrum)[correlation.index]
+    return nothing
+end
+
+function _mean_cross_power(correlation::CrossCorrelationModel, spectrum::AbstractVector{<:Real})
+    _check_spectrum_length(correlation, spectrum)
+    nfreq = length(correlation.frequencies)
+    return map(correlation.index) do entry
+        pair, bin = fldmod1(entry, nfreq)
+        correlation.overlap[pair, bin] * spectrum[bin]
+    end
+end
+
+function _full_shot_covariance(correlation::CrossCorrelationModel{<:Any, _FullShotNoise}, moment)
+    shot = correlation.shot
+    return _catalog_covariance(
+        correlation.index, length(correlation.frequencies), shot.duration, shot.connected, moment
+    )
+end
+
+function _full_covariance(correlation::CrossCorrelationModel{<:Any, _FullShotNoise}, moment)
+    cov = _full_shot_covariance(correlation, moment)
+    cov[diagind(cov)] .+= correlation.variance.diag
+    return Symmetric(cov)
 end
 
 """
@@ -298,31 +170,22 @@ hyperparameters `Λ`. The one-argument form returns a reusable callable `Λ -> .
 covariance(correlation::CrossCorrelationModel) = Λ -> covariance(correlation, Λ)
 
 covariance(correlation::CrossCorrelationModel{<:Any, _NoShotNoise}, ::NamedTuple) =
-    correlation.variance
+    copy(correlation.variance)
 
 function covariance(correlation::CrossCorrelationModel{<:Any, _FullShotNoise}, Λ::NamedTuple)
     moment = intensity_second_moment(correlation.background, Λ)
-    cov = _cc_catalog_covariance(
-        correlation.index,
-        length(correlation.frequencies),
-        correlation.shot.duration,
-        correlation.shot.connected,
-        moment,
-    )
-    cov[diagind(cov)] .+= correlation.variance.diag
-    return Symmetric(cov)
+    return _full_covariance(correlation, moment)
 end
 
 covariance(
-    correlation::CrossCorrelationModel{<:Any, <:_CrossCorrelationFixedShotNoise}, ::NamedTuple
-) = correlation.shot.covariance
+    correlation::CrossCorrelationModel{<:Any, <:_FixedShotNoise}, ::NamedTuple
+) = copy(correlation.shot.covariance.mat)
 
 function covariance(
-        correlation::CrossCorrelationModel{<:Any, _CrossCorrelationProjectedShotNoise},
+        correlation::CrossCorrelationModel{<:Any, _ProjectedShotNoise},
         Λ::NamedTuple
     )
-    components = covariance_components(correlation, Λ)
-    return Symmetric(components.shot + components.detector)
+    return Symmetric(_shot_component(correlation, Λ) + correlation.variance)
 end
 
 """
@@ -331,48 +194,42 @@ end
 Named `N × N` covariance matrices `(; detector, shot)` in pair-major counted order.
 Their sum equals `covariance(correlation, Λ)`. For `ShotNoise.None()`, `shot` is zero.
 """
-function covariance_components(
+function covariance_components(correlation::CrossCorrelationModel, Λ::NamedTuple)
+    return (; detector = copy(correlation.variance), shot = _shot_component(correlation, Λ))
+end
+
+function _shot_component(
         correlation::CrossCorrelationModel{<:Any, _NoShotNoise}, ::NamedTuple
     )
     n = length(correlation.index)
-    return (; detector = correlation.variance, shot = Diagonal(zeros(Float64, n)))
+    return Diagonal(zeros(Float64, n))
 end
 
-function covariance_components(
+function _shot_component(
         correlation::CrossCorrelationModel{<:Any, _FullShotNoise}, Λ::NamedTuple
     )
     moment = intensity_second_moment(correlation.background, Λ)
-    shot = Symmetric(
-        _cc_catalog_covariance(
-            correlation.index,
-            length(correlation.frequencies),
-            correlation.shot.duration,
-            correlation.shot.connected,
-            moment,
-        )
-    )
-    return (; detector = correlation.variance, shot)
+    return Symmetric(_full_shot_covariance(correlation, moment))
 end
 
-function covariance_components(
-        correlation::CrossCorrelationModel{<:Any, <:_CrossCorrelationFixedShotNoise},
+function _shot_component(
+        correlation::CrossCorrelationModel{<:Any, <:_FixedShotNoise},
         ::NamedTuple
     )
     shot = Matrix(correlation.shot.covariance)
     shot[diagind(shot)] = correlation.shot.shot_diagonal
-    return (; detector = correlation.variance, shot = Symmetric(shot))
+    return Symmetric(shot)
 end
 
-function covariance_components(
-        correlation::CrossCorrelationModel{<:Any, _CrossCorrelationProjectedShotNoise},
+function _shot_component(
+        correlation::CrossCorrelationModel{<:Any, _ProjectedShotNoise},
         Λ::NamedTuple
     )
     bg = correlation.background.background
     cosmo, _, ratio, kernel = _kernel_state(bg, Λ)
     weights = _second_moment_weights(bg, cosmo, kernel, ratio)
     reduced = _reduced_shot_covariance(correlation.shot, weights)
-    shot = _dense_projected_shot(correlation.shot.basis, correlation.shot.detector_std, reduced)
-    return (; detector = correlation.variance, shot)
+    return _dense_projected_shot(correlation.shot.basis, correlation.shot.detector_std, reduced)
 end
 
 """
@@ -390,35 +247,28 @@ work in the reduced representation without rebuilding the dense `N × N` covaria
 """
 function distribution(correlation::CrossCorrelationModel{<:Any, _NoShotNoise}, Λ::NamedTuple)
     μ = _mean_cross_power(correlation, spectral_density(correlation.background, Λ))
-    return MvNormal(μ, correlation.variance)
+    return MvNormal(μ, copy(correlation.variance))
 end
 
 function distribution(correlation::CrossCorrelationModel{<:Any, _FullShotNoise}, Λ::NamedTuple)
     m = first(_catalog_moments(correlation.background, Λ, Val(true)))
     μ = _mean_cross_power(correlation, m.spectral_density)
-    cov = _cc_catalog_covariance(
-        correlation.index,
-        length(correlation.frequencies),
-        correlation.shot.duration,
-        correlation.shot.connected,
-        m.intensity_second_moment,
-    )
-    cov[diagind(cov)] .+= correlation.variance.diag
-    return MvNormal(μ, Symmetric(cov))
+    return MvNormal(μ, _full_covariance(correlation, m.intensity_second_moment))
 end
 
 function distribution(
-        correlation::CrossCorrelationModel{<:Any, <:_CrossCorrelationFixedShotNoise},
+        correlation::CrossCorrelationModel{<:Any, <:_FixedShotNoise},
         Λ::NamedTuple
     )
     μ = _mean_cross_power(correlation, spectral_density(correlation.background, Λ))
     Σ = correlation.shot.covariance
     T = promote_type(eltype(μ), eltype(Σ))
-    return MvNormal{T, typeof(Σ), typeof(μ)}(μ, Σ)
+    owned = PDMat(copy(Σ.mat), copy(Σ.chol))
+    return MvNormal{T, typeof(owned), typeof(μ)}(μ, owned)
 end
 
 function distribution(
-        correlation::CrossCorrelationModel{<:Any, _CrossCorrelationProjectedShotNoise},
+        correlation::CrossCorrelationModel{<:Any, _ProjectedShotNoise},
         Λ::NamedTuple
     )
     bg = correlation.background.background
@@ -430,223 +280,4 @@ function distribution(
     μ = _mean_cross_power(correlation, spectrum)
     factor = cholesky(reduced + I)
     return _ProjectedNormal(μ, reduced, factor, shot.basis, shot.detector_std, shot.detector_logdet)
-end
-
-"""
-    amplitude_weights(correlation::CrossCorrelationModel, Λ::NamedTuple)
-
-Inverse-variance weights for an overall amplitude under detector noise alone (`ShotNoise.None()`).
-"""
-function amplitude_weights(
-        correlation::CrossCorrelationModel{<:Any, _NoShotNoise}, Λ::NamedTuple
-    )
-    μ = _mean_cross_power(correlation, spectral_density(correlation.background, Λ))
-    projected = correlation.variance \ μ
-    return projected ./ dot(projected, μ)
-end
-
-abstract type _AbstractCrossCorrelationLikelihood end
-
-struct _DirectLikelihood{
-        C <: CrossCorrelationModel, V <: AbstractVector{Float64},
-    } <: _AbstractCrossCorrelationLikelihood
-    correlation::C
-    data::V
-end
-
-function _direct_likelihood(correlation::CrossCorrelationModel, X::AbstractMatrix{<:Real})
-    x = convert(Vector{Float64}, cross_correlation_vector(correlation, X))
-    all(isfinite, x) ||
-        throw(ArgumentError("cross-correlation data must be finite on all counted entries"))
-    return _DirectLikelihood(correlation, x)
-end
-
-_build_likelihood(correlation::CrossCorrelationModel, x::Vector{Float64}) =
-    _DirectLikelihood(correlation, x)
-
-"""
-    likelihood(correlation::CrossCorrelationModel, X::AbstractMatrix{<:Real})
-
-Bind a `(npair, nfreq)` cross-correlation data matrix `X` to `correlation` and return a
-reusable likelihood object supporting `loglikelihood(ℒ, Λ)`.
-"""
-function likelihood(correlation::CrossCorrelationModel, X::AbstractMatrix{<:Real})
-    x = convert(Vector{Float64}, cross_correlation_vector(correlation, X))
-    all(isfinite, x) ||
-        throw(ArgumentError("cross-correlation data must be finite on all counted entries"))
-    return _build_likelihood(correlation, x)
-end
-
-Distributions.loglikelihood(ℒ::_AbstractCrossCorrelationLikelihood, Λ::NamedTuple) =
-    _evaluate_likelihood(ℒ, Λ).loglikelihood
-
-function _evaluate_correlation(
-        correlation::CrossCorrelationModel{<:Any, _NoShotNoise},
-        Λ::NamedTuple
-    )
-    spectrum = spectral_density(correlation.background, Λ)
-    return (;
-        spectrum,
-        shot = nothing,
-        total_merger_rate = nothing,
-        importance_relative_ess = nothing,
-    )
-end
-
-function _evaluate_compact_binary_mean_only(
-        correlation::CrossCorrelationModel{<:_PreparedCompactBinaryBackground},
-        Λ::NamedTuple
-    )
-    moments, ess = _catalog_moments(correlation.background, Λ, Val(false); strict = false)
-    return (;
-        spectrum = moments.spectral_density,
-        shot = nothing,
-        total_merger_rate = moments.total_merger_rate,
-        importance_relative_ess = ess,
-    )
-end
-
-function _evaluate_correlation(
-        correlation::CrossCorrelationModel{<:_PreparedCompactBinaryBackground, _NoShotNoise},
-        Λ::NamedTuple
-    )
-    return _evaluate_compact_binary_mean_only(correlation, Λ)
-end
-
-function _evaluate_correlation(
-        correlation::CrossCorrelationModel{
-            <:_PreparedCompactBinaryBackground, <:_CrossCorrelationFixedShotNoise,
-        },
-        Λ::NamedTuple
-    )
-    return _evaluate_compact_binary_mean_only(correlation, Λ)
-end
-
-function _evaluate_correlation(
-        correlation::CrossCorrelationModel{<:_PreparedCompactBinaryBackground, _FullShotNoise},
-        Λ::NamedTuple
-    )
-    moments, ess = _catalog_moments(correlation.background, Λ, Val(true); strict = false)
-    return (;
-        spectrum = moments.spectral_density,
-        shot = moments.intensity_second_moment,
-        total_merger_rate = moments.total_merger_rate,
-        importance_relative_ess = ess,
-    )
-end
-
-function _evaluate_correlation(
-        correlation::CrossCorrelationModel{
-            <:_PreparedCompactBinaryBackground, _CrossCorrelationProjectedShotNoise,
-        },
-        Λ::NamedTuple
-    )
-    bg = correlation.background.background
-    shot = correlation.shot
-    cosmo, rate, ratio, kernel = _kernel_state(bg, Λ)
-    weights = _second_moment_weights(bg, cosmo, kernel, ratio)
-    reduced = _reduced_shot_covariance(shot, weights)
-    spectrum = _contract_intensity(shot.mean_nodes, kernel)
-    merger_rate = _total_merger_rate(bg, cosmo, rate)
-    ess = _relative_ess(bg.weighting, nothing; strict = false)
-    return (;
-        spectrum,
-        shot = reduced,
-        total_merger_rate = merger_rate,
-        importance_relative_ess = ess,
-    )
-end
-
-function _direct_loglikelihood(
-        correlation::CrossCorrelationModel{<:Any, _NoShotNoise},
-        data::AbstractVector{Float64},
-        spectrum::AbstractVector{<:Real},
-        ::Nothing
-    )
-    all(isfinite, spectrum) || return -Inf
-    μ = _mean_cross_power(correlation, spectrum)
-    all(isfinite, μ) || return -Inf
-    diag_var = correlation.variance.diag
-    sqmahal = sum(abs2.(data .- μ) ./ diag_var)
-    logdetcov = sum(log, diag_var)
-    score = -(length(data) * log(2π) + logdetcov + sqmahal) / 2
-    return isfinite(score) ? score : -Inf
-end
-
-function _direct_loglikelihood(
-        correlation::CrossCorrelationModel{<:Any, <:_CrossCorrelationFixedShotNoise},
-        data::AbstractVector{Float64},
-        spectrum::AbstractVector{<:Real},
-        ::Nothing
-    )
-    all(isfinite, spectrum) || return -Inf
-    μ = _mean_cross_power(correlation, spectrum)
-    all(isfinite, μ) || return -Inf
-    Σ = correlation.shot.covariance
-    sqmahal = sum(abs2, Σ.chol.L \ (data .- μ))
-    score = -(length(data) * log(2π) + logdet(Σ) + sqmahal) / 2
-    return isfinite(score) ? score : -Inf
-end
-
-function _direct_loglikelihood(
-        correlation::CrossCorrelationModel{<:Any, _FullShotNoise},
-        data::AbstractVector{Float64},
-        spectrum::AbstractVector{<:Real},
-        moment::AbstractMatrix{<:Real}
-    )
-    (all(isfinite, spectrum) && all(isfinite, moment)) || return -Inf
-    μ = _mean_cross_power(correlation, spectrum)
-    all(isfinite, μ) || return -Inf
-    cov = _cc_catalog_covariance(
-        correlation.index,
-        length(correlation.frequencies),
-        correlation.shot.duration,
-        correlation.shot.connected,
-        moment,
-    )
-    cov[diagind(cov)] .+= correlation.variance.diag
-    all(isfinite, cov) || return -Inf
-    factor = cholesky(Symmetric(cov); check = false)
-    issuccess(factor) || return -Inf
-    sqmahal = sum(abs2, factor.L \ (data .- μ))
-    score = -(length(data) * log(2π) + logdet(factor) + sqmahal) / 2
-    return isfinite(score) ? score : -Inf
-end
-
-function _direct_loglikelihood(
-        correlation::CrossCorrelationModel{<:Any, _CrossCorrelationProjectedShotNoise},
-        data::AbstractVector{Float64},
-        spectrum::AbstractVector{<:Real},
-        reduced::Symmetric
-    )
-    (all(isfinite, spectrum) && all(isfinite, reduced)) || return -Inf
-    μ = _mean_cross_power(correlation, spectrum)
-    all(isfinite, μ) || return -Inf
-    factor = cholesky(reduced + I; check = false)
-    issuccess(factor) || return -Inf
-    shot = correlation.shot
-    x = (data .- μ) ./ shot.detector_std
-    y = _contract_intensity(transpose(shot.basis), x)
-    complement = x - _contract_intensity(shot.basis, y)
-    sqmahal = sum(abs2, complement) + sum(abs2, factor.L \ y)
-    logdetcov = shot.detector_logdet + logdet(factor)
-    score = -(length(data) * log(2π) + logdetcov + sqmahal) / 2
-    return isfinite(score) ? score : -Inf
-end
-
-function _evaluate_likelihood(ℒ::_DirectLikelihood, Λ::NamedTuple)
-    eval = _evaluate_correlation(ℒ.correlation, Λ)
-    if eval.importance_relative_ess !== nothing && !isfinite(eval.importance_relative_ess)
-        return (;
-            loglikelihood = -Inf,
-            total_merger_rate = eval.total_merger_rate,
-            importance_relative_ess = eval.importance_relative_ess,
-        )
-    end
-    score = _direct_loglikelihood(ℒ.correlation, ℒ.data, eval.spectrum, eval.shot)
-    return (;
-        loglikelihood = score,
-        total_merger_rate = eval.total_merger_rate,
-        importance_relative_ess = eval.importance_relative_ess,
-    )
 end

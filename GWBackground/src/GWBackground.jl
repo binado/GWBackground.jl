@@ -44,9 +44,10 @@ include("inspiral.jl")
 include("simulation.jl")
 include("io.jl")
 include("snr.jl")
-include("likelihood.jl")
+include("shot_noise.jl")
 include("projected_shot_noise.jl")
 include("cross_correlation.jl")
+include("likelihood.jl")
 include("compressed_likelihood.jl")
 
 @doc raw"""

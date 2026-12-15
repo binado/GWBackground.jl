@@ -19,6 +19,7 @@ using GWBackground:
     simulate_cross_correlation,
     stokes_overlap_reduction_functions
 using NPZ
+using Random: Xoshiro
 using Test
 
 # Reference arrays from GWFast: `test/fixtures/orf_gwfast_reference.npz`.
@@ -218,6 +219,25 @@ end
     @test network_spectral_density_estimator(
         orth_measurement.cross_correlation_estimator, three_det, f
     ) ≈ spectrum rtol = 1.0e-8
+end
+
+@testset "network spectrum with partial detector noise coverage" begin
+    network = Network([:H1, :L1, :V1])
+    frequencies = [2.0, 6.0, 10.0]
+    measurement = simulate_cross_correlation(
+        Xoshiro(43), fill(1.0e-48, length(frequencies)), network, frequencies;
+        observation_time = 1.0, simulate_detector_noise = true
+    )
+    X = measurement.cross_correlation_estimator
+    @test all(isinf, X[:, 1])
+    @test isfinite(X[1, 2]) && all(isinf, X[2:3, 2])
+    @test all(isfinite, X[:, 3])
+
+    estimate = network_spectral_density_estimator(X, network, frequencies)
+    γ = overlap_reduction_function(network[:H1].detector, network[:L1].detector, frequencies)
+    @test estimate[1] == 0.0
+    @test estimate[2] ≈ X[1, 2] / γ[2] rtol = 1.0e-12
+    @test isfinite(estimate[3])
 end
 
 @testset "generalized overlaps follow the sky sample" begin

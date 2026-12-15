@@ -450,7 +450,7 @@ function _importance(
     )
     log_weights = target .- bg.proposal_log_prob
     strict && _check_log_weights(log_weights)
-    # Self-normalized weights `exp(log w) / n`, shared by the spectrum and the second moment.
+    # Both moments use the same importance ratios divided by the draw count.
     return (; log_weights, weights = exp.(log_weights) ./ length(log_weights))
 end
 _importance(bg::CompactBinaryBackground, Λ::NamedTuple; strict::Bool = true) =

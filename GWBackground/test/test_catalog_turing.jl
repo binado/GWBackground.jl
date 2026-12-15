@@ -177,6 +177,12 @@ end
 
     @test Turing.loglikelihood(insp_tm, _Λ) ≈ loglikelihood(insp_ℒ, _Λ)
     @test Turing.logjoint(insp_tm, _Λ) ≈ _prior_density(_Λ) + loglikelihood(insp_ℒ, _Λ)
+    conditioned = insp_tm | (; Ωm = _Λ.Ωm, R₀ = _Λ.R₀)
+    g_conditioned = ForwardDiff.derivative(h -> Turing.logjoint(conditioned, (; H0 = h)), _Λ.H0)
+    g_bound = ForwardDiff.derivative(h -> loglikelihood(insp_ℒ, merge(_Λ, (; H0 = h))), _Λ.H0)
+    @test isfinite(g_conditioned) && !iszero(g_conditioned)
+    @test g_conditioned ≈ g_bound rtol = 1.0e-10
+
     insp_recorded = DynamicPPL.ParamsWithStats(DynamicPPL.InitFromParams(_Λ), insp_tm).params
     @test !haskey(insp_recorded, @varname(total_merger_rate))
     @test !haskey(insp_recorded, @varname(importance_relative_ess))
