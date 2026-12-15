@@ -8,16 +8,18 @@ Even if you could remove all detector noise, two observations of the same
 population would give different cross powers. Each observation contains a
 different set of mergers. The resulting fluctuations are called *shot noise*.
 
-The four noise models in `GWBackground` differ in how they treat
-these fluctuations. `ShotNoise.None()` ignores them, `ShotNoise.Full()` updates their
-covariance at every proposal, `ShotNoise.Fixed(Λ₀)` holds it constant, and
+The default, `ShotNoise.None()`, includes detector noise only.
+`ShotNoise.Full()` is the reference model for shot noise and updates its
+covariance at every proposal. `ShotNoise.Fixed(Λ₀)` holds it constant, and
 `ShotNoise.Projected(Λ₀; rank)` updates it along a few selected directions in the data.
 
 ## The Gaussian model
 
-For each detector pair, collect the cross-power estimates across all frequency
-bins. Stack the pairs one after another to get the data vector ``d`` with
-``n`` entries (see [`cross_correlation_vector`](@ref)).
+For each detector pair, collect the measured cross powers ``X`` across counted
+frequency bins. Stack the pairs one after another to get the data vector ``d`` with
+``n`` entries using [`cross_correlation_vector`](@ref). See the
+[measurement convention](inference.md#Physical-units-and-normalization) for the
+relation to the overlap-normalized estimator.
 
 Each time the sampler proposes a set of hyperparameters ``\Lambda``, the
 model predicts a mean cross power ``\mu(\Lambda)``. For detectors ``a`` and
@@ -107,8 +109,8 @@ Once we have the mean, this costs ``O(n)`` per proposal.
 
 ## Full shot noise: `ShotNoise.Full()`
 
-`ShotNoise.Full()` is the default and the reference for checking the other
-variants. At each proposal, it builds the dense ``n\times n`` matrix
+`ShotNoise.Full()` serves as the reference for checking shot-noise approximations.
+At each proposal, it builds the dense ``n\times n`` matrix
 ``S(\Lambda)`` from the current second moment, adds ``N``, and factors
 the result using Cholesky decomposition.
 
@@ -347,7 +349,7 @@ subtract the vectors before squaring the norm.
 
 ### How does this work for projected noise?
 
-For `Projected`, whiten with ``N^{1/2}``. Only the directions outside
+For `Projected`, whiten with ``N^{-1/2}``. Only the directions outside
 the retained modes have fixed covariance, so we apply QR to
 
 ```math
@@ -379,10 +381,10 @@ weights and want to include shot noise, use `Full` or `Fixed`.
 
 | Variant | Covariance | QR compression | When to use it |
 |:--|:--|:--|:--|
-| `ShotNoise.None()` | ``N`` | With uniform weights | Shot noise is negligible (``S\approx 0``). |
+| `ShotNoise.None()` | ``N`` | With a uniform CBC catalog | Default. Shot noise is negligible (``S\approx 0``). |
 | `ShotNoise.Full()` | ``N + S(\Lambda)`` | No | You need the full likelihood or a reference for comparison. |
-| `ShotNoise.Fixed(Λ₀)` | ``N + S(\Lambda_0)`` | With uniform weights | Shot noise varies little across the posterior and ``\Lambda_0`` is representative. |
-| `ShotNoise.Projected(Λ₀; rank)` | ``\Sigma_r(\Lambda)`` | With uniform weights | A few modes capture most of the shot noise. The result approaches `Full` as ``r\to n``. |
+| `ShotNoise.Fixed(Λ₀)` | ``N + S(\Lambda_0)`` | With a uniform CBC catalog | Shot noise varies little across the posterior and ``\Lambda_0`` is representative. |
+| `ShotNoise.Projected(Λ₀; rank)` | ``\Sigma_r(\Lambda)`` | Yes. Requires a uniform CBC catalog. | A few modes capture most of the shot noise. The result approaches `Full` as ``r\to n``. |
 
 Before sampling, choose a few points spread across the prior. At each
 point, subtract the `Full` log likelihood from the faster variant's log

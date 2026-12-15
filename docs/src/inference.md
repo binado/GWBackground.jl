@@ -6,21 +6,29 @@ CurrentModule = GWBackground
 
 ## Physical units and normalization
 
-- **Observed frequencies**: `frequencies` are in **Hz**.
-- **Observation time**: `observation_time` is in **Julian years** (converted internally to seconds via `year_to_second`).
-- **Total merger rate**: `total_merger_rate(bg, Λ)` returns the observer-frame merger rate in **Hz** ($\mathrm{s}^{-1}$).
-- **Cross-correlation normalization**: for detector pair $(a, b)$ at frequency $f$, the expected cross-correlation matrix entry is
+- `frequencies` are in Hz. The Gaussian likelihood uses uniformly spaced bins.
+- `observation_time` is in Julian years and is converted internally to seconds.
+- `total_merger_rate(bg, Λ)` returns the observer-frame merger rate in Hz ($\mathrm{s}^{-1}$).
+
+A [`CrossCorrelationMeasurement`](@ref) stores the segment-averaged pair statistic $X_{ab}(f)$ in Hz$^{-1}$. Where the overlap reduction function is nonzero, it relates to the draft's overlap-normalized estimator by
 
 ```math
-X_{ab}(f) = \Gamma_{ab}(f)\,\bar{C}^{\mathrm{draft}}_{ab}(f)
-= \Gamma_{ab}(f)\,S_h(f \mid \Lambda),
+X_{ab}(f) = \Gamma_{ab}(f)\,\bar{C}^{\mathrm{draft}}_{ab}(f),\qquad \Gamma_{ab}(f)\ne 0.
 ```
 
-where $\Gamma_{ab}(f)$ is the normalized overlap reduction function (`NORMALIZED_ORF_SCALE` = $5/(8\pi)$) and $S_h(f \mid \Lambda)$ is the one-sided strain spectral density returned by [`spectral_density`](@ref).
+At fixed hyperparameters $\Lambda$, the mean across realizations is
+
+```math
+\mathbb{E}[X_{ab}(f)\mid\Lambda] = \Gamma_{ab}(f)\,S_h(f \mid \Lambda),
+```
+
+where $S_h(f \mid \Lambda)$ is the one-sided strain spectral density returned by [`spectral_density`](@ref). The normalized sky measure $d\Omega/(4\pi)$ gives `NORMALIZED_ORF_SCALE` = $5/2$, equivalent to a prefactor of $5/(8\pi)$ with $d\Omega$.
+
+At an overlap zero, $X_{ab}(f)$ is still defined and can fluctuate around its zero mean. Dividing by $\Gamma_{ab}(f)$ would be undefined there. The likelihood works directly with $X$ and its covariance, so these bins remain eligible for analysis.
 
 ## Frequency-grid-independent backgrounds and callables
 
-Background models such as [`CompactBinaryBackground`](@ref) and [`InspiralBackground`](@ref) are constructed without an observed frequency grid. You can evaluate them on any frequency grid `frequencies` (in Hz), or bind the grid once to obtain a reusable callable `Λ -> ...`:
+Background models such as [`CompactBinaryBackground`](@ref) and [`InspiralBackground`](@ref) are constructed without an observed frequency grid. Evaluate them on a supported frequency grid (in Hz), or bind the grid once to obtain a reusable callable `Λ -> ...`:
 
 ```julia
 S_h = spectral_density(bg, frequencies, Λ)   # direct evaluation
@@ -37,13 +45,13 @@ The same factory/callable pattern applies to [`CrossCorrelationModel`](@ref) met
 [`CrossCorrelationModel`](@ref) binds a background, [`Network`](@ref), `frequencies`, `observation_time`, optional `mask`, `shot_noise` strategy, and optional `sky::SkySample`:
 
 - `mask` may be `nothing`, a `Bool` vector of length `F`, or a `Bool` matrix of size `(P, F)` in [`detector_pairs`](@ref) order.
-- Counted entries are those kept by `mask` that also have finite, positive detector noise.
+- Counted entries are those kept by `mask` that also have finite detector noise. The noise in each counted bin must be positive.
 - [`analysis_mask`](@ref)`(correlation)` returns the resulting `(P, F)` `BitMatrix`.
 - [`cross_correlation_vector`](@ref)`(correlation, X)` flattens a `(P, F)` matrix `X` into a length-`N` vector in **pair-major order** (pair outermost, frequency innermost) over the counted entries.
 
 ## Shot-noise variants and likelihoods
 
-For detector noise alone, use `ShotNoise.None()`. For catalog shot noise (requiring a `SkySample` and a [`CompactBinaryBackground`](@ref)), select `ShotNoise.Full()`, `ShotNoise.Fixed(Λ₀)`, or `ShotNoise.Projected(Λ₀; rank = 40)`.
+The default `ShotNoise.None()` uses detector noise alone. `ShotNoise.Full()` is the reference for proposal-dependent shot covariance. `ShotNoise.Fixed(Λ₀)` and `ShotNoise.Projected(Λ₀; rank = 40)` approximate it. All three require a `SkySample` and a [`CompactBinaryBackground`](@ref). The projected variant also requires `UniformWeights()`.
 
 Bind a `(P, F)` cross-correlation matrix `X` to `correlation` with [`likelihood`](@ref)`(correlation, X)`, and score proposals with `loglikelihood(ℒ, Λ)`. See [Noise models and shot-noise variants](noise-models.md) for the mathematical details and automatic QR compression.
 
@@ -59,48 +67,69 @@ For predictive workflows or diagnostics, sample directly from `distribution(corr
 
 ## End-to-end workflow
 
-The example below reads a format-version-2 HDF5 measurement, binds its frequency grid to two backgrounds, scores a masked `P × F` matrix, and builds a conditioned Turing model:
+This example compares spectra and likelihood scores for a small waveform catalog and an analytic inspiral background at fixed hyperparameters. Run it with `julia --project=GWBackground/test` from the instantiated workspace. It writes and reads a mock format-version-2 HDF5 file on a uniform grid. For an existing measurement, read it with `read(path, CrossCorrelationMeasurement)` and supply the detector network and observation time used to obtain it. Its rows follow [`detector_pairs`](@ref) order.
 
 ```julia
 using BackgroundCosmology: FlatLCDM
 using Distributions: Uniform
+using FrequencyDomainWaveforms: IMRPhenomXAS
 using GWBackground
 using HDF5
+using Random: Xoshiro
 using Turing
 
-# 1. Read a format-version-2 HDF5 cross-correlation measurement (uniformly spaced in Hz).
-measurement = read("measurement.h5", CrossCorrelationMeasurement)
-frequencies = measurement.frequencies
-X = measurement.cross_correlation_estimator   # (P, F) matrix
+Λ₀ = (; H0 = 67.66, Ωm = 0.3096, R₀ = 30.0)
+merger_rate(z, Λ) = Λ.R₀  # Gpc⁻³ yr⁻¹
+redshifts = (; minimum_redshift = 0.05, maximum_redshift = 1.0)
 
-# 2. Construct frequency-grid-independent backgrounds.
+# Build the face-on catalog on its own reference frequency grid.
+catalog = ReferenceIntensityCatalog(
+    5.0:1.0:200.0,
+    IMRPhenomXAS(; minimum_frequency = 5.0, reference_frequency = 50.0),
+    (; source_frame_mass_1 = [1.8, 2.3], source_frame_mass_2 = [1.2, 1.8]);
+    proposal_log_prob = zeros(2),
+    reference_redshift = redshifts.minimum_redshift,
+    cosmology = FlatLCDM(Λ₀.H0, Λ₀.Ωm),
+)
+cbc = CompactBinaryBackground(catalog; merger_rate, redshifts..., num_redshift_nodes = 8)
+
 inspiral = InspiralBackground(
-    (z, Λ) -> Λ.R₀;
-    minimum_redshift = 0.05,
-    maximum_redshift = 1.0,
+    merger_rate;
+    redshifts...,
     minimum_component_mass = 1.0,
     maximum_component_mass = 2.5,
     redshift_quadrature_order = 8,
 )
-# Compare spectra on the measurement's frequency grid:
-S_inspiral = spectral_density(inspiral, frequencies, (; H0 = 67.66, Ωm = 0.3096, R₀ = 30.0))
 
-# 3. Bind network, frequency grid, and mask into a CrossCorrelationModel.
+# Simulate one detector-noise realization and round-trip it through HDF5.
 network = Network([:H1, :L1, :V1])
-mask = [true true false true true;
-        true true true  true true;
-        true false true true true]
-correlation = CrossCorrelationModel(
-    inspiral, network, frequencies;
-    observation_time = 1.0,
-    mask,
-    shot_noise = ShotNoise.None(),
+observation_time = 1.0
+grid = frequency_grid(20, 100, 5)
+mock = simulate_cross_correlation(
+    Xoshiro(42), spectral_density(cbc, grid, Λ₀), network, grid;
+    observation_time,
+    simulate_detector_noise = true,
 )
+measurement = mktempdir() do directory
+    path = joinpath(directory, "measurement.h5")
+    write(path, mock)
+    read(path, CrossCorrelationMeasurement)
+end
 
-# 4. Score the masked (P, F) matrix and construct a conditioned Turing model.
-ℒ = likelihood(correlation, X)
-logL = loglikelihood(ℒ, (; H0 = 67.66, Ωm = 0.3096, R₀ = 30.0))
+frequencies = measurement.frequencies
+X = measurement.cross_correlation_estimator
+backgrounds = (; cbc, inspiral)
+spectra = map(bg -> spectral_density(bg, frequencies, Λ₀), backgrounds)
 
+# Exclude bins below 40 Hz for the H1–L1 pair only.
+mask = [pair != (:H1, :L1) || f >= 40.0 for pair in detector_pairs(network), f in frequencies]
+likelihoods = map(backgrounds) do background
+    correlation = CrossCorrelationModel(background, network, frequencies; observation_time, mask)
+    likelihood(correlation, X)
+end
+logL = map(ℒ -> loglikelihood(ℒ, Λ₀), likelihoods)
+
+# Condition the CBC model on Ωm and R₀ and evaluate it at one H0 value.
 @model function prior()
     H0 ~ Uniform(40.0, 100.0)
     Ωm ~ Uniform(0.1, 0.5)
@@ -108,7 +137,8 @@ logL = loglikelihood(ℒ, (; H0 = 67.66, Ωm = 0.3096, R₀ = 30.0))
     return (; H0, Ωm, R₀)
 end
 
-tm = gwbackground_turing_model(ℒ, prior()) | (; Ωm = 0.3096, R₀ = 30.0)
+tm = gwbackground_turing_model(likelihoods.cbc, prior()) | (; Λ₀.Ωm, Λ₀.R₀)
+log_joint = Turing.logjoint(tm, (; Λ₀.H0))
 ```
 
 ## API migration table
@@ -118,9 +148,14 @@ The table below maps removed transitional APIs to the current API. External call
 | Removed API | Current API | Notes |
 |:--|:--|:--|
 | `ReferenceCatalog` | [`ReferenceIntensityCatalog`](@ref) | Stores face-on intensities on a reference frequency grid. |
-| `CatalogModel(ref; frequencies, ...)` | [`CompactBinaryBackground`](@ref)`(ref; ...)` | Frequency-grid independent; `UniformWeights()` no longer takes `cache_second_moment`. |
-| `spectral_density(bg, Λ)` | [`spectral_density`](@ref)`(bg, frequencies, Λ)` | One-arg/two-arg `spectral_density(bg, frequencies)` returns a callable `Λ -> ...`. |
+| `AbstractBackgroundModel` | [`AbstractBackground`](@ref) | Implement `spectral_density(bg, frequencies, Λ)` for a custom background. |
+| `CatalogModel(ref; frequencies, ...)` | [`CompactBinaryBackground`](@ref)`(ref; ...)` | Supply the observed grid when evaluating or binding the background. Replace `UniformWeights(; cache_second_moment = ...)` with `UniformWeights()`. |
+| `spectral_density(bg, Λ)` | [`spectral_density`](@ref)`(bg, frequencies, Λ)` | Two-arg `spectral_density(bg, frequencies)` returns a callable `Λ -> ...`. |
 | `background_moments(bg, Λ)` | [`background_moments`](@ref)`(bg, frequencies, Λ)` | Two-arg `background_moments(bg, frequencies)` returns a callable `Λ -> ...`. |
+| `BackgroundDraw` | [`CrossCorrelationMeasurement`](@ref) | The Julia `cross_correlation_estimator` field corresponds to the HDF5 v2 dataset `pair_spectral_density`. |
+| `simulate_background(...)` | [`simulate_cross_correlation`](@ref)`(...)` | Returns a full-grid measurement. |
+| `cross_correlation_estimator(X, net, freqs)` | [`network_spectral_density_estimator`](@ref)`(X, net, freqs)` | Combines detector pairs into a single spectrum. |
+| `pair_cross_power_std(net, freqs; ...)` | [`cross_correlation_standard_deviation`](@ref)`(net, freqs; ...)` | Returns detector-only standard deviations in `(P, F)` order. |
 | `DetectorNoise(net, freqs; ...)` | [`CrossCorrelationModel`](@ref)`(bg, net, freqs; shot_noise = ShotNoise.None(), ...)` | Binds background, network, frequencies, mask, and shot-noise strategy. |
 | `DetectorAndShotNoise(net, freqs, sky; ...)` | [`CrossCorrelationModel`](@ref)`(bg, net, freqs; sky, shot_noise = ShotNoise.Full(), ...)` | Pass `ShotNoise.Fixed(Λ₀)` or `ShotNoise.Projected(Λ₀; rank)` directly. |
 | `ShotNoise.Fixed(model, Λ₀)` | `ShotNoise.Fixed(Λ₀)` | Model is already bound by `CrossCorrelationModel`. |
