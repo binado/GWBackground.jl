@@ -16,8 +16,10 @@ using GWBackground:
     cross_correlation_standard_deviation,
     pairwise_overlap_reduction_function,
     select_network,
-    simulate_cross_correlation,
+    simulation,
     stokes_overlap_reduction_functions
+using GWBackground: CrossCorrelationEstimator, FixedSpectrumInjection
+using GWDistributions: year_to_second
 using NPZ
 using Random: Xoshiro
 using Test
@@ -190,8 +192,9 @@ end
     @test_throws ArgumentError cross_correlation_standard_deviation(Network([:H1]), f; observation_time = 1.0)
 
     spectrum = [1.0e-48, 4.0e-49, 1.0e-49]
-    measurement = simulate_cross_correlation(
-        spectrum, network, f; observation_time = 1.0, simulate_detector_noise = false
+    one_year = (; num_segments = 1, segment_duration = year_to_second(1.0))
+    measurement = rand(
+        simulation(CrossCorrelationEstimator(network, f; one_year...), FixedSpectrumInjection(spectrum))
     )
     @test network_spectral_density_estimator(
         measurement.cross_correlation_estimator, network, f
@@ -212,8 +215,8 @@ end
     )
     three_det = Network([:A, :B, :H1], [d1, d2, pair[:H1].detector], [psd_curve, psd_curve, psd_curve])
     @test overlap_reduction_function(d1, d2, f) ≈ zeros(length(f)) atol = 1.0e-12
-    orth_measurement = simulate_cross_correlation(
-        spectrum, three_det, f; observation_time = 1.0, simulate_detector_noise = false
+    orth_measurement = rand(
+        simulation(CrossCorrelationEstimator(three_det, f; one_year...), FixedSpectrumInjection(spectrum))
     )
     @test orth_measurement.cross_correlation_estimator[1, :] ≈ zeros(length(f)) atol = 1.0e-60
     @test network_spectral_density_estimator(
@@ -224,10 +227,11 @@ end
 @testset "network spectrum with partial detector noise coverage" begin
     network = Network([:H1, :L1, :V1])
     frequencies = [2.0, 6.0, 10.0]
-    measurement = simulate_cross_correlation(
-        Xoshiro(43), fill(1.0e-48, length(frequencies)), network, frequencies;
-        observation_time = 1.0, simulate_detector_noise = true
+    estimator = CrossCorrelationEstimator(
+        network, frequencies; num_segments = 1, segment_duration = year_to_second(1.0)
     )
+    injection = FixedSpectrumInjection(fill(1.0e-48, length(frequencies)))
+    measurement = rand(Xoshiro(43), simulation(estimator, injection; detector_noise = true))
     X = measurement.cross_correlation_estimator
     @test all(isinf, X[:, 1])
     @test isfinite(X[1, 2]) && all(isinf, X[2:3, 2])
