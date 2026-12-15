@@ -4,13 +4,15 @@ Kernels, Gaussian likelihoods, and Turing extension: cosmology-agnostic physics,
 
 - Production spectrum: `CompactBinaryBackground` over a face-on `ReferenceIntensityCatalog` (`src/catalog/reference.jl`). Its `weighting` is `UniformWeights()` or `Reweighting(log_prob)`.
 - Spectral models subtype `AbstractBackground` and implement `spectral_density(model, frequencies, Λ)`. `merger_rate(z, Λ)` returns a scalar. `background_moments(model, frequencies, Λ)` evaluates a model once into `BackgroundMoments`.
-- `CrossCorrelationModel` binds a background to a `Network`, frequency grid, `observation_time`, `mask`, and `ShotNoise` strategy (see `src/cross_correlation.jl` and `src/shot_noise.jl`). `likelihood(correlation, X)` binds a `(P, F)` data matrix (see `src/likelihood.jl` and `src/compressed_likelihood.jl`).
+- `CrossCorrelationEstimator` (`src/estimator.jl`) holds the `Network`, frequency grid and segmentation (`num_segments`, `segment_duration` in seconds); its derived `observation_time` is in Julian years. Simulation and inference share it.
+- `simulation(estimator, injection; detector_noise)` binds a `CBCBackgroundInjection` or `FixedSpectrumInjection` (`src/simulation.jl`); `rand(rng, experiment)` draws a full `CrossCorrelationMeasurement`.
+- `distribution(estimator, background; mask, shot_noise, sky)` prepares a callable Gaussian family (`src/cross_correlation.jl`, `src/shot_noise.jl`); `family(Λ)` is the Gaussian law of the counted pair-major vector. `likelihood(family, measurement)` or `likelihood(family, X)` binds data (see `src/likelihood.jl` and `src/compressed_likelihood.jl`).
 - `ForwardDiff` is a `[weakdeps]` package extension (`ext/GWBackgroundForwardDiffExt.jl`) providing the `ForwardDiff.Dual` BLAS-packed `_contract_intensity` overload.
 - Background HDF5 I/O (`write(path, measurement::CrossCorrelationMeasurement)`, `read(path, CrossCorrelationMeasurement)`) is declared in `src/io.jl` and implemented by the `HDF5` package extension (`ext/GWBackgroundHDF5Ext.jl`).
 - Detector code: `src/detector/`. Geometry is `GWDetectors.Detector` and noise curves are `GWNoise.TabulatedPSD` (GravitationalWaves.jl); a `Network` pairs them under unique names. Use their APIs; do not copy detector tables or noise curves into this repo.
 - Cosmology comes from BackgroundCosmology.jl and distributions from GWDistributions (GravitationalWaves.jl); both are declared in `Project.toml`. Use their APIs; do not copy them into this repo.
 - Waveforms for new catalogs come from `FrequencyDomainWaveforms` in GravitationalWaves.jl, not a local generator.
-- Network-accepting functions take `(network, frequencies)` in that order. Observation time is `observation_time` in Julian years.
+- Network-accepting functions take `(network, frequencies)` in that order. Observation time is `observation_time` in Julian years; segment durations are in seconds.
 
 ## Testing
 

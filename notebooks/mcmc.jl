@@ -27,7 +27,7 @@ md"""
 ## Catalog model
 
 The spectrum is a `CompactBinaryBackground` built from a face-on `ReferenceIntensityCatalog` and scored by
-`gwbackground_turing_model` via a `CrossCorrelationModel` (using `ShotNoise.None()`). The catalog is face-on, so the model applies the `2/5` inclination average itself and there is no average mode to choose.
+`gwbackground_turing_model` via a Gaussian family from `distribution(estimator, model; shot_noise = ShotNoise.None())`. The `CrossCorrelationEstimator` holds the network, frequency grid and exposure. The catalog is face-on, so the model applies the `2/5` inclination average itself and there is no average mode to choose.
 
 Hyperparameter *names* are declared by the prior `@model` in the sampling cell, whose `~` sites fix the variable creation order. Fixing a hyperparameter is Turing conditioning (`model | fixed`), so the chain carries exactly the sampled variables.
 """
@@ -80,7 +80,7 @@ begin
     source_mass_range = (low = 1.0, high = 2.5) # uniform ordered pair, solar masses
     reference_redshift = 0.05
     maximum_redshift = 4.0
-    observation_time = 1.0
+    observation_time = 1.0 # Julian years, analysed as one effective segment
 
     output_dir = joinpath(_repo_root, "chains")
     output_prefix = "chains"
@@ -151,10 +151,12 @@ begin
         minimum_redshift = reference_redshift,
         maximum_redshift
     )
-    correlation = CrossCorrelationModel(
-        model, network, frequencies; observation_time, shot_noise = ShotNoise.None()
+    estimator = CrossCorrelationEstimator(
+        network, frequencies;
+        num_segments = 1, segment_duration = year_to_second(observation_time)
     )
-    signal = expected_cross_correlation(correlation, fiducials)
+    family = distribution(estimator, model; shot_noise = ShotNoise.None())
+    signal = expected_cross_correlation(family, fiducials)
     eff_psd = effective_psd(network, frequencies)
     @info "reference catalog built" n_frequency_bins = length(frequencies) n_sources = size(
         reference.intensity, 2
@@ -211,7 +213,7 @@ function plot_fiducial_omega_gw(model, fiducials, frequencies, eff_psd, observat
 end
 
 # ╔═╡ 5f9a8b7c-0e1d-4a2f-3b6c-7d8e9f0a1b2c
-plot_fiducial_omega_gw(model, fiducials, frequencies, eff_psd, observation_time)
+plot_fiducial_omega_gw(model, fiducials, frequencies, eff_psd, estimator.observation_time)
 
 # ╔═╡ ccf43d43-7f31-41e9-85db-12842561973c
 md"""
@@ -236,7 +238,7 @@ begin
     end
     prior_model = catalog_prior(hyperprior)
     fixed = Base.structdiff(fiducials, sampled_prior)
-    ℒ = likelihood(correlation, signal)
+    ℒ = likelihood(family, signal)
     turing_model = gwbackground_turing_model(ℒ, prior_model) | fixed
     nuts = Turing.NUTS(
         sampler.nadapts,
@@ -324,10 +326,11 @@ begin
     using BackgroundCosmology: FlatLCDM
     using GWBackground:
         CompactBinaryBackground,
-        CrossCorrelationModel,
+        CrossCorrelationEstimator,
         Network,
         ReferenceIntensityCatalog,
         ShotNoise,
+        distribution,
         effective_psd,
         expected_cross_correlation,
         gwbackground_turing_model,
@@ -335,6 +338,7 @@ begin
         spectral_density,
         Ωgw
     using GWPopulations: coba, OrderedUniformSourceMassPair
+    using GWDistributions: year_to_second
     using Distributions: Uniform
     using InferenceObjects: InferenceObjects
     # `to_netcdf` lives in InferenceObjects' NCDatasets extension, which only

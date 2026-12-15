@@ -7,7 +7,7 @@ CurrentModule = GWBackground
 ## Physical units and normalization
 
 - `frequencies` are in Hz. The Gaussian likelihood uses uniformly spaced bins.
-- `observation_time` is in Julian years and is converted internally to seconds.
+- A [`CrossCorrelationEstimator`](@ref) fixes the [`Network`](@ref), the frequency grid and the segmentation: `num_segments` segments of `segment_duration` seconds. Its derived field `observation_time` is the total exposure `num_segments * segment_duration` in Julian years; there is no independent time override.
 - `total_merger_rate(bg, Λ)` returns the observer-frame merger rate in Hz ($\mathrm{s}^{-1}$).
 
 A [`CrossCorrelationMeasurement`](@ref) stores the segment-averaged pair statistic $X_{ab}(f)$ in Hz$^{-1}$. Where the overlap reduction function is nonzero, it relates to the draft's overlap-normalized estimator by
@@ -26,6 +26,36 @@ where $S_h(f \mid \Lambda)$ is the one-sided strain spectral density returned by
 
 At an overlap zero, $X_{ab}(f)$ is still defined and can fluctuate around its zero mean. Dividing by $\Gamma_{ab}(f)$ would be undefined there. The likelihood works directly with $X$ and its covariance, so these bins remain eligible for analysis.
 
+## One estimator for simulation and inference
+
+The same [`CrossCorrelationEstimator`](@ref) is bound to an injection with [`simulation`](@ref) and to a population background with [`distribution`](@ref), so simulated data and the fitted model share one observing configuration:
+
+```julia
+estimator = CrossCorrelationEstimator(
+    Network([:L1, :H1]), 20.0:1.0:512.0;
+    num_segments = 100, segment_duration = 4.0,
+)
+
+# Simulation: draw full measurements.
+injection = CBCBackgroundInjection(sources, generator; observer_rate_hz)
+experiment = simulation(estimator, injection; detector_noise = true)
+measurement = rand(rng, experiment)
+
+# Inference: a callable Gaussian family of the counted vector.
+family = distribution(estimator, background; shot_noise = ShotNoise.Full(), sky)
+ℒ = likelihood(family, measurement)
+loglikelihood(ℒ, Λ)
+```
+
+A draw from a simulation and a draw from a family are different objects:
+
+- `rand(rng, experiment)` returns a full [`CrossCorrelationMeasurement`](@ref): its own frequencies, the `(P, F)` estimator matrix over every pair and frequency, and one Poisson count per estimator segment. Every call is a new independent realization. [`FixedSpectrumInjection`](@ref)`(Sₕ)` injects a fixed strain spectrum on the estimator grid instead of drawing events; its segment counts are metadata only.
+- `family(Λ)` is the multivariate Gaussian law of the length-`N` **counted vector** (pair-major counted entries, see below) at hyperparameters `Λ`, so `rand(rng, family(Λ))` returns a vector, not a measurement. The family always includes detector variance, even when it fits a noise-free injection.
+
+[`likelihood`](@ref)`(family, measurement)` checks that the measurement lies on exactly the estimator grid and binds its matrix; `likelihood(family, X)` binds a `(P, F)` matrix directly. Segment counts are metadata and do not enter the likelihood. Neither form can check detector identities or exposure, so external matrices must already follow the estimator's [`detector_pairs`](@ref) order.
+
+For analyses specified by a total observing time only, use one effective segment, for example `num_segments = 1, segment_duration = year_to_second(1.0)` (`year_to_second` from GWDistributions) for one Julian year.
+
 ## Frequency-grid-independent backgrounds and callables
 
 Background models such as [`CompactBinaryBackground`](@ref) and [`InspiralBackground`](@ref) are constructed without an observed frequency grid. Evaluate them on a supported frequency grid (in Hz), or bind the grid once to obtain a reusable callable `Λ -> ...`:
@@ -35,45 +65,46 @@ S_h = spectral_density(bg, frequencies, Λ)   # direct evaluation
 f_S = spectral_density(bg, frequencies)       # reusable callable: f_S(Λ)
 ```
 
-The same factory/callable pattern applies to [`CrossCorrelationModel`](@ref) methods:
+The same factory/callable pattern applies to a Gaussian family from [`distribution`](@ref):
 
-- `expected_cross_correlation(correlation)` returns `Λ -> expected_cross_correlation(correlation, Λ)` (a `P × F` matrix).
-- `covariance(correlation)` returns `Λ -> covariance(correlation, Λ)` (an `N × N` symmetric matrix in pair-major counted order).
+- `expected_cross_correlation(family)` returns `Λ -> expected_cross_correlation(family, Λ)` (a `P × F` matrix).
+- `covariance(family)` returns `Λ -> covariance(family, Λ)` (an `N × N` symmetric matrix in pair-major counted order).
 
 ## Pair-major counted mask ordering
 
-[`CrossCorrelationModel`](@ref) binds a background, [`Network`](@ref), `frequencies`, `observation_time`, optional `mask`, `shot_noise` strategy, and optional `sky::SkySample`:
+[`distribution`](@ref)`(estimator, background; mask = nothing, shot_noise = ShotNoise.None(), sky = nothing)` prepares the family once from the estimator's network, grid and exposure, an optional `mask`, a `shot_noise` strategy, and an optional `sky::SkySample`:
 
 - `mask` may be `nothing`, a `Bool` vector of length `F`, or a `Bool` matrix of size `(P, F)` in [`detector_pairs`](@ref) order.
 - Counted entries are those kept by `mask` that also have finite detector noise. The noise in each counted bin must be positive.
-- [`analysis_mask`](@ref)`(correlation)` returns the resulting `(P, F)` `BitMatrix`.
-- [`cross_correlation_vector`](@ref)`(correlation, X)` flattens a `(P, F)` matrix `X` into a length-`N` vector in **pair-major order** (pair outermost, frequency innermost) over the counted entries.
+- [`analysis_mask`](@ref)`(family)` returns the resulting `(P, F)` `BitMatrix`.
+- [`cross_correlation_vector`](@ref)`(family, X)` flattens a `(P, F)` matrix `X` into a length-`N` vector in **pair-major order** (pair outermost, frequency innermost) over the counted entries.
 
 ## Shot-noise variants and likelihoods
 
 The default `ShotNoise.None()` uses detector noise alone. `ShotNoise.Full()` is the reference for proposal-dependent shot covariance. `ShotNoise.Fixed(Λ₀)` and `ShotNoise.Projected(Λ₀; rank = 40)` approximate it. All three require a `SkySample` and a [`CompactBinaryBackground`](@ref). The projected variant also requires `UniformWeights()`.
 
-Bind a `(P, F)` cross-correlation matrix `X` to `correlation` with [`likelihood`](@ref)`(correlation, X)`, and score proposals with `loglikelihood(ℒ, Λ)`. See [Noise models and shot-noise variants](noise-models.md) for the mathematical details and automatic QR compression.
+Bind a measurement or a `(P, F)` cross-correlation matrix `X` to `family` with [`likelihood`](@ref)`(family, measurement)` or `likelihood(family, X)`, and score proposals with `loglikelihood(ℒ, Λ)`. See [Noise models and shot-noise variants](noise-models.md) for the mathematical details and automatic QR compression.
 
-For predictive workflows or diagnostics, sample directly from `distribution(correlation, Λ)` (length-`N` counted vector) or simulate full `(P, F)` segmented data with [`simulate_cross_correlation`](@ref).
+For predictive workflows or diagnostics, sample a length-`N` counted vector from `family(Λ)`, or draw a full measurement with `rand(rng, simulation(estimator, injection))` on the same estimator.
 
 ## Turing inference and site behavior
 
 [`gwbackground_turing_model`](@ref)`(ℒ, prior_model)` constructs a Turing `@model` from a bound likelihood `ℒ` and a `prior_model` returning a hyperparameter `NamedTuple` `Λ`:
 
-- The normalized log likelihood is accumulated directly via `Turing.@addlogprob!`; there is **no** explicit `data ~ ...` observed site. Use `distribution(correlation, Λ)` or [`simulate_cross_correlation`](@ref) for posterior predictive draws.
+- The normalized log likelihood is accumulated directly via `Turing.@addlogprob!`; there is **no** explicit `data ~ ...` observed site. Use `family(Λ)` for counted-vector draws or `rand(rng, experiment)` from a [`simulation`](@ref) for full measurements in posterior predictive workflows.
 - For [`CompactBinaryBackground`](@ref), evaluations record the derived sites `total_merger_rate` (observer-frame Hz) and `importance_relative_ess`.
 - Pin nuisance parameters with standard Turing conditioning (`tm | (; R₀ = 30.0)`).
 
 ## End-to-end workflow
 
-This example compares spectra and likelihood scores for a small waveform catalog and an analytic inspiral background at fixed hyperparameters. Run it with `julia --project=GWBackground/test` from the instantiated workspace. It writes and reads a mock format-version-2 HDF5 file on a uniform grid. For an existing measurement, read it with `read(path, CrossCorrelationMeasurement)` and supply the detector network and observation time used to obtain it. Its rows follow [`detector_pairs`](@ref) order.
+This example compares spectra and likelihood scores for a small waveform catalog and an analytic inspiral background at fixed hyperparameters. Run it with `julia --project=GWBackground/test` from the instantiated workspace. It writes and reads a mock format-version-2 HDF5 file on a uniform grid. For an existing measurement, read it with `read(path, CrossCorrelationMeasurement)` and build a [`CrossCorrelationEstimator`](@ref) with the detector network, grid and segmentation used to obtain it; the file records neither detector names nor segment duration. Its rows follow [`detector_pairs`](@ref) order.
 
 ```julia
 using BackgroundCosmology: FlatLCDM
 using Distributions: Uniform
 using FrequencyDomainWaveforms: IMRPhenomXAS
 using GWBackground
+using GWDistributions: year_to_second
 using HDF5
 using Random: Xoshiro
 using Turing
@@ -101,31 +132,30 @@ inspiral = InspiralBackground(
     redshift_quadrature_order = 8,
 )
 
-# Simulate one detector-noise realization and round-trip it through HDF5.
+# One year of observation analysed as one effective segment.
 network = Network([:H1, :L1, :V1])
-observation_time = 1.0
 grid = frequency_grid(20, 100, 5)
-mock = simulate_cross_correlation(
-    Xoshiro(42), spectral_density(cbc, grid, Λ₀), network, grid;
-    observation_time,
-    simulate_detector_noise = true,
+estimator = CrossCorrelationEstimator(
+    network, grid; num_segments = 1, segment_duration = year_to_second(1.0)
 )
+
+# Simulate one detector-noise realization and round-trip it through HDF5.
+injection = FixedSpectrumInjection(spectral_density(cbc, grid, Λ₀))
+mock = rand(Xoshiro(42), simulation(estimator, injection; detector_noise = true))
 measurement = mktempdir() do directory
     path = joinpath(directory, "measurement.h5")
     write(path, mock)
     read(path, CrossCorrelationMeasurement)
 end
 
-frequencies = measurement.frequencies
-X = measurement.cross_correlation_estimator
 backgrounds = (; cbc, inspiral)
-spectra = map(bg -> spectral_density(bg, frequencies, Λ₀), backgrounds)
+spectra = map(bg -> spectral_density(bg, grid, Λ₀), backgrounds)
 
 # Exclude bins below 40 Hz for the H1–L1 pair only.
-mask = [pair != (:H1, :L1) || f >= 40.0 for pair in detector_pairs(network), f in frequencies]
+mask = [pair != (:H1, :L1) || f >= 40.0 for pair in detector_pairs(network), f in grid]
 likelihoods = map(backgrounds) do background
-    correlation = CrossCorrelationModel(background, network, frequencies; observation_time, mask)
-    likelihood(correlation, X)
+    family = distribution(estimator, background; mask)
+    likelihood(family, measurement)
 end
 logL = map(ℒ -> loglikelihood(ℒ, Λ₀), likelihoods)
 
@@ -153,15 +183,18 @@ The table below maps removed transitional APIs to the current API. External call
 | `spectral_density(bg, Λ)` | [`spectral_density`](@ref)`(bg, frequencies, Λ)` | Two-arg `spectral_density(bg, frequencies)` returns a callable `Λ -> ...`. |
 | `background_moments(bg, Λ)` | [`background_moments`](@ref)`(bg, frequencies, Λ)` | Two-arg `background_moments(bg, frequencies)` returns a callable `Λ -> ...`. |
 | `BackgroundDraw` | [`CrossCorrelationMeasurement`](@ref) | The Julia `cross_correlation_estimator` field corresponds to the HDF5 v2 dataset `pair_spectral_density`. |
-| `simulate_background(...)` | [`simulate_cross_correlation`](@ref)`(...)` | Returns a full-grid measurement. |
+| `simulate_background(...)` | `rand(rng, `[`simulation`](@ref)`(estimator, injection; detector_noise))` | Bind a [`CBCBackgroundInjection`](@ref) or [`FixedSpectrumInjection`](@ref) to a [`CrossCorrelationEstimator`](@ref); each draw is a full-grid measurement. |
 | `cross_correlation_estimator(X, net, freqs)` | [`network_spectral_density_estimator`](@ref)`(X, net, freqs)` | Combines detector pairs into a single spectrum. |
 | `pair_cross_power_std(net, freqs; ...)` | [`cross_correlation_standard_deviation`](@ref)`(net, freqs; ...)` | Returns detector-only standard deviations in `(P, F)` order. |
-| `DetectorNoise(net, freqs; ...)` | [`CrossCorrelationModel`](@ref)`(bg, net, freqs; shot_noise = ShotNoise.None(), ...)` | Binds background, network, frequencies, mask, and shot-noise strategy. |
-| `DetectorAndShotNoise(net, freqs, sky; ...)` | [`CrossCorrelationModel`](@ref)`(bg, net, freqs; sky, shot_noise = ShotNoise.Full(), ...)` | Pass `ShotNoise.Fixed(Λ₀)` or `ShotNoise.Projected(Λ₀; rank)` directly. |
-| `ShotNoise.Fixed(model, Λ₀)` | `ShotNoise.Fixed(Λ₀)` | Model is already bound by `CrossCorrelationModel`. |
-| `ShotNoise.Projected(model, Λ₀; rank)` | `ShotNoise.Projected(Λ₀; rank)` | Model is already bound by `CrossCorrelationModel`. |
-| `fix_shot_noise(obs, bg, Λ₀)` | `ShotNoise.Fixed(Λ₀)` in `CrossCorrelationModel` | Precompute fixed shot covariance at construction time. |
-| `observation_vector(obs, X)` | [`cross_correlation_vector`](@ref)`(correlation, X)` | Extracts counted `(P, F)` entries in pair-major order. |
-| `mean_cross_power(obs, m)` | [`expected_cross_correlation`](@ref)`(correlation, Λ)` | Returns the `(P, F)` matrix; `cross_correlation_vector` extracts counted entries. |
-| `covariance(obs, m)` / `distribution(obs, m)` | [`covariance`](@ref)`(correlation, Λ)` / [`distribution`](@ref)`(correlation, Λ)` | Parameterized directly by `Λ` rather than `BackgroundMoments`. |
-| `gwbackground_turing_model(bg, obs, data, prior)` | `ℒ = likelihood(correlation, X); gwbackground_turing_model(ℒ, prior)` | `likelihood` binds the `(P, F)` matrix `X` once; no explicit `data` site in Turing. |
+| `DetectorNoise(net, freqs; ...)` | [`distribution`](@ref)`(estimator, bg; shot_noise = ShotNoise.None(), ...)` | `estimator = CrossCorrelationEstimator(net, freqs; num_segments, segment_duration)` supplies network, grid and exposure; the family binds background, mask, and shot-noise strategy. |
+| `DetectorAndShotNoise(net, freqs, sky; ...)` | [`distribution`](@ref)`(estimator, bg; sky, shot_noise = ShotNoise.Full(), ...)` | Pass `ShotNoise.Fixed(Λ₀)` or `ShotNoise.Projected(Λ₀; rank)` directly. |
+| `ShotNoise.Fixed(model, Λ₀)` | `ShotNoise.Fixed(Λ₀)` | The background is already bound by `distribution`. |
+| `ShotNoise.Projected(model, Λ₀; rank)` | `ShotNoise.Projected(Λ₀; rank)` | The background is already bound by `distribution`. |
+| `fix_shot_noise(obs, bg, Λ₀)` | `ShotNoise.Fixed(Λ₀)` in `distribution` | Precompute fixed shot covariance when preparing the family. |
+| `observation_vector(obs, X)` | [`cross_correlation_vector`](@ref)`(family, X)` | Extracts counted `(P, F)` entries in pair-major order. |
+| `mean_cross_power(obs, m)` | [`expected_cross_correlation`](@ref)`(family, Λ)` | Returns the `(P, F)` matrix; `cross_correlation_vector` extracts counted entries. |
+| `covariance(obs, m)` / `distribution(obs, m)` | [`covariance`](@ref)`(family, Λ)` / `family(Λ)` | Parameterized directly by `Λ` rather than `BackgroundMoments`; `family(Λ)` is the Gaussian law of the counted vector. |
+| `CrossCorrelationModel(bg, net, freqs; observation_time, ...)` | [`distribution`](@ref)`(`[`CrossCorrelationEstimator`](@ref)`(net, freqs; num_segments, segment_duration), bg; ...)` | Exposure comes from the estimator's segmentation. For a total-time-only analysis use one effective segment of `year_to_second(observation_time)` seconds. |
+| `distribution(correlation, Λ)` | `family(Λ)` | Call the family returned by `distribution(estimator, bg; ...)`. |
+| `simulate_cross_correlation(rng, ...; simulate_detector_noise)` | `rand(rng, `[`simulation`](@ref)`(estimator, injection; detector_noise))` | CBC pools become [`CBCBackgroundInjection`](@ref)`(sources, generator; observer_rate_hz)`; strain spectra become [`FixedSpectrumInjection`](@ref)`(Sₕ)`. |
+| `gwbackground_turing_model(bg, obs, data, prior)` | `ℒ = likelihood(family, measurement); gwbackground_turing_model(ℒ, prior)` | `likelihood` binds a measurement or `(P, F)` matrix `X` once; no explicit `data` site in Turing. |

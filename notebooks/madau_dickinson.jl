@@ -11,8 +11,10 @@ md"""
 In this notebook, we infer the peak redshift and rise and decline slopes $(z_{\mathrm{peak}}, \gamma, \kappa)$ of the Madau–Dickinson merger-rate history from the astrophysical gravitational-wave background of binary neutron stars using Turing NUTS. Because many parameter combinations produce nearly the same background amplitude, the posterior follows a thin curved ridge through parameter space.
 
 The mock observation and the face-on reference catalog share the same COBA
-population and tidal waveform approximant. Set `observation.simulate` in the
-configuration cell to switch between a segmented mock and the fiducial mean.
+population and tidal waveform approximant. One `CrossCorrelationEstimator` fixes the
+network, frequency grid, segmentation and exposure for both the simulated data and the
+fit. Set `observation.simulate` in the configuration cell to switch between a segmented
+mock and the fiducial mean.
 """
 
 # ╔═╡ 1a2b3c4d-0002-4a00-8000-000000000002
@@ -48,24 +50,26 @@ begin
     using GWBackground
     using BackgroundCosmology: FlatLCDM
     using GWBackground:
+        CBCBackgroundInjection,
         CompactBinaryBackground,
-        CrossCorrelationModel,
+        CrossCorrelationEstimator,
         Network,
         ReferenceIntensityCatalog,
         ShotNoise,
         SkySample,
         UniformWeights,
+        distribution,
         effective_psd,
         expected_cross_correlation,
         frequency_bin_width,
         gwbackground_turing_model,
         likelihood,
-        simulate_cross_correlation,
+        simulation,
         spectral_density,
         spectral_snr,
         Ωgw
     using GWPopulations: coba, draw_event_pool, OrderedUniformSourceMassPair
-    using GWDistributions: RedshiftDistribution, madau_dickinson_rate, second_to_year
+    using GWDistributions: RedshiftDistribution, madau_dickinson_rate, year_to_second
 
     BLAS.set_num_threads(1)
 end
@@ -104,8 +108,6 @@ begin
         segment_duration = 2048.0,  # seconds
         detector_noise = true,
     )
-    observation_time = observation.simulate ?
-        second_to_year(observation.num_segments * observation.segment_duration) : 1.0
     source_mass_range = (low = 1.0, high = 2.5) # solar masses
     num_sources = 16_384
     catalog_sampler = QuasiMonteCarlo.SobolSample(;
@@ -115,6 +117,20 @@ begin
     reference_frequency = 20.0
     # Start strictly above C1's tabulated PSD lower bound (5.000000000000001 Hz).
     frequencies = range(6.0, 1024.0; step = 4.0)
+
+    # One estimator defines the network, grid and exposure for both simulation and fit.
+    # The fiducial-mean branch keeps a one-year exposure as one effective segment.
+    estimator = if observation.simulate
+        CrossCorrelationEstimator(
+            network, frequencies;
+            num_segments = observation.num_segments,
+            segment_duration = observation.segment_duration,
+        )
+    else
+        CrossCorrelationEstimator(
+            network, frequencies; num_segments = 1, segment_duration = year_to_second(1.0)
+        )
+    end
 
     reference_redshift = 1.0e-4
     minimum_redshift = 0.35
@@ -251,16 +267,15 @@ model = CompactBinaryBackground(
 
 # ╔═╡ 1a2b3c4d-0013-4a00-8000-000000000013
 begin
-    correlation = if likelihood_variant === :diagonal
-        CrossCorrelationModel(
-            model, network, frequencies; observation_time, shot_noise = ShotNoise.None()
-        )
+    # `family(Λ)` is the Gaussian law of the counted pair-major vector; a simulation draw
+    # is a full `CrossCorrelationMeasurement` on the estimator grid. `likelihood` binds
+    # either the measurement or the fiducial `(P, F)` mean matrix.
+    family = if likelihood_variant === :diagonal
+        distribution(estimator, model; shot_noise = ShotNoise.None())
     elseif likelihood_variant === :dense
-        CrossCorrelationModel(
-            model,
-            network,
-            frequencies;
-            observation_time,
+        distribution(
+            estimator,
+            model;
             shot_noise = ShotNoise.Full(),
             sky = isotropic_sky(response_draws, response_seed),
         )
@@ -274,17 +289,17 @@ begin
             minimum_redshift, maximum_redshift,
         )
         pool = draw_event_pool(rng, _population, redshifts, observation.pool_size)
-        draw = simulate_cross_correlation(
-            rng, pool.sources, _generator, network, frequencies;
-            observer_rate_hz = pool.observer_rate_hz,
-            num_segments = observation.num_segments,
-            segment_duration = observation.segment_duration,
-            simulate_detector_noise = observation.detector_noise,
+        injection = CBCBackgroundInjection(
+            pool.sources, _generator; observer_rate_hz = pool.observer_rate_hz
         )
+        experiment = simulation(
+            estimator, injection; detector_noise = observation.detector_noise
+        )
+        draw = rand(rng, experiment)
         @info "simulated mock observation" events = sum(draw.segment_counts)
-        draw.cross_correlation_estimator
+        draw
     else
-        expected_cross_correlation(correlation, fiducials)
+        expected_cross_correlation(family, fiducials)
     end
 end
 
@@ -327,7 +342,7 @@ function plot_fiducial_omega_gw(model, fiducials, frequencies, eff_psd, observat
 end
 
 # ╔═╡ 1a2b3c4d-0017-4a00-8000-000000000017
-plot_fiducial_omega_gw(model, fiducials, frequencies, eff_psd, observation_time)
+plot_fiducial_omega_gw(model, fiducials, frequencies, eff_psd, estimator.observation_time)
 
 # ╔═╡ 1a2b3c4d-0018-4a00-8000-000000000018
 md"""
@@ -354,7 +369,7 @@ end
 begin
     _sampled_prior = NamedTuple{Tuple(sample_only)}(hyperprior)
     _fixed = Base.structdiff(fiducials, _sampled_prior)
-    ℒ = likelihood(correlation, signal)
+    ℒ = likelihood(family, signal)
     turing_model = gwbackground_turing_model(ℒ, md_prior(hyperprior)) | _fixed
     _nuts = Turing.NUTS(
         sampler.nadapts,

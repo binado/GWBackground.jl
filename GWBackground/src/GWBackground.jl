@@ -6,8 +6,9 @@ redshift grids, detector networks, spectral-density models, Gaussian likelihoods
 optional Turing inference.
 
 Production catalogs are [`ReferenceIntensityCatalog`](@ref)s built from `FrequencyDomainWaveforms`
-and scored through [`CompactBinaryBackground`](@ref). Inference state is a flat hyperparameter
-`NamedTuple`.
+and scored through [`CompactBinaryBackground`](@ref). A [`CrossCorrelationEstimator`](@ref)
+defines the observing setup shared by [`simulation`](@ref) and [`distribution`](@ref).
+Inference state is a flat hyperparameter `NamedTuple`.
 """
 module GWBackground
 
@@ -62,8 +63,10 @@ For catalog backgrounds ([`CompactBinaryBackground`](@ref)), evaluations record 
 sites `total_merger_rate` and `importance_relative_ess` when available.
 
 The normalized log likelihood is accumulated directly via `Turing.@addlogprob!` without an
-explicit `data ~ ...` observed site; predictive workflows should sample directly from
-`family(Λ)` for a family from [`distribution`](@ref).
+explicit `data ~ ...` observed site. For predictive workflows, sample the counted pair-major
+vector from `family(Λ)` for a family from [`distribution`](@ref), or draw a full
+[`CrossCorrelationMeasurement`](@ref) with `rand(rng, experiment)` from a
+[`simulation`](@ref) bound to the same [`CrossCorrelationEstimator`](@ref).
 
 Load `Turing` to activate this extension.
 """ function gwbackground_turing_model end
