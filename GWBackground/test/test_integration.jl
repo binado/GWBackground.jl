@@ -5,7 +5,7 @@ using GWBackground:
     GWBackground,
     CompactBinaryBackground,
     CrossCorrelationMeasurement,
-    CrossCorrelationModel,
+    CrossCorrelationEstimator,
     InspiralBackground,
     Network,
     ReferenceIntensityCatalog,
@@ -20,7 +20,15 @@ using GWBackground:
     spectral_density,
     total_merger_rate
 using HDF5: HDF5
+using GWDistributions: year_to_second
 using Test
+
+# One effective segment spanning `observation_time` Julian years.
+function _integration_estimator(network, frequencies, observation_time)
+    return CrossCorrelationEstimator(
+        network, frequencies; num_segments = 1, segment_duration = year_to_second(observation_time)
+    )
+end
 using Turing
 using Turing: DynamicPPL
 
@@ -79,11 +87,9 @@ using Turing: DynamicPPL
     ]
     tmp_h5 = tempname() * ".h5"
     try
-        template_corr = CrossCorrelationModel(
-            cbc, network, uniform_freqs;
-            observation_time = 1.0,
-            mask,
-            shot_noise = ShotNoise.None(),
+        template_corr = distribution(
+            _integration_estimator(network, uniform_freqs, 1.0), cbc;
+            mask, shot_noise = ShotNoise.None(),
         )
         X_expected = expected_cross_correlation(template_corr, Λ)
         write(tmp_h5, CrossCorrelationMeasurement(uniform_freqs, X_expected, [4, 4]))
@@ -94,11 +100,9 @@ using Turing: DynamicPPL
 
         for (label, bg) in (("CompactBinaryBackground", cbc), ("InspiralBackground", inspiral))
             @testset "$label masked likelihood and gradients" begin
-                corr = CrossCorrelationModel(
-                    bg, network, measurement.frequencies;
-                    observation_time = 1.0,
-                    mask,
-                    shot_noise = ShotNoise.None(),
+                corr = distribution(
+                    _integration_estimator(network, measurement.frequencies, 1.0), bg;
+                    mask, shot_noise = ShotNoise.None(),
                 )
                 ℒ = likelihood(corr, X)
                 ℒ_dir = _direct_likelihood(corr, X)
@@ -111,11 +115,9 @@ using Turing: DynamicPPL
         end
 
         # Construct and score a conditioned Turing model on the masked v2 measurement.
-        corr = CrossCorrelationModel(
-            cbc, network, measurement.frequencies;
-            observation_time = 1.0,
-            mask,
-            shot_noise = ShotNoise.None(),
+        corr = distribution(
+            _integration_estimator(network, measurement.frequencies, 1.0), cbc;
+            mask, shot_noise = ShotNoise.None(),
         )
         ℒ = likelihood(corr, X)
 
