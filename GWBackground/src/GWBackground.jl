@@ -90,7 +90,9 @@ export ReferenceIntensityCatalog,
     uniform_prior_mass_moments,
     CrossCorrelationMeasurement,
     project_background,
-    simulate_cross_correlation,
+    CBCBackgroundInjection,
+    FixedSpectrumInjection,
+    simulation,
     BACKGROUND_FORMAT_VERSION
 
 # Detector network. Detector geometry is GWDetectors.Detector and noise curves are
