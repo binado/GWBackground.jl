@@ -63,7 +63,7 @@ sites `total_merger_rate` and `importance_relative_ess` when available.
 
 The normalized log likelihood is accumulated directly via `Turing.@addlogprob!` without an
 explicit `data ~ ...` observed site; predictive workflows should sample directly from
-`distribution(correlation, Λ)` or [`simulate_cross_correlation`](@ref).
+`family(Λ)` for a family from [`distribution`](@ref).
 
 Load `Turing` to activate this extension.
 """ function gwbackground_turing_model end
@@ -147,8 +147,7 @@ export SPEED_OF_LIGHT,
     bin_widths
 
 # Gaussian likelihoods and Turing inference
-export CrossCorrelationModel,
-    ShotNoise,
+export ShotNoise,
     expected_cross_correlation,
     cross_correlation_vector,
     analysis_mask,

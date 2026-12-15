@@ -1,42 +1,55 @@
 abstract type _AbstractLikelihood end
 
 struct _DirectLikelihood{
-        C <: CrossCorrelationModel, V <: AbstractVector{Float64},
+        C <: _CrossCorrelationFamily, V <: AbstractVector{Float64},
     } <: _AbstractLikelihood
-    correlation::C
+    family::C
     data::V
 end
 
-function _counted_data(correlation::CrossCorrelationModel, X::AbstractMatrix{<:Real})
-    x = convert(Vector{Float64}, cross_correlation_vector(correlation, X))
+function _counted_data(family::_CrossCorrelationFamily, X::AbstractMatrix{<:Real})
+    x = convert(Vector{Float64}, cross_correlation_vector(family, X))
     all(isfinite, x) ||
         throw(ArgumentError("cross-correlation data must be finite on all counted entries"))
     return x
 end
 
-_direct_likelihood(correlation::CrossCorrelationModel, X::AbstractMatrix{<:Real}) =
-    _DirectLikelihood(correlation, _counted_data(correlation, X))
+_direct_likelihood(family::_CrossCorrelationFamily, X::AbstractMatrix{<:Real}) =
+    _DirectLikelihood(family, _counted_data(family, X))
 
-_build_likelihood(correlation::CrossCorrelationModel, x::Vector{Float64}) =
-    _DirectLikelihood(correlation, x)
+_build_likelihood(family::_CrossCorrelationFamily, x::Vector{Float64}) =
+    _DirectLikelihood(family, x)
 
 """
-    likelihood(correlation::CrossCorrelationModel, X::AbstractMatrix{<:Real})
+    likelihood(family, measurement::CrossCorrelationMeasurement)
+    likelihood(family, X::AbstractMatrix{<:Real})
 
-Bind a `(npair, nfreq)` cross-correlation data matrix `X` to `correlation` and return a
-reusable likelihood object supporting `loglikelihood(ℒ, Λ)`.
+Bind data to a Gaussian `family` from [`distribution`](@ref) and return a reusable
+likelihood object supporting `loglikelihood(ℒ, Λ)`.
+
+A full [`CrossCorrelationMeasurement`](@ref) must lie on exactly the estimator's frequency
+grid; its matrix is then bound as `X`. Segment counts are metadata and do not enter the
+likelihood. A `(npair, nfreq)` matrix `X` must follow [`detector_pairs`](@ref) order of the
+estimator's network; only its counted entries are used and they must be finite. Uniformly weighted catalog
+backgrounds are compressed automatically unless shot noise is `ShotNoise.Full()`.
 """
-likelihood(correlation::CrossCorrelationModel, X::AbstractMatrix{<:Real}) =
-    _build_likelihood(correlation, _counted_data(correlation, X))
+function likelihood(family::_CrossCorrelationFamily, m::CrossCorrelationMeasurement)
+    m.frequencies == family.frequencies ||
+        throw(DimensionMismatch("measurement frequencies must match the estimator grid"))
+    return likelihood(family, m.cross_correlation_estimator)
+end
+
+likelihood(family::_CrossCorrelationFamily, X::AbstractMatrix{<:Real}) =
+    _build_likelihood(family, _counted_data(family, X))
 
 Distributions.loglikelihood(ℒ::_AbstractLikelihood, Λ::NamedTuple) =
     _evaluate_likelihood(ℒ, Λ).loglikelihood
 
 function _evaluate_correlation(
-        correlation::CrossCorrelationModel{<:Any, _NoShotNoise},
+        family::_CrossCorrelationFamily{<:Any, _NoShotNoise},
         Λ::NamedTuple
     )
-    spectrum = spectral_density(correlation.background, Λ)
+    spectrum = spectral_density(family.background, Λ)
     return (;
         spectrum,
         shot = nothing,
@@ -46,28 +59,28 @@ function _evaluate_correlation(
 end
 
 function _evaluate_correlation(
-        correlation::CrossCorrelationModel{<:_PreparedCompactBinaryBackground, <:_FixedShotNoise},
+        family::_CrossCorrelationFamily{<:_PreparedCompactBinaryBackground, <:_FixedShotNoise},
         Λ::NamedTuple
     )
-    return _evaluate_catalog(correlation, Λ, Val(false))
+    return _evaluate_catalog(family, Λ, Val(false))
 end
 
 function _evaluate_correlation(
-        correlation::CrossCorrelationModel{<:_PreparedCompactBinaryBackground, _NoShotNoise},
+        family::_CrossCorrelationFamily{<:_PreparedCompactBinaryBackground, _NoShotNoise},
         Λ::NamedTuple
     )
-    return _evaluate_catalog(correlation, Λ, Val(false))
+    return _evaluate_catalog(family, Λ, Val(false))
 end
 
 function _evaluate_correlation(
-        correlation::CrossCorrelationModel{<:_PreparedCompactBinaryBackground, _FullShotNoise},
+        family::_CrossCorrelationFamily{<:_PreparedCompactBinaryBackground, _FullShotNoise},
         Λ::NamedTuple
     )
-    return _evaluate_catalog(correlation, Λ, Val(true))
+    return _evaluate_catalog(family, Λ, Val(true))
 end
 
-function _evaluate_catalog(correlation, Λ, need_second_moment)
-    moments, ess = _catalog_moments(correlation.background, Λ, need_second_moment; strict = false)
+function _evaluate_catalog(family, Λ, need_second_moment)
+    moments, ess = _catalog_moments(family.background, Λ, need_second_moment; strict = false)
     return (;
         spectrum = moments.spectral_density,
         shot = moments.intensity_second_moment,
@@ -77,13 +90,13 @@ function _evaluate_catalog(correlation, Λ, need_second_moment)
 end
 
 function _evaluate_correlation(
-        correlation::CrossCorrelationModel{
+        family::_CrossCorrelationFamily{
             <:_PreparedCompactBinaryBackground, _ProjectedShotNoise,
         },
         Λ::NamedTuple
     )
-    bg = correlation.background.background
-    shot = correlation.shot
+    bg = family.background.background
+    shot = family.shot
     cosmo, rate, ratio, kernel = _kernel_state(bg, Λ)
     weights = _second_moment_weights(bg, cosmo, kernel, ratio)
     reduced = _reduced_shot_covariance(shot, weights)
@@ -99,32 +112,32 @@ function _evaluate_correlation(
 end
 
 function _direct_loglikelihood(
-        correlation::CrossCorrelationModel{<:Any, _NoShotNoise},
+        family::_CrossCorrelationFamily{<:Any, _NoShotNoise},
         residual,
         ::Nothing
     )
-    diag_var = correlation.variance.diag
+    diag_var = family.variance.diag
     sqmahal = sum(abs2.(residual) ./ diag_var)
     logdetcov = sum(log, diag_var)
     return -(length(residual) * log(2π) + logdetcov + sqmahal) / 2
 end
 
 function _direct_loglikelihood(
-        correlation::CrossCorrelationModel{<:Any, <:_FixedShotNoise},
+        family::_CrossCorrelationFamily{<:Any, <:_FixedShotNoise},
         residual,
         ::Nothing
     )
-    Σ = correlation.shot.covariance
+    Σ = family.shot.covariance
     sqmahal = sum(abs2, Σ.chol.L \ residual)
     return -(length(residual) * log(2π) + logdet(Σ) + sqmahal) / 2
 end
 
 function _direct_loglikelihood(
-        correlation::CrossCorrelationModel{<:Any, _FullShotNoise},
+        family::_CrossCorrelationFamily{<:Any, _FullShotNoise},
         residual,
         moment::AbstractMatrix{<:Real}
     )
-    cov = _full_covariance(correlation, moment)
+    cov = _full_covariance(family, moment)
     all(isfinite, cov) || return -Inf
     factor = cholesky(cov; check = false)
     issuccess(factor) || return -Inf
@@ -133,14 +146,14 @@ function _direct_loglikelihood(
 end
 
 function _direct_loglikelihood(
-        correlation::CrossCorrelationModel{<:Any, _ProjectedShotNoise},
+        family::_CrossCorrelationFamily{<:Any, _ProjectedShotNoise},
         residual,
         reduced::Symmetric
     )
     all(isfinite, reduced) || return -Inf
     factor = cholesky(reduced + I; check = false)
     issuccess(factor) || return -Inf
-    shot = correlation.shot
+    shot = family.shot
     x = residual ./ shot.detector_std
     y = _contract_intensity(transpose(shot.basis), x)
     complement = x - _contract_intensity(shot.basis, y)
@@ -150,12 +163,12 @@ function _direct_loglikelihood(
 end
 
 function _evaluate_likelihood(ℒ::_DirectLikelihood, Λ::NamedTuple)
-    correlation = ℒ.correlation
-    eval = _evaluate_correlation(correlation, Λ)
-    μ = _mean_cross_power(correlation, eval.spectrum)
+    family = ℒ.family
+    eval = _evaluate_correlation(family, Λ)
+    μ = _mean_cross_power(family, eval.spectrum)
     ess = eval.importance_relative_ess
     score = if all(isfinite, μ) && (ess === nothing || isfinite(ess))
-        _direct_loglikelihood(correlation, ℒ.data .- μ, eval.shot)
+        _direct_loglikelihood(family, ℒ.data .- μ, eval.shot)
     else
         -Inf
     end
@@ -167,15 +180,15 @@ function _evaluate_likelihood(ℒ::_DirectLikelihood, Λ::NamedTuple)
 end
 
 """
-    amplitude_weights(correlation::CrossCorrelationModel, Λ::NamedTuple)
+    amplitude_weights(family, Λ::NamedTuple)
 
 Inverse-variance weights for an overall amplitude under detector noise alone (`ShotNoise.None()`).
 """
 function amplitude_weights(
-        correlation::CrossCorrelationModel{<:Any, _NoShotNoise}, Λ::NamedTuple
+        family::_CrossCorrelationFamily{<:Any, _NoShotNoise}, Λ::NamedTuple
     )
-    μ = _mean_cross_power(correlation, spectral_density(correlation.background, Λ))
-    projected = correlation.variance \ μ
+    μ = _mean_cross_power(family, spectral_density(family.background, Λ))
+    projected = family.variance \ μ
     return projected ./ dot(projected, μ)
 end
 
