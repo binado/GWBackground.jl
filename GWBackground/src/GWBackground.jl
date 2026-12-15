@@ -41,6 +41,7 @@ include("detector/overlap.jl")
 include("detector/effective_psd.jl")
 include("detector/observation.jl")
 include("inspiral.jl")
+include("estimator.jl")
 include("simulation.jl")
 include("io.jl")
 include("snr.jl")
@@ -69,6 +70,7 @@ Load `Turing` to activate this extension.
 
 # Catalog I/O
 export ReferenceIntensityCatalog,
+    CrossCorrelationEstimator,
     AbstractBackground,
     CompactBinaryBackground,
     AbstractWeighting,
