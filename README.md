@@ -10,7 +10,7 @@ The root repository is organized as a monorepo comprised of different small pack
 
 | Path | Role |
 |------|------|
-| [`GWBackground/`](GWBackground/) | Core library: redshift and spectral-density evaluation, detector PSDs/ORFs, `ReferenceIntensityCatalog` and `CompactBinaryBackground`, `InspiralBackground`, background simulation (`ForwardDiff` AD hook via package extension), Gaussian pair likelihoods (`CrossCorrelationModel`, `ShotNoise`, `likelihood`), and Turing model construction |
+| [`GWBackground/`](GWBackground/) | Core library: redshift and spectral-density evaluation, detector PSDs/ORFs, `ReferenceIntensityCatalog` and `CompactBinaryBackground`, `InspiralBackground`, a shared observing setup (`CrossCorrelationEstimator`) for background simulation (`simulation`, `CBCBackgroundInjection`, `FixedSpectrumInjection`) and Gaussian pair likelihoods (`distribution`, `ShotNoise`, `likelihood`), a `ForwardDiff` AD hook via package extension, and Turing model construction |
 | [`GWPopulations/`](GWPopulations/) | Intrinsic populations, event-pool draws, and population catalog I/O |
 | [GWDistributions](https://github.com/binado/GravitationalWaves.jl/tree/main/packages/GWDistributions) | Population distributions from `packages/GWDistributions` in GravitationalWaves.jl, pinned at the commit that closed [GravitationalWaves.jl#73](https://github.com/binado/GravitationalWaves.jl/issues/73). Not a workspace member. |
 | [BackgroundCosmology.jl](https://github.com/binado/BackgroundCosmology.jl) | FLRW cosmology (`FlatLCDM`, `FlatWCDM`, `FlatW0WaCDM`). Not a workspace member; declared as a git source. |
@@ -75,24 +75,28 @@ and version aliases when releases are published.
 
 1. Build a [`ReferenceIntensityCatalog`](GWBackground/src/catalog/reference.jl) of face-on intensities on a linear frequency grid.
 2. Wrap it in a `CompactBinaryBackground`. `H0` scales the spectrum as `φ⁻¹` and `R₀` as `φ`, with the catalog reference distance held fixed.
-3. Bind the background to a `Network` and observed `frequencies` with `CrossCorrelationModel(bg, network, frequencies; observation_time, mask = nothing, shot_noise = ShotNoise.None(), sky = nothing)`. Set `shot_noise` to `ShotNoise.None()`, `ShotNoise.Full()`, `ShotNoise.Fixed(Λ₀)` for a fiducial covariance, or `ShotNoise.Projected(Λ₀; rank = 40)` for a varying covariance in a fixed subspace with uniform catalog weights. Spectrum-only models such as `InspiralBackground` support `ShotNoise.None()`.
-4. Bind a `(P, F)` cross-correlation matrix `X` with `ℒ = likelihood(correlation, X)` (supporting `loglikelihood(ℒ, Λ)`).
-5. The prior `@model` declares every hyperparameter and returns them as a `NamedTuple`. Fixing one is conditioning, `model | (; R₀ = fiducials.R₀)`.
-6. Build `gwbackground_turing_model(ℒ, prior)` with the bound likelihood `ℒ`. Each catalog evaluation records `total_merger_rate` (observer-frame Hz) and `importance_relative_ess` (no explicit `data` site; use `distribution(correlation, Λ)` or `simulate_cross_correlation` for predictive workflows).
-7. Sample with Turing NUTS and save chains to netCDF via `InferenceObjects.convert_to_inference_data(chain)` + `InferenceObjects.to_netcdf`.
+3. Describe the observing setup once with `estimator = CrossCorrelationEstimator(network, frequencies; num_segments, segment_duration)` (`segment_duration` in seconds; the derived `estimator.observation_time` is in Julian years). For a total-time-only analysis use one effective segment of `year_to_second(observation_time)` seconds.
+4. Prepare the Gaussian family with `family = distribution(estimator, bg; mask = nothing, shot_noise = ShotNoise.None(), sky = nothing)`. Set `shot_noise` to `ShotNoise.None()`, `ShotNoise.Full()`, `ShotNoise.Fixed(Λ₀)` for a fiducial covariance, or `ShotNoise.Projected(Λ₀; rank = 40)` for a varying covariance in a fixed subspace with uniform catalog weights. Spectrum-only models such as `InspiralBackground` support `ShotNoise.None()`.
+5. Bind a full `CrossCorrelationMeasurement` or a `(P, F)` cross-correlation matrix `X` with `ℒ = likelihood(family, measurement)` or `likelihood(family, X)` (supporting `loglikelihood(ℒ, Λ)`).
+6. The prior `@model` declares every hyperparameter and returns them as a `NamedTuple`. Fixing one is conditioning, `model | (; R₀ = fiducials.R₀)`.
+7. Build `gwbackground_turing_model(ℒ, prior)` with the bound likelihood `ℒ`. Each catalog evaluation records `total_merger_rate` (observer-frame Hz) and `importance_relative_ess`. There is no explicit `data` site: for predictive workflows draw a counted pair-major vector from `family(Λ)`, or a full measurement from `rand(rng, simulation(estimator, injection))`.
+8. Sample with Turing NUTS and save chains to netCDF via `InferenceObjects.convert_to_inference_data(chain)` + `InferenceObjects.to_netcdf`.
 
 ### Simulated BNS observations
 
 `GWPopulations.draw_event_pool` draws physical events and their observer-frame
-rate from a shared redshift distribution. Pass the columns and rate to
-`GWBackground.simulate_cross_correlation` with a waveform generator, network,
-frequency grid, segment count, and segment duration. The simulator draws
-mergers into segments, projects their coherent strain, and optionally adds
-detector noise. Segment duration is in seconds and likelihood observation time
-is in Julian years.
+rate from a shared redshift distribution. Wrap the columns, a waveform generator
+and the rate in `CBCBackgroundInjection(sources, generator; observer_rate_hz)`
+and bind it to the estimator with `experiment = simulation(estimator, injection;
+detector_noise = true)`. Each `rand(rng, experiment)` draws mergers into the
+estimator's segments, projects their coherent strain, optionally adds detector
+noise, and returns a full `CrossCorrelationMeasurement`: the `(P, F)` matrix over
+every pair and frequency plus one count per segment. A draw from `family(Λ)` is
+instead the counted pair-major vector the Gaussian likelihood models. Segment
+duration is in seconds and the derived `observation_time` is in Julian years.
 
 [`notebooks/madau_dickinson.jl`](notebooks/madau_dickinson.jl) fits a seeded
-segmented mock observation using the same COBA population and
+segmented mock observation using one estimator and the same COBA population and
 `IMRPhenomXAS_NRTidalv3` waveform for simulation and prediction. Its
 configuration cell controls the observing band, segmentation, and likelihood.
 
