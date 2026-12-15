@@ -124,60 +124,153 @@ function _add_detector_noise!(strain, rng, amplitudes)
     return strain
 end
 
-"""
-    simulate_cross_correlation([rng], sources, generator, network, frequencies;
-        observer_rate_hz, num_segments, segment_duration, simulate_detector_noise=false,
-        outside=:error) -> CrossCorrelationMeasurement
-
-Simulate a [`CrossCorrelationMeasurement`](@ref) from an event pool of named columns.
-Each segment gets a Poisson count with mean `observer_rate_hz * segment_duration`. The
-rate is in mergers per second and must describe the same population and redshift window
-as the pool. Draws select distinct rows across all segments. Event arrival times are
-uniform relative to the segment center and detector geometry is fixed at GMST zero. Each
-waveform is projected entirely into its assigned segment.
-
-The returned `cross_correlation_estimator` blends the incoherent event power with the
-coherent segment power, including detector noise when enabled, yielding the unnormalized
-per-pair estimator ``X_{ab}(f) = \\Gamma_{ab}(f)\\,\\bar{C}^{\\mathrm{draft}}_{ab}(f)``
-with ``\\mathbb{E}[X_{ab}(f)\\mid\\Lambda] = \\Gamma_{ab}(f) S_h(f\\mid\\Lambda)`` and
-retaining unnormalized ``X_{ab}(f)`` at ``\\Gamma_{ab}(f) = 0``. The weight on the
-coherent term is `1 / sqrt(segment_duration * Δf)`. Each bin must hold a positive whole
-number of segment Fourier modes. `segment_duration` is in seconds and rows follow
-[`detector_pairs`](@ref) order.
-
-`outside` is passed to `psd` for detector noise at frequencies a PSD table does
-not cover. `:error` throws and `:zero` leaves that detector noiseless there.
-"""
-function simulate_cross_correlation(
-        rng::AbstractRNG,
-        sources::NamedTuple,
-        generator::AbstractWaveformGenerator,
-        network::Network,
-        frequencies::AbstractRange{<:Real};
-        observer_rate_hz::Real,
-        num_segments::Integer,
-        segment_duration::Real,
-        simulate_detector_noise::Bool = false,
-        outside::Symbol = :error
-    )
-    outside in (:error, :zero) || throw(ArgumentError("outside must be :error or :zero"))
-    isfinite(observer_rate_hz) && observer_rate_hz >= 0 ||
-        throw(ArgumentError("observer_rate_hz must be finite and nonnegative"))
-    num_segments > 0 || throw(ArgumentError("num_segments must be positive"))
-    isfinite(segment_duration) && segment_duration > 0 ||
-        throw(ArgumentError("segment_duration must be finite and positive"))
-    grid = _projection_frequencies(frequencies)
-    modes = segment_duration * frequency_bin_width(grid)
-    modes >= 1 - 1.0e-8 && isapprox(modes, round(modes); atol = 1.0e-8, rtol = 0) ||
-        throw(ArgumentError("each bin must contain a positive whole number of segment Fourier modes"))
-
-    pairs = _projection_pairs(network)
+# Number of rows in a pool of named event columns; all columns must share it.
+function _pool_size(sources::NamedTuple)
     columns = values(sources)
     pool_size = isempty(columns) ? 0 : length(first(columns))
     all(column -> length(column) == pool_size, columns) ||
         throw(DimensionMismatch("all event pool columns must have the same length"))
+    return pool_size
+end
 
-    counts = rand(rng, Poisson(observer_rate_hz * segment_duration), num_segments)
+"""
+    CBCBackgroundInjection(sources, generator; observer_rate_hz)
+
+Compact-binary background injection drawn from an event pool. `sources` is a `NamedTuple`
+of equal-length columns (one row per merger, including `right_ascension`, `declination`
+and `polarization_angle`), `generator` is a `FrequencyDomainWaveforms` waveform generator
+and `observer_rate_hz` is the observer-frame merger rate in Hz of the population and
+redshift window the pool describes.
+
+The injection borrows the columns without copying them. Edits between draws affect later
+realizations, and column lengths are checked again on every draw. Bind it to a
+[`CrossCorrelationEstimator`](@ref) with [`simulation`](@ref).
+"""
+struct CBCBackgroundInjection{S <: NamedTuple, G <: AbstractWaveformGenerator, R <: Real}
+    sources::S
+    generator::G
+    observer_rate_hz::R
+    function CBCBackgroundInjection(
+            sources::S, generator::G; observer_rate_hz::R
+        ) where {S <: NamedTuple, G <: AbstractWaveformGenerator, R <: Real}
+        isfinite(observer_rate_hz) && observer_rate_hz >= 0 ||
+            throw(ArgumentError("observer_rate_hz must be finite and nonnegative"))
+        _pool_size(sources)
+        return new{S, G, R}(sources, generator, observer_rate_hz)
+    end
+end
+
+"""
+    FixedSpectrumInjection(spectrum)
+
+Injection of a fixed strain power spectral density `spectrum` ``S_h(f)`` in Hz⁻¹, given on
+the frequency grid of the [`CrossCorrelationEstimator`](@ref) it is bound to with
+[`simulation`](@ref). The spectrum is borrowed and read on every draw.
+"""
+struct FixedSpectrumInjection{V <: AbstractVector{<:Real}}
+    spectrum::V
+end
+
+struct _Simulation{E, I, S}
+    estimator::E
+    injection::I
+    detector_noise::Bool
+    settings::S
+end
+
+function _validate_cbc(e::CrossCorrelationEstimator, outside::Symbol)
+    e.frequencies isa AbstractRange ||
+        throw(ArgumentError("CBC simulation requires a frequency range"))
+    length(e.frequencies) >= 2 ||
+        throw(ArgumentError("CBC simulation requires at least two frequency bins"))
+    outside in (:error, :zero) || throw(ArgumentError("outside must be :error or :zero"))
+    modes = e.segment_duration * frequency_bin_width(_projection_frequencies(e.frequencies))
+    modes >= 1 - 1.0e-8 && isapprox(modes, round(modes); atol = 1.0e-8, rtol = 1.0e-8) ||
+        throw(ArgumentError("each bin must contain a positive whole number of segment Fourier modes"))
+    return nothing
+end
+
+function _validate_fixed(e::CrossCorrelationEstimator, i::FixedSpectrumInjection, expected_count::Real)
+    length(i.spectrum) == length(e.frequencies) ||
+        throw(DimensionMismatch("strain spectral density must match the frequency grid"))
+    expected_count >= 0 || throw(ArgumentError("expected_count must be nonnegative"))
+    return nothing
+end
+
+"""
+    simulation(estimator, injection::CBCBackgroundInjection; detector_noise=false, outside=:error)
+    simulation(estimator, injection::FixedSpectrumInjection; detector_noise=false, expected_count=1.0)
+
+Bind an injection to a [`CrossCorrelationEstimator`](@ref). Draw a full
+[`CrossCorrelationMeasurement`](@ref) with `rand([rng], experiment)`; every draw is an
+independent realization that owns its frequencies, estimator matrix and counts. Binding
+stores settings and input references only: it consumes no random numbers and evaluates no
+waveform, detector response or PSD.
+
+Each measurement's `cross_correlation_estimator` holds the unnormalized per-pair estimator
+``X_{ab}(f) = \\Gamma_{ab}(f)\\,\\bar{C}^{\\mathrm{draft}}_{ab}(f)`` with shape
+`(npair, nfreq)` in [`detector_pairs`](@ref) order and
+``\\mathbb{E}[X_{ab}(f)\\mid\\Lambda] = \\Gamma_{ab}(f) S_h(f\\mid\\Lambda)``, retaining
+unnormalized ``X_{ab}(f)`` at ``\\Gamma_{ab}(f) = 0``. `segment_counts` has one entry per
+estimator segment. Unlike a draw from a Gaussian family returned by
+[`distribution`](@ref), which is a counted pair-major vector, a simulation draw is a full
+measurement.
+
+# CBC injections
+
+Each segment gets a Poisson count with mean `observer_rate_hz * segment_duration`. Draws
+select distinct pool rows across all segments; rows become eligible again on the next draw.
+Event arrival times are uniform about the segment center, detector geometry is fixed at
+GMST zero and each waveform is projected entirely into its assigned segment. The estimator
+blends the incoherent event power with the coherent segment power (including detector noise
+when `detector_noise` is set) with coherent weight `1 / sqrt(segment_duration * Δf)`.
+Detector noise uses a separate random stream, so toggling it keeps counts, selected rows and
+arrival times for the same seed.
+
+Binding requires a frequency range in which each bin holds a positive whole number of
+segment Fourier modes. `outside` is passed to `psd` for detector noise at frequencies a PSD
+table does not cover: `:error` throws a `DomainError` at draw time and `:zero` leaves that
+detector noiseless there. A draw needing more rows than the pool holds throws an
+`ArgumentError`.
+
+# Fixed spectra
+
+The noise-free estimator is ``\\Gamma_{ab}(f) S_h(f)``. `segment_counts` is Poisson
+metadata with mean `expected_count` per estimator segment and never scales the power.
+With `detector_noise` set, each entry gains independent normal noise with the
+[`cross_correlation_standard_deviation`](@ref) of the estimator, which is infinite outside
+PSD coverage.
+"""
+function simulation(
+        e::CrossCorrelationEstimator, i::CBCBackgroundInjection;
+        detector_noise::Bool = false, outside::Symbol = :error
+    )
+    _validate_cbc(e, outside)
+    return _Simulation(e, i, detector_noise, (; outside))
+end
+
+function simulation(
+        e::CrossCorrelationEstimator, i::FixedSpectrumInjection;
+        detector_noise::Bool = false, expected_count::Real = 1.0
+    )
+    _validate_fixed(e, i, expected_count)
+    return _Simulation(e, i, detector_noise, (; expected_count))
+end
+
+Random.rand(rng::AbstractRNG, s::_Simulation) = _draw(rng, s.injection, s)
+Random.rand(s::_Simulation) = rand(Random.default_rng(), s)
+
+function _draw(rng::AbstractRNG, i::CBCBackgroundInjection, s::_Simulation)
+    e = s.estimator
+    network = e.network
+    segment_duration = e.segment_duration
+    grid = _projection_frequencies(e.frequencies)
+    modes = round(segment_duration * frequency_bin_width(grid))
+    pairs = _projection_pairs(network)
+    sources = i.sources
+    pool_size = _pool_size(sources)
+
+    counts = rand(rng, Poisson(i.observer_rate_hz * segment_duration), e.num_segments)
     required = sum(counts)
     required <= pool_size ||
         throw(ArgumentError("the event pool has $pool_size rows, but the draw requires $required"))
@@ -186,8 +279,8 @@ function simulate_cross_correlation(
     # A separate stream keeps counts, row selection and arrival times identical
     # when detector noise is toggled.
     noise_rng = Xoshiro(rand(rng, UInt64))
-    amplitudes = simulate_detector_noise ?
-        _detector_noise_amplitudes(network, grid, segment_duration, outside) : nothing
+    amplitudes = s.detector_noise ?
+        _detector_noise_amplitudes(network, grid, segment_duration, s.settings.outside) : nothing
     event_strain = Matrix{ComplexF64}(undef, length(grid), length(network))
     segment_strain = similar(event_strain)
     incoherent = zeros(Float64, length(grid), length(pairs))
@@ -200,7 +293,7 @@ function simulate_cross_correlation(
             next_row += 1
             source = map(column -> column[row], sources)
             arrival_time = (rand(rng) - 0.5) * segment_duration
-            _project_event!(event_strain, source, generator, network, grid)
+            _project_event!(event_strain, source, i.generator, network, grid)
             _add_pair_power!(incoherent, event_strain, pairs)
             @inbounds for f in eachindex(grid)
                 phase = cis(-2π * grid[f] * arrival_time)
@@ -214,92 +307,19 @@ function simulate_cross_correlation(
         end
         _add_pair_power!(coherent, segment_strain, pairs)
     end
-    ratio = inv(sqrt(round(modes)))
-    duration = num_segments * segment_duration
+    ratio = inv(sqrt(modes))
+    duration = e.num_segments * segment_duration
     power = @. (1 - ratio) * incoherent + ratio * coherent
     spectrum = _PAIR_RESPONSE_SCALE .* permutedims(power) ./ duration
     return CrossCorrelationMeasurement(collect(grid), spectrum, counts)
 end
 
-function simulate_cross_correlation(
-        sources::NamedTuple,
-        generator::AbstractWaveformGenerator,
-        network::Network,
-        frequencies::AbstractRange{<:Real};
-        kwargs...
-    )
-    return simulate_cross_correlation(Random.default_rng(), sources, generator, network, frequencies; kwargs...)
-end
-
-"""
-    simulate_cross_correlation([rng], strain_spectral_density, network, frequencies;
-        observation_time, num_segments=1, expected_count=1.0,
-        simulate_detector_noise=false) -> CrossCorrelationMeasurement
-
-Simulate a [`CrossCorrelationMeasurement`](@ref) whose noise-free
-`cross_correlation_estimator` is
-``X_{ab}(f) = \\Gamma_{ab}(f)\\,\\bar{C}^{\\mathrm{draft}}_{ab}(f) = \\Gamma_{ab}(f) S_h(f)``
-with ``\\mathbb{E}[X_{ab}(f)\\mid\\Lambda] = \\Gamma_{ab}(f) S_h(f\\mid\\Lambda)``,
-retaining unnormalized ``X_{ab}(f)`` at ``\\Gamma_{ab}(f) = 0``. `observation_time` is in
-years, the same boundary as [`cross_correlation_standard_deviation`](@ref).
-`segment_counts` is Poisson-drawn metadata (`num_segments` segments with mean
-`expected_count`) recorded for the HDF5 background format and does not scale
-`cross_correlation_estimator`. Detector noise, when requested, is independent normal with
-that pair's standard deviation.
-
-Unlike `rand(rng, distribution(correlation, Λ))`, which draws a length-`N` pair-major
-vector of counted entries from a [`CrossCorrelationModel`](@ref),
-`simulate_cross_correlation` returns a full-grid [`CrossCorrelationMeasurement`](@ref)
-of shape `(npair, nfreq)`.
-"""
-function simulate_cross_correlation(
-        rng::AbstractRNG,
-        strain_spectral_density::AbstractVector{<:Real},
-        network::Network,
-        frequencies::AbstractVector{<:Real};
-        observation_time::Real,
-        num_segments::Integer = 1,
-        expected_count::Real = 1.0,
-        simulate_detector_noise::Bool = false
-    )
-    observation_time > 0 || throw(ArgumentError("observation_time must be positive"))
-    num_segments > 0 || throw(ArgumentError("num_segments must be positive"))
-    expected_count >= 0 || throw(ArgumentError("expected_count must be nonnegative"))
-    length(strain_spectral_density) == length(frequencies) ||
-        throw(DimensionMismatch("strain spectral density must match the frequency grid"))
-    pair_list = detector_pairs(network)
-    isempty(pair_list) &&
-        throw(ArgumentError("simulate_cross_correlation needs at least two detectors"))
-    counts = [rand(rng, Poisson(expected_count)) for _ in 1:num_segments]
-    spectrum = Matrix{Float64}(undef, length(pair_list), length(frequencies))
-    for (index, (first, second)) in enumerate(pair_list)
-        detector_1 = network[first]
-        detector_2 = network[second]
-        overlap = overlap_reduction_function(
-            detector_1.detector, detector_2.detector, frequencies
-        )
-        mean = overlap .* strain_spectral_density
-        if simulate_detector_noise
-            sigma = cross_correlation_standard_deviation(
-                psd.(frequencies, detector_1.psd; outside = :inf), psd.(frequencies, detector_2.psd; outside = :inf),
-                frequencies;
-                observation_time
-            )
-            spectrum[index, :] = mean .+ sigma .* randn(rng, length(frequencies))
-        else
-            spectrum[index, :] = mean
-        end
+function _draw(rng::AbstractRNG, i::FixedSpectrumInjection, s::_Simulation)
+    e = s.estimator
+    counts = rand(rng, Poisson(s.settings.expected_count), e.num_segments)
+    spectrum = _pair_overlap_matrix(e) .* permutedims(i.spectrum)
+    if s.detector_noise
+        spectrum .+= cross_correlation_standard_deviation(e) .* randn(rng, size(spectrum))
     end
-    return CrossCorrelationMeasurement(Float64.(collect(frequencies)), spectrum, counts)
-end
-
-function simulate_cross_correlation(
-        strain_spectral_density::AbstractVector{<:Real},
-        network::Network,
-        frequencies::AbstractVector{<:Real};
-        kwargs...
-    )
-    return simulate_cross_correlation(
-        Random.default_rng(), strain_spectral_density, network, frequencies; kwargs...
-    )
+    return CrossCorrelationMeasurement(collect(Float64, e.frequencies), spectrum, counts)
 end
