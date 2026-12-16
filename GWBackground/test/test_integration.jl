@@ -32,10 +32,10 @@ end
 using Turing
 using Turing: DynamicPPL
 
-@testset "End-to-end v2 HDF5 measurement, masked likelihoods, and conditioned Turing model" begin
+@testset "End-to-end v3 HDF5 measurement, masked likelihoods, and conditioned Turing model" begin
     fixture_path = joinpath(@__DIR__, "fixtures", "astrogwb_background.h5")
     fixture_measurement = read(fixture_path, CrossCorrelationMeasurement)
-    @test fixture_measurement.frequencies == [10.0, 20.0, 40.0, 80.0, 160.0]
+    @test GWBackground.frequencies(fixture_measurement) == [10.0, 20.0, 30.0, 60.0, 80.0]
     @test size(fixture_measurement.cross_correlation_estimator) == (3, 5)
 
     # Build two frequency-grid-independent backgrounds and bind them to the fixture's grid.
@@ -70,14 +70,14 @@ using Turing: DynamicPPL
     )
 
     Λ = (; H0 = 67.66, Ωm = 0.3096, R₀ = 30.0)
-    @test length(spectral_density(cbc, fixture_measurement.frequencies, Λ)) == 5
-    @test length(spectral_density(inspiral, fixture_measurement.frequencies, Λ)) == 5
-    @test spectral_density(cbc, fixture_measurement.frequencies)(Λ) ≈
-        spectral_density(cbc, fixture_measurement.frequencies, Λ)
-    @test spectral_density(inspiral, fixture_measurement.frequencies)(Λ) ≈
-        spectral_density(inspiral, fixture_measurement.frequencies, Λ)
+    @test length(spectral_density(cbc, GWBackground.frequencies(fixture_measurement), Λ)) == 5
+    @test length(spectral_density(inspiral, GWBackground.frequencies(fixture_measurement), Λ)) == 5
+    @test spectral_density(cbc, GWBackground.frequencies(fixture_measurement))(Λ) ≈
+        spectral_density(cbc, GWBackground.frequencies(fixture_measurement), Λ)
+    @test spectral_density(inspiral, GWBackground.frequencies(fixture_measurement))(Λ) ≈
+        spectral_density(inspiral, GWBackground.frequencies(fixture_measurement), Λ)
 
-    # Round-trip a uniformly-spaced v2 HDF5 CrossCorrelationMeasurement for likelihood scoring.
+    # Round-trip a uniformly-spaced v3 HDF5 CrossCorrelationMeasurement for likelihood scoring.
     network = Network([:H1, :L1, :V1])
     uniform_freqs = collect(range(20.0; step = 20.0, length = 5))
     mask = Bool[
@@ -92,7 +92,12 @@ using Turing: DynamicPPL
             mask, shot_noise = ShotNoise.None(),
         )
         X_expected = expected_cross_correlation(template_corr, Λ)
-        write(tmp_h5, CrossCorrelationMeasurement(uniform_freqs, X_expected, [4, 4]))
+        write(
+            tmp_h5,
+            CrossCorrelationMeasurement(
+                _integration_estimator(network, uniform_freqs, 1.0), X_expected, [4, 4]
+            )
+        )
         measurement = read(tmp_h5, CrossCorrelationMeasurement)
         X = measurement.cross_correlation_estimator
         x = [70.0, 0.31, 35.0]
@@ -101,7 +106,7 @@ using Turing: DynamicPPL
         for (label, bg) in (("CompactBinaryBackground", cbc), ("InspiralBackground", inspiral))
             @testset "$label masked likelihood and gradients" begin
                 corr = distribution(
-                    _integration_estimator(network, measurement.frequencies, 1.0), bg;
+                    _integration_estimator(network, GWBackground.frequencies(measurement), 1.0), bg;
                     mask, shot_noise = ShotNoise.None(),
                 )
                 ℒ = likelihood(corr, X)
@@ -114,9 +119,9 @@ using Turing: DynamicPPL
             end
         end
 
-        # Construct and score a conditioned Turing model on the masked v2 measurement.
+        # Construct and score a conditioned Turing model on the masked v3 measurement.
         corr = distribution(
-            _integration_estimator(network, measurement.frequencies, 1.0), cbc;
+            _integration_estimator(network, GWBackground.frequencies(measurement), 1.0), cbc;
             mask, shot_noise = ShotNoise.None(),
         )
         ℒ = likelihood(corr, X)
