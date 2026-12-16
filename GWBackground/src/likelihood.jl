@@ -200,6 +200,13 @@ function amplitude_weights(family::_CrossCorrelationFamily, Λ::NamedTuple)
     return _amplitude_weights(family(Λ))
 end
 
+function amplitude_weights(
+        family::_CrossCorrelationFamily{<:Any, <:_FixedShotNoise}, Λ::NamedTuple
+    )
+    μ = _mean_cross_power(family, spectral_density(family.background, Λ))
+    return _normalized_weights(μ, family.shot.covariance \ μ)
+end
+
 function amplitude_weights(μ::AbstractVector{<:Real}, Σ::AbstractMatrix{<:Real})
     size(Σ) == (length(μ), length(μ)) ||
         throw(DimensionMismatch("covariance must be $(length(μ)) × $(length(μ)) to match the mean"))
