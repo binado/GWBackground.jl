@@ -1,5 +1,6 @@
 using BackgroundCosmology: FlatLCDM, luminosity_distance
-using GWBackground: GWBackground, CrossCorrelationMeasurement, ReferenceIntensityCatalog
+using GWBackground:
+    GWBackground, CrossCorrelationMeasurement, ReferenceIntensityCatalog, detector_pairs, frequencies
 using HDF5: HDF5, attrs, h5open
 using Test
 
@@ -10,15 +11,21 @@ const _FIXTURES = joinpath(@__DIR__, "fixtures")
 @testset "astrogwb background file orientation" begin
     fixture_path = joinpath(_FIXTURES, "astrogwb_background.h5")
     h5open(fixture_path, "r") do fixture
-        @test attrs(fixture)["format_version"] == 2
-        @test haskey(fixture, "pair_spectral_density")
-        @test haskey(fixture, "frequencies")
-        @test haskey(fixture, "segment_counts")
+        @test attrs(fixture)["format_version"] == 3
+        for key in ("pair_spectral_density", "frequencies", "segment_counts", "pair_a", "pair_b", "band_lengths")
+            @test haskey(fixture, key)
+        end
+        @test read(fixture, "pair_a") == ["H1", "H1", "L1"]
+        @test read(fixture, "pair_b") == ["L1", "V1", "V1"]
+        @test read(fixture, "band_lengths") == [3, 2]
         @test size(fixture["pair_spectral_density"]) == (5, 3)
     end
 
     measurement = read(fixture_path, CrossCorrelationMeasurement)
-    @test measurement.frequencies == [10.0, 20.0, 40.0, 80.0, 160.0]
+    @test frequencies(measurement) == [10.0, 20.0, 30.0, 60.0, 80.0]
+    @test length.(measurement.bands) == (3, 2)
+    @test step.(measurement.bands) == (10.0, 20.0)
+    @test detector_pairs(measurement) == [(:H1, :L1), (:H1, :V1), (:L1, :V1)]
     @test measurement.segment_counts == [3, 1, 4, 1]
     @test size(measurement.cross_correlation_estimator) == (3, 5)
     expected = [1.0e-3 * pair + 1.0e-5 * bin for pair in 1:3, bin in 1:5]
@@ -29,7 +36,12 @@ const _FIXTURES = joinpath(@__DIR__, "fixtures")
     @test read(path, CrossCorrelationMeasurement).cross_correlation_estimator ==
         measurement.cross_correlation_estimator
     h5open(path, "r") do written
-        @test attrs(written)["format_version"] == 2
+        @test attrs(written)["format_version"] == 3
+        for key in ("pair_a", "pair_b", "band_lengths", "frequencies", "segment_counts")
+            h5open(fixture_path, "r") do fixture
+                @test read(written, key) == read(fixture, key)
+            end
+        end
         h5open(fixture_path, "r") do fixture
             @test size(written["pair_spectral_density"]) == size(fixture["pair_spectral_density"])
             @test read(written["pair_spectral_density"]) == read(fixture["pair_spectral_density"])
@@ -41,6 +53,9 @@ const _FIXTURES = joinpath(@__DIR__, "fixtures")
     h5open(path, "w") do file
         attrs(file)["format_version"] = GWBackground.BACKGROUND_FORMAT_VERSION
         file["frequencies"] = [10.0, 20.0]
+        file["band_lengths"] = [2]
+        file["pair_a"] = ["H1"]
+        file["pair_b"] = ["L1"]
         file["segment_counts"] = [1]
         file["pair_spectral_density"] = ones(3, 3)
     end
