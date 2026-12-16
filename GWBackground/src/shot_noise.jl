@@ -182,20 +182,20 @@ function shot_noise_components(
         e::CrossCorrelationEstimator, background::CompactBinaryBackground, Λ::NamedTuple;
         sky, mask = nothing
     )
-    family = _prepare_family(e, background; mask, shot_noise = ShotNoise.Full(), sky)
-    moments = first(_catalog_moments(family.background, Λ, Val(true)))
+    prepared, observation = _prepare_observation(e, background; mask, shot_noise = ShotNoise.Full(), sky)
+    (; index, duration, frequencies, overlap) = observation
+    moments = first(_catalog_moments(prepared, Λ, Val(true)))
     rate = moments.total_merger_rate
     moment = moments.intensity_second_moment
-    n = length(family.index)
+    n = length(index)
     if iszero(rate)
         zeros_like() = Symmetric(zeros(n, n))
         return (; count = zeros_like(), intensity = zeros_like(), linear = zeros_like(), circular = zeros_like())
     end
-    duration = family.shot.duration
-    nfreq = length(family.frequencies)
-    stokes = stokes_overlap_reduction_functions(e.network, family.frequencies, sky)
-    weighted(overlap) = Symmetric(_catalog_covariance(family.index, nfreq, duration, overlap, moment))
-    μ = _mean_cross_power(family, moments.spectral_density)
+    nfreq = length(frequencies)
+    stokes = stokes_overlap_reduction_functions(e.network, frequencies, sky)
+    weighted(term) = Symmetric(_catalog_covariance(index, nfreq, duration, term, moment))
+    μ = _mean_cross_power(index, overlap, moments.spectral_density)
     count = Symmetric(μ * transpose(μ) ./ (rate * duration))
     intensity = Symmetric(weighted(stokes.II) - count)
     linear = weighted((stokes.QQ .+ stokes.UU) ./ 71)
