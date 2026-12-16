@@ -27,15 +27,18 @@ _build_likelihood(family::_CrossCorrelationFamily, x::Vector{Float64}) =
 Bind data to a Gaussian `family` from [`distribution`](@ref) and return a reusable
 likelihood object supporting `loglikelihood(ℒ, Λ)`.
 
-A full [`CrossCorrelationMeasurement`](@ref) must lie on exactly the estimator's frequency
-grid; its matrix is then bound as `X`. Segment counts are metadata and do not enter the
+A full [`CrossCorrelationMeasurement`](@ref) must carry exactly the estimator's detector
+pairs, in order, and frequency bands (`ArgumentError` otherwise); its matrix is then bound
+as `X`. Select a sub-network with [`select_network`](@ref) first. Segment counts are metadata and do not enter the
 likelihood. A `(npair, nfreq)` matrix `X` must follow [`detector_pairs`](@ref) order of the
 estimator's network; only its counted entries are used and they must be finite. Uniformly weighted catalog
 backgrounds are compressed automatically unless shot noise is `ShotNoise.Full()`.
 """
 function likelihood(family::_CrossCorrelationFamily, m::CrossCorrelationMeasurement)
-    m.frequencies == family.frequencies ||
-        throw(DimensionMismatch("measurement frequencies must match the estimator grid"))
+    m.pairs == family.pairs ||
+        throw(ArgumentError("measurement detector pairs $(m.pairs) must match the family's $(family.pairs)"))
+    m.bands == family.bands ||
+        throw(ArgumentError("measurement frequency bands must match the estimator's bands"))
     return likelihood(family, m.cross_correlation_estimator)
 end
 
