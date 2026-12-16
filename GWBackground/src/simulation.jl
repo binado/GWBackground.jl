@@ -4,29 +4,78 @@
 const _PAIR_RESPONSE_SCALE = 2 * NORMALIZED_ORF_SCALE
 
 """
-    CrossCorrelationMeasurement(frequencies, cross_correlation_estimator, segment_counts)
+    CrossCorrelationMeasurement(estimator, cross_correlation_estimator, segment_counts)
 
 One realized cross-correlation measurement on a detector network.
 
 `cross_correlation_estimator` holds the unnormalized per-pair estimator
-``X_{ab}(f) = \\Gamma_{ab}(f)\\,\\bar{C}^{\\mathrm{draft}}_{ab}(f)`` in
-[`detector_pairs`](@ref) order with shape `(npair, nfreq)`, where
-``\\mathbb{E}[X_{ab}(f)\\mid\\Lambda] = \\Gamma_{ab}(f) S_h(f\\mid\\Lambda)``.
+``X_{ab}(f) = \\Gamma_{ab}(f)\\,\\bar{C}^{\\mathrm{draft}}_{ab}(f)`` in the order of
+[`detector_pairs`](@ref)`(measurement)` with shape `(npair, nfreq)`, columns in band order,
+where ``\\mathbb{E}[X_{ab}(f)\\mid\\Lambda] = \\Gamma_{ab}(f) S_h(f\\mid\\Lambda)``.
 Retaining the unnormalized ``X_{ab}(f)`` preserves bins where ``\\Gamma_{ab}(f) = 0``.
+
+The estimator-based constructor copies the estimator's bands, the canonical pair labels
+of its network and the supplied matrix and counts. Use [`frequencies`](@ref) for the flat
+vector of bin centers and [`select_network`](@ref) to take the rows of a sub-network.
 """
-struct CrossCorrelationMeasurement
-    frequencies::Vector{Float64}
+struct CrossCorrelationMeasurement{B <: Tuple}
+    bands::B
+    pairs::Vector{Tuple{Symbol, Symbol}}
     cross_correlation_estimator::Matrix{Float64}
     segment_counts::Vector{Int}
     function CrossCorrelationMeasurement(
-            frequencies::Vector{Float64},
+            bands::Tuple,
+            pairs::Vector{Tuple{Symbol, Symbol}},
             cross_correlation_estimator::Matrix{Float64},
             segment_counts::Vector{Int}
         )
-        size(cross_correlation_estimator, 2) == length(frequencies) ||
-            throw(DimensionMismatch("cross_correlation_estimator columns must match frequencies"))
-        return new(frequencies, cross_correlation_estimator, segment_counts)
+        checked = _normalize_bands(bands)
+        allunique(pairs) || throw(ArgumentError("detector pairs must be unique"))
+        all(pair -> pair[1] < pair[2], pairs) ||
+            throw(ArgumentError("detector pairs must name two distinct detectors in sorted order"))
+        size(cross_correlation_estimator, 1) == length(pairs) ||
+            throw(DimensionMismatch("cross_correlation_estimator must have one row per detector pair"))
+        size(cross_correlation_estimator, 2) == sum(length, checked) ||
+            throw(DimensionMismatch("cross_correlation_estimator must have one column per frequency center"))
+        return new{typeof(checked)}(checked, pairs, cross_correlation_estimator, segment_counts)
     end
+end
+
+function CrossCorrelationMeasurement(
+        e::CrossCorrelationEstimator, X::AbstractMatrix{<:Real}, counts::AbstractVector{<:Integer}
+    )
+    return CrossCorrelationMeasurement(
+        e.bands, detector_pairs(e.network), Matrix{Float64}(X), Vector{Int}(counts)
+    )
+end
+
+frequencies(m::CrossCorrelationMeasurement) = _flatten_bands(m.bands)
+
+"""
+    detector_pairs(measurement) -> Vector{Tuple{Symbol,Symbol}}
+
+Copy of the detector pair labels, one per row of the measurement.
+"""
+detector_pairs(m::CrossCorrelationMeasurement) = copy(m.pairs)
+
+"""
+    select_network(measurement, network) -> CrossCorrelationMeasurement
+
+Independent copy of `measurement` restricted to the pairs of `network`, with rows in
+[`detector_pairs`](@ref)`(network)` order. Bands and segment counts are retained. Throws an
+`ArgumentError` when a pair of `network` is missing from the measurement.
+"""
+function select_network(m::CrossCorrelationMeasurement, network::Network)
+    targets = detector_pairs(network)
+    rows = map(targets) do pair
+        row = findfirst(==(pair), m.pairs)
+        row === nothing &&
+            throw(ArgumentError("measurement has no row for detector pair $(pair)"))
+        row
+    end
+    return CrossCorrelationMeasurement(
+        m.bands, targets, m.cross_correlation_estimator[rows, :], copy(m.segment_counts)
+    )
 end
 
 function _event_sky(source::NamedTuple)
@@ -107,7 +156,9 @@ function project_background(
         _add_pair_power!(power, strain, pairs)
     end
     spectrum = _PAIR_RESPONSE_SCALE .* permutedims(power) ./ duration
-    return CrossCorrelationMeasurement(collect(grid), spectrum, [length(sources)])
+    return CrossCorrelationMeasurement(
+        (grid,), detector_pairs(network), spectrum, [length(sources)]
+    )
 end
 
 function _detector_noise_amplitudes(network, frequencies, segment_duration, outside)
