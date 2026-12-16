@@ -368,7 +368,6 @@ end
     @test amplitude_estimate(weights, signal) ≈ 1
     @test amplitude_variance(weights, covariance(none, _Λ)) ≈
         1 / sum(signal .^ 2 ./ diag(covariance(none, _Λ)))
-    @test_throws MethodError amplitude_weights(full, _Λ)
 
     # Shot-noise dominance at high rate
     Λ_high = merge(_Λ, (; R₀ = 3.0e6))
@@ -993,4 +992,36 @@ end
     covariance_components(family, Λ_masked).detector[1, 1] *= 2
     cov(d).diag[1] *= 2
     @test covariance(family, Λ_masked) == Σ
+end
+
+@testset "amplitude weights solve the dense system for every strategy" begin
+    frequencies = [30.0, 60.0, 90.0]
+    model = _projection_catalog()
+    sky = _sky()
+    mask = Bool[1 0 1; 0 1 1; 1 1 0]
+    Λ₀ = merge(_Λ, (; γ = 1.6, Ξ₀ = 1.0, Ξₙ = 2.0))
+    Λ = merge(Λ₀, (; H0 = 72.0, R₀ = 35.0, γ = 2.3, Ξ₀ = 0.92))
+    strategies = (
+        ShotNoise.None(), ShotNoise.Full(), ShotNoise.Fixed(Λ₀), ShotNoise.Projected(Λ₀; rank = 3),
+    )
+    for shot_noise in strategies
+        family = distribution(
+            _likelihood_estimator(_DETECTORS, frequencies, 1.0), model;
+            mask, shot_noise, sky,
+        )
+        μ = cross_correlation_vector(family, expected_cross_correlation(family, Λ))
+        Σ = Matrix(covariance(family, Λ))
+        w = amplitude_weights(family, Λ)
+        reference = Σ \ μ / (μ' * (Σ \ μ))
+        @test w ≈ reference rtol = 1.0e-8
+        @test amplitude_estimate(w, μ) ≈ 1
+        @test amplitude_variance(w, Σ) ≈ 1 / (μ' * (Σ \ μ)) rtol = 1.0e-8
+        @test amplitude_weights(μ, Σ) ≈ reference rtol = 1.0e-8
+        @test amplitude_weights(μ, Symmetric(Σ)) ≈ reference rtol = 1.0e-8
+        @test amplitude_weights(μ, Diagonal(diag(Σ))) ≈ (μ ./ diag(Σ)) ./ sum(abs2, μ ./ sqrt.(diag(Σ))) rtol = 1.0e-8
+    end
+
+    @test_throws DimensionMismatch amplitude_weights(ones(3), ones(2, 2))
+    @test_throws ArgumentError amplitude_weights(zeros(2), Matrix(1.0I, 2, 2))
+    @test_throws ArgumentError amplitude_weights([1.0, 1.0], [1.0 0.0; 0.0 -1.0])
 end
