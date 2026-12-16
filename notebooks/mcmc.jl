@@ -95,12 +95,12 @@ begin
 
     # The local merger rate R₀ (Gpc^-3 yr^-1) is an ordinary hyperparameter read as
     # `Λ.R₀`. It is pinned at its fiducial by conditioning unless named in `sample_only`.
-    fiducials = (; H0 = 67.66, Ωm = 0.3096, R₀ = local_merger_rate)
+    fiducials = (; H0 = 67.66, Ωₘ = 0.3096, R₀ = local_merger_rate)
 
     # The prior declares every hyperparameter the catalog model reads.
     hyperprior = (
         H0 = Uniform(20.0, 140.0),
-        Ωm = Uniform(0.05, 0.95),
+        Ωₘ = Uniform(0.05, 0.95),
         R₀ = Uniform(10.0, 1000.0),
     )
     unknown = setdiff(sample_only, keys(hyperprior))
@@ -120,7 +120,7 @@ begin
     # Observed band. The catalog band must cover it redshifted over the window; the
     # tail beyond `catalog_frequencies` (high z) truncates to zero by design.
     frequencies = range(20.0; step = 4.0, length = 16)
-    fiducial_cosmology = FlatLCDM(fiducials.H0, fiducials.Ωm)
+    fiducial_cosmology = FlatLCDM(fiducials.H0, fiducials.Ωₘ)
     population = coba(OrderedUniformSourceMassPair(; source_mass_range...))
     draws = QuasiMonteCarlo.sample(
         num_sources, population[(:source_frame_mass, :spin_1z, :spin_2z)], catalog_sampler
@@ -232,9 +232,9 @@ begin
     sampled_prior = NamedTuple{Tuple(sample_only)}(hyperprior)
     @model function catalog_prior(dists)
         H0 ~ dists.H0
-        Ωm ~ dists.Ωm
+        Ωₘ ~ dists.Ωₘ
         R₀ ~ dists.R₀
-        return (; H0, Ωm, R₀)
+        return (; H0, Ωₘ, R₀)
     end
     prior_model = catalog_prior(hyperprior)
     fixed = Base.structdiff(fiducials, sampled_prior)

@@ -1,6 +1,6 @@
 name = "GWPopulations"
 uuid = "7343a58c-bc55-4a1d-bd34-ab1ac9e0cf28"
-version = "0.1.0"
+version = "0.2.0"
 authors = ["binado <bernardopveronese@gmail.com>"]
 
 [deps]
@@ -12,11 +12,11 @@ Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 
 [sources]
 # GravitationalWaves.jl#75 (closes #73). Distributions, including the LAL megaparsec.
-GWDistributions = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWDistributions", rev = "ead7c54adc91ce37d052e6bd78051e6f045221da"}
+GWDistributions = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWDistributions", rev = "0d2b61582533b95d63820f38f14e29df8a88ed16"}
 
 [compat]
 Distributions = "0.25.123"
-GWDistributions = "0.3"
+GWDistributions = "0.4"
 HDF5 = "0.17"
 QuasiMonteCarlo = "0.5.1"
 julia = "1.13"

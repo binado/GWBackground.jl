@@ -19,7 +19,7 @@ Julia workspace for astrophysical stochastic gravitational-wave background (SGWB
 ## Conventions
 
 - Julia 1.13. Run `just fmt` before committing.
-- Keep Unicode scientific identifiers (`Ωm`, `γ`, `Λ`, `R₀`, ...).
+- Keep Unicode scientific identifiers (`Ωₘ`, `γ`, `Λ`, `R₀`, ...).
 - Tests use `Test`, live beside each package as `test/test_<area>.jl`, and must be listed in that package's `test/runtests.jl`. Test-only dependencies go in `<Package>/test/Project.toml`, a workspace member.
 - Run `just test` before opening a pull request.
 - Commits and PR titles use Conventional Commits (`feat:`, `fix:`, `refactor!:` for breaking changes), imperative and scoped to one logical change.

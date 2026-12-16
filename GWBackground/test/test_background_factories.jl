@@ -100,7 +100,7 @@ end
 
     f1 = [20.0, 40.0, 80.0]
     f2 = [15.0, 35.0, 70.0, 120.0]
-    Λ = (; H0 = 67.66, Ωm = 0.3, R₀ = 100.0, μ = 1.7)
+    Λ = (; H0 = 67.66, Ωₘ = 0.3, R₀ = 100.0, μ = 1.7)
 
     for bg in (bg_uniform, bg_reweighted)
         sd1 = spectral_density(bg, f1)
@@ -147,37 +147,37 @@ end
     # ForwardDiff gradients through bound callables match direct evaluation.
     sd_uni = spectral_density(bg_uniform, f1)
     m_uni = intensity_second_moment(bg_uniform, f1)
-    @test ForwardDiff.gradient(x -> sum(sd_uni((; H0 = x[1], Ωm = 0.3, R₀ = x[2]))), [67.66, 100.0]) ≈
+    @test ForwardDiff.gradient(x -> sum(sd_uni((; H0 = x[1], Ωₘ = 0.3, R₀ = x[2]))), [67.66, 100.0]) ≈
         ForwardDiff.gradient(
-        x -> sum(spectral_density(bg_uniform, f1, (; H0 = x[1], Ωm = 0.3, R₀ = x[2]))),
+        x -> sum(spectral_density(bg_uniform, f1, (; H0 = x[1], Ωₘ = 0.3, R₀ = x[2]))),
         [67.66, 100.0]
     )
-    @test ForwardDiff.gradient(x -> sum(m_uni((; H0 = x[1], Ωm = 0.3, R₀ = x[2]))), [67.66, 100.0]) ≈
+    @test ForwardDiff.gradient(x -> sum(m_uni((; H0 = x[1], Ωₘ = 0.3, R₀ = x[2]))), [67.66, 100.0]) ≈
         ForwardDiff.gradient(
-        x -> sum(intensity_second_moment(bg_uniform, f1, (; H0 = x[1], Ωm = 0.3, R₀ = x[2]))),
+        x -> sum(intensity_second_moment(bg_uniform, f1, (; H0 = x[1], Ωₘ = 0.3, R₀ = x[2]))),
         [67.66, 100.0]
     )
 
     sd_rew = spectral_density(bg_reweighted, f1)
     m_rew = intensity_second_moment(bg_reweighted, f1)
     @test ForwardDiff.gradient(
-        x -> sum(sd_rew((; H0 = x[1], Ωm = 0.3, R₀ = x[2], μ = x[3]))),
+        x -> sum(sd_rew((; H0 = x[1], Ωₘ = 0.3, R₀ = x[2], μ = x[3]))),
         [67.66, 100.0, 1.7]
     ) ≈ ForwardDiff.gradient(
-        x -> sum(spectral_density(bg_reweighted, f1, (; H0 = x[1], Ωm = 0.3, R₀ = x[2], μ = x[3]))),
+        x -> sum(spectral_density(bg_reweighted, f1, (; H0 = x[1], Ωₘ = 0.3, R₀ = x[2], μ = x[3]))),
         [67.66, 100.0, 1.7]
     )
     @test ForwardDiff.gradient(
-        x -> sum(m_rew((; H0 = x[1], Ωm = 0.3, R₀ = x[2], μ = x[3]))),
+        x -> sum(m_rew((; H0 = x[1], Ωₘ = 0.3, R₀ = x[2], μ = x[3]))),
         [67.66, 100.0, 1.7]
     ) ≈ ForwardDiff.gradient(
-        x -> sum(intensity_second_moment(bg_reweighted, f1, (; H0 = x[1], Ωm = 0.3, R₀ = x[2], μ = x[3]))),
+        x -> sum(intensity_second_moment(bg_reweighted, f1, (; H0 = x[1], Ωₘ = 0.3, R₀ = x[2], μ = x[3]))),
         [67.66, 100.0, 1.7]
     )
 
     insp_sd = spectral_density(bg_inspiral, f1)
-    x = [Λ.H0, Λ.Ωm, Λ.R₀]
-    params(v) = (; H0 = v[1], Ωm = v[2], R₀ = v[3])
+    x = [Λ.H0, Λ.Ωₘ, Λ.R₀]
+    params(v) = (; H0 = v[1], Ωₘ = v[2], R₀ = v[3])
     g_bound = ForwardDiff.gradient(v -> sum(insp_sd(params(v))), x)
     g_direct = ForwardDiff.gradient(
         v -> sum(spectral_density(bg_inspiral, f1, params(v))), x

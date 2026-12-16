@@ -114,7 +114,7 @@ end
         maximum_component_mass = _MMAX,
         redshift_quadrature_order = 8
     )
-    Λ = (; H0 = 67.66, Ωm = 0.3, R₀ = 30.0)
+    Λ = (; H0 = 67.66, Ωₘ = 0.3, R₀ = 30.0)
     spectrum = spectral_density(background, frequencies, Λ)
     @test all(spectrum .> 0)
     @test spectral_density(background, frequencies, merge(Λ, (; R₀ = 60.0))) ≈ 2 .* spectrum
@@ -128,7 +128,7 @@ end
                 JULIAN_YEAR_SEC
         ) / hubble_constant_si(Λ.H0)
     end
-    cosmology = FlatLCDM(Λ.H0, Λ.Ωm)
+    cosmology = FlatLCDM(Λ.H0, Λ.Ωₘ)
     weights = let
         midpoint = 1.0
         half = 1.0
@@ -160,9 +160,9 @@ end
         minimum_component_mass = _MMIN,
         maximum_component_mass = _MMAX,
         redshift_quadrature_order = 8,
-        cosmology = Λ -> FlatLCDM(100 * Λ.h, Λ.Ωm)
+        cosmology = Λ -> FlatLCDM(100 * Λ.h, Λ.Ωₘ)
     )
-    @test spectral_density(reduced_bg, frequencies, (; h = Λ.H0 / 100, Ωm = Λ.Ωm, R₀ = Λ.R₀)) ≈ spectrum
+    @test spectral_density(reduced_bg, frequencies, (; h = Λ.H0 / 100, Ωₘ = Λ.Ωₘ, R₀ = Λ.R₀)) ≈ spectrum
     @inferred spectral_density(background, frequencies, Λ)
 
     @test_throws ArgumentError spectral_density(background, Float64[], Λ)

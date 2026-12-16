@@ -1,6 +1,6 @@
 name = "GWBackground"
 uuid = "6a24b920-6d62-45b7-87dc-84df6f794d62"
-version = "0.3.0"
+version = "0.4.0"
 authors = ["binado <bernardopveronese@gmail.com>"]
 
 [deps]
@@ -27,7 +27,7 @@ Turing = "fce5fe82-541a-59a6-adf8-730c64b5f9a0"
 # Path deps that are workspace members are sourced from the repo-root Project.toml.
 # Repeating `../…` here makes Pkg's manifest-path check fail inside the workspace.
 # GravitationalWaves.jl#75 (closes #73). Distributions, including the LAL megaparsec.
-GWDistributions = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWDistributions", rev = "ead7c54adc91ce37d052e6bd78051e6f045221da"}
+GWDistributions = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWDistributions", rev = "0d2b61582533b95d63820f38f14e29df8a88ed16"}
 FrequencyDomainWaveforms = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/FrequencyDomainWaveforms", rev = "ead7c54adc91ce37d052e6bd78051e6f045221da"}
 # FrequencyDomainWaveforms' own [sources] are relative paths. Those siblings are not
 # on disk during resolve, so the same commit is declared here.
@@ -36,21 +36,21 @@ GWParameterConversion = {url = "https://github.com/binado/GravitationalWaves.jl"
 GWSeries = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWSeries", rev = "ead7c54adc91ce37d052e6bd78051e6f045221da"}
 GWDetectors = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWDetectors", rev = "ead7c54adc91ce37d052e6bd78051e6f045221da"}
 GWNoise = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWNoise", rev = "ead7c54adc91ce37d052e6bd78051e6f045221da"}
-BackgroundCosmology = {url = "https://github.com/binado/BackgroundCosmology.jl", rev = "134040163d90df97aeb2b6bd1b964299e562c9f6"}
+BackgroundCosmology = {url = "https://github.com/binado/BackgroundCosmology.jl", rev = "6992dee3c2abae6822f27b98ca99af1dfcd24822"}
 
 [extensions]
 GWBackgroundForwardDiffExt = "ForwardDiff"
 GWBackgroundTuringExt = "Turing"
 
 [compat]
-BackgroundCosmology = "0.3"
+BackgroundCosmology = "0.4"
 DataInterpolations = "8"
 Distributions = "0.25.123"
 FastGaussQuadrature = "1"
 ForwardDiff = "1.3.3"
 FrequencyDomainWaveforms = "0.4"
 GWDetectors = "0.3"
-GWDistributions = "0.3"
+GWDistributions = "0.4"
 GWNoise = "0.3"
 PDMats = "0.11"
 Turing = "0.45"

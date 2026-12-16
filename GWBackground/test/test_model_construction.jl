@@ -4,7 +4,7 @@ using BackgroundCosmology:
     luminosity_distance, w
 
 @testset "model cosmology constructors" begin
-    base = (H0 = 67.0, Ωm = 0.3, γ = 2.7, κ = 5.7, zpeak = 2.0)
+    base = (H0 = 67.0, Ωₘ = 0.3, γ = 2.7, κ = 5.7, zpeak = 2.0)
     @test cosmology(FlatLCDM, base) isa FlatLCDM
 
     Λ_w0 = (; base..., w0 = -0.9)

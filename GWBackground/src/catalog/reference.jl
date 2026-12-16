@@ -259,8 +259,8 @@ independent of any observed frequency grid.
 `merger_rate(z, Λ)` returns the source-frame rate density at one redshift, in
 Gpc⁻³ yr⁻¹. `weighting` is an [`AbstractWeighting`](@ref) that selects the target population.
 `cosmology(Λ)` returns the `AbstractCosmology` at a hyperparameter point: a cosmology type
-builds itself from the matching fields of `Λ` (`FlatWCDM` reads `H0`, `Ωm`, `w0`), and any
-other callable reparametrises, e.g. `Λ -> FlatLCDM(100 * Λ.h, Λ.Ωm)`.
+builds itself from the matching fields of `Λ` (`FlatWCDM` reads `H0`, `Ωₘ`, `w0`), and any
+other callable reparametrises, e.g. `Λ -> FlatLCDM(100 * Λ.h, Λ.Ωₘ)`.
 
 The catalog is face-on, so the spectrum applies the `2/5` inclination average itself.
 Observed frequencies are supplied when evaluating [`spectral_density`](@ref),

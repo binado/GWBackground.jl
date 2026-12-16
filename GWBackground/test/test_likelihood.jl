@@ -111,7 +111,7 @@ struct _SpectrumToy <: AbstractBackground end
 GWBackground.spectral_density(::_SpectrumToy, ::AbstractVector{<:Real}, Λ::NamedTuple) = Λ.spectrum
 
 const _DETECTORS = Network([:H1, :L1, :V1])
-const _Λ = (; H0 = 67.66, Ωm = 0.3, R₀ = 30.0)
+const _Λ = (; H0 = 67.66, Ωₘ = 0.3, R₀ = 30.0)
 
 # One effective segment spanning `observation_time` Julian years.
 function _likelihood_estimator(network, frequencies, observation_time)
@@ -679,9 +679,9 @@ end
     )
     toy_bg = _PowerLawToy()
 
-    Λ_uniform = (; H0 = 67.66, Ωm = 0.3, R₀ = 30.0, γ = 2.0)
-    Λ_reweighted = (; H0 = 67.66, Ωm = 0.3, R₀ = 30.0, μ = 33.0)
-    Λ_inspiral = (; H0 = 67.66, Ωm = 0.3, R₀ = 30.0)
+    Λ_uniform = (; H0 = 67.66, Ωₘ = 0.3, R₀ = 30.0, γ = 2.0)
+    Λ_reweighted = (; H0 = 67.66, Ωₘ = 0.3, R₀ = 30.0, μ = 33.0)
+    Λ_inspiral = (; H0 = 67.66, Ωₘ = 0.3, R₀ = 30.0)
     Λ_toy = (; A = 1.0e-46, α = -2.3)
 
     # CompactBinaryBackground (uniform) × all 4 ShotNoise strategies, including masked data
@@ -713,11 +713,11 @@ end
         @test eval.importance_relative_ess == 1.0
 
         grad_ll = ForwardDiff.gradient(
-            θ -> loglikelihood(ℒ, (; H0 = θ[1], Ωm = 0.3, R₀ = θ[2], γ = θ[3])),
+            θ -> loglikelihood(ℒ, (; H0 = θ[1], Ωₘ = 0.3, R₀ = θ[2], γ = θ[3])),
             [Λ_uniform.H0, Λ_uniform.R₀, Λ_uniform.γ],
         )
         grad_ref = ForwardDiff.gradient(
-            θ -> logpdf(corr((; H0 = θ[1], Ωm = 0.3, R₀ = θ[2], γ = θ[3])), x),
+            θ -> logpdf(corr((; H0 = θ[1], Ωₘ = 0.3, R₀ = θ[2], γ = θ[3])), x),
             [Λ_uniform.H0, Λ_uniform.R₀, Λ_uniform.γ],
         )
         @test grad_ll ≈ grad_ref rtol = 1.0e-11
@@ -742,11 +742,11 @@ end
         @test eval.importance_relative_ess ≈ GWBackground.importance_relative_ess(reweighted_bg, Λ_reweighted)
 
         grad_ll = ForwardDiff.gradient(
-            θ -> loglikelihood(ℒ, (; H0 = θ[1], Ωm = 0.3, R₀ = θ[2], μ = θ[3])),
+            θ -> loglikelihood(ℒ, (; H0 = θ[1], Ωₘ = 0.3, R₀ = θ[2], μ = θ[3])),
             [Λ_reweighted.H0, Λ_reweighted.R₀, Λ_reweighted.μ],
         )
         grad_ref = ForwardDiff.gradient(
-            θ -> logpdf(corr((; H0 = θ[1], Ωm = 0.3, R₀ = θ[2], μ = θ[3])), x),
+            θ -> logpdf(corr((; H0 = θ[1], Ωₘ = 0.3, R₀ = θ[2], μ = θ[3])), x),
             [Λ_reweighted.H0, Λ_reweighted.R₀, Λ_reweighted.μ],
         )
         @test grad_ll ≈ grad_ref rtol = 1.0e-11
@@ -754,7 +754,7 @@ end
 
     # InspiralBackground and minimal custom AbstractBackground (ShotNoise.None)
     for (bg, Λ_bg, extract, θ0) in (
-            (inspiral_bg, Λ_inspiral, θ -> (; H0 = θ[1], Ωm = θ[2], R₀ = θ[3]), [67.66, 0.3, 30.0]),
+            (inspiral_bg, Λ_inspiral, θ -> (; H0 = θ[1], Ωₘ = θ[2], R₀ = θ[3]), [67.66, 0.3, 30.0]),
             (toy_bg, Λ_toy, θ -> (; A = θ[1], α = θ[2]), [1.0e-46, -2.3]),
         )
         estimator = _likelihood_estimator(_DETECTORS, frequencies, observation_time)
@@ -812,7 +812,7 @@ end
         minimum_redshift = 0.05,
         maximum_redshift = 1.0,
     )
-    Λ_rew = (; H0 = 67.66, Ωm = 0.3, R₀ = 30.0, μ = 33.0)
+    Λ_rew = (; H0 = 67.66, Ωₘ = 0.3, R₀ = 30.0, μ = 33.0)
     X = zeros(3, 3)
 
     for shot_noise in (ShotNoise.None(), ShotNoise.Full(), ShotNoise.Fixed(Λ_rew))
@@ -860,18 +860,18 @@ end
         _likelihood_estimator(_DETECTORS, frequencies, observation_time), uniform_bg,
     )
     ℒ_none = likelihood(corr_none, X)
-    @test loglikelihood(ℒ_none, (; H0 = 67.66, Ωm = 0.3, R₀ = NaN, γ = 2.0)) == -Inf
-    @test loglikelihood(ℒ_none, (; H0 = 67.66, Ωm = 0.3, R₀ = Inf, γ = 2.0)) == -Inf
+    @test loglikelihood(ℒ_none, (; H0 = 67.66, Ωₘ = 0.3, R₀ = NaN, γ = 2.0)) == -Inf
+    @test loglikelihood(ℒ_none, (; H0 = 67.66, Ωₘ = 0.3, R₀ = Inf, γ = 2.0)) == -Inf
 
     # Non-PD covariance -> -Inf without throwing PosDefException
-    Λ_base = (; H0 = 67.66, Ωm = 0.3, R₀ = 30.0, γ = 2.0)
+    Λ_base = (; H0 = 67.66, Ωₘ = 0.3, R₀ = 30.0, γ = 2.0)
     for shot_noise in (ShotNoise.Full(), ShotNoise.Projected(Λ_base; rank = 2))
         corr = distribution(
             _likelihood_estimator(_DETECTORS, frequencies, observation_time), uniform_bg;
             shot_noise, sky,
         )
         ℒ = likelihood(corr, X)
-        @test loglikelihood(ℒ, (; H0 = 67.66, Ωm = 0.3, R₀ = -1.0e30, γ = 2.0)) == -Inf
+        @test loglikelihood(ℒ, (; H0 = 67.66, Ωₘ = 0.3, R₀ = -1.0e30, γ = 2.0)) == -Inf
     end
 
     # Reweighting: NaN/+Inf log weights -> -Inf, all -Inf log weights -> finite score with ESS == 0.0
@@ -892,15 +892,15 @@ end
         weighting = Reweighting((intrinsic, Λ) -> fill(Λ.w, 2)),
     )
     rew_freqs = [20.0, 40.0, 60.0]
-    for shot_noise in (ShotNoise.None(), ShotNoise.Full(), ShotNoise.Fixed((; H0 = 67.66, Ωm = 0.3, R₀ = 30.0, w = 0.0)))
+    for shot_noise in (ShotNoise.None(), ShotNoise.Full(), ShotNoise.Fixed((; H0 = 67.66, Ωₘ = 0.3, R₀ = 30.0, w = 0.0)))
         corr = distribution(
             _likelihood_estimator(_DETECTORS, rew_freqs, observation_time), flagged_bg;
             shot_noise, sky,
         )
         ℒ = likelihood(corr, X)
-        @test loglikelihood(ℒ, (; H0 = 67.66, Ωm = 0.3, R₀ = 30.0, w = NaN)) == -Inf
-        @test loglikelihood(ℒ, (; H0 = 67.66, Ωm = 0.3, R₀ = 30.0, w = Inf)) == -Inf
-        zero_ess = GWBackground._evaluate_likelihood(ℒ, (; H0 = 67.66, Ωm = 0.3, R₀ = 30.0, w = -Inf))
+        @test loglikelihood(ℒ, (; H0 = 67.66, Ωₘ = 0.3, R₀ = 30.0, w = NaN)) == -Inf
+        @test loglikelihood(ℒ, (; H0 = 67.66, Ωₘ = 0.3, R₀ = 30.0, w = Inf)) == -Inf
+        zero_ess = GWBackground._evaluate_likelihood(ℒ, (; H0 = 67.66, Ωₘ = 0.3, R₀ = 30.0, w = -Inf))
         @test isfinite(zero_ess.loglikelihood)
         @test zero_ess.importance_relative_ess == 0.0
     end
