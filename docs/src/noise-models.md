@@ -377,6 +377,26 @@ directly. If you infer intrinsic population parameters with importance
 weights and want to include shot noise, use `Full` or `Fixed`.
 `ShotNoise.Projected` raises an `ArgumentError` with a `Reweighting`.
 
+## Physical shot-noise budget
+
+`ShotNoise.Full()` is a sum of physical terms, and [`shot_noise_components`](@ref)`(estimator, background, Λ; sky, mask = nothing)` returns them without adding work to ordinary likelihood evaluations. For the counted vector with exposure ``T`` (seconds), total merger rate ``\mathcal{R}`` and mean ``\mu``, it returns `(; count, intensity, linear, circular)` with
+
+```math
+\text{count}_{ij} = \frac{\mu_i\mu_j}{\mathcal{R}T},\qquad
+\text{intensity}_{ij} = \frac{(5/2)^2}{T} II_{ij} M_{ij} - \text{count}_{ij},
+```
+
+```math
+\text{linear}_{ij} = \frac{(5/2)^2}{T}\frac{QQ_{ij}+UU_{ij}}{71} M_{ij},\qquad
+\text{circular}_{ij} = \frac{(5/2)^2}{T}\frac{69}{71} VV_{ij} M_{ij},
+```
+
+where ``M`` is the raw intensity second moment per unit time and the Stokes overlaps are those of the sky sample. The four matrices sum to the shot component of `covariance_components(family, Λ)` for the same mask and sky, cross-band blocks included, and are all zero when the merger rate is zero. The total Fisher correction already includes the mixed terms, so the split attributes the budget but is not a sum of separate Fisher terms.
+
+## Optimal amplitude weights
+
+`amplitude_weights(family, Λ)` returns weights ``w = \Sigma^{-1}\mu / (\mu^T\Sigma^{-1}\mu)`` with unit response ``w^T\mu = 1``, for every strategy. `None` divides by the diagonal, `Full` solves densely, `Fixed` reuses the cached factor and `Projected` solves in the whitened reduced basis without rebuilding the dense covariance. `amplitude_weights(μ, Σ)` reuses a mean and covariance you already computed, and a zero response throws an `ArgumentError`. The amplitude variance is `amplitude_variance(w, Σ)`.
+
 ## Choosing a variant
 
 | Variant | Covariance | QR compression | When to use it |

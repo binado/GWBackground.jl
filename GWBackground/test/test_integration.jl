@@ -1,5 +1,7 @@
 using BackgroundCosmology: FlatLCDM, luminosity_distance
 using Distributions: Uniform, logpdf
+using LinearAlgebra: Symmetric, dot, logdet
+using Random: Xoshiro
 using ForwardDiff: ForwardDiff
 using GWBackground:
     GWBackground,
@@ -12,6 +14,17 @@ using GWBackground:
     ShotNoise,
     UniformWeights,
     _direct_likelihood,
+    amplitude_estimate,
+    amplitude_weights,
+    covariance,
+    covariance_components,
+    cross_correlation_vector,
+    detector_pairs,
+    distribution,
+    select_network,
+    shot_noise_components,
+    simulation,
+    CBCBackgroundInjection,
     expected_cross_correlation,
     gwbackground_turing_model,
     importance_relative_ess,
@@ -19,7 +32,7 @@ using GWBackground:
     loglikelihood,
     spectral_density,
     total_merger_rate
-using HDF5: HDF5
+using JLD2: JLD2
 using GWDistributions: year_to_second
 using Test
 
@@ -32,13 +45,9 @@ end
 using Turing
 using Turing: DynamicPPL
 
-@testset "End-to-end v2 HDF5 measurement, masked likelihoods, and conditioned Turing model" begin
-    fixture_path = joinpath(@__DIR__, "fixtures", "astrogwb_background.h5")
-    fixture_measurement = read(fixture_path, CrossCorrelationMeasurement)
-    @test fixture_measurement.frequencies == [10.0, 20.0, 40.0, 80.0, 160.0]
-    @test size(fixture_measurement.cross_correlation_estimator) == (3, 5)
-
-    # Build two frequency-grid-independent backgrounds and bind them to the fixture's grid.
+@testset "End-to-end JLD2 measurement, masked likelihoods, and conditioned Turing model" begin
+    # Build two frequency-grid-independent backgrounds and evaluate them on a small grid.
+    grid = [10.0, 20.0, 30.0, 60.0, 80.0]
     cosmology = FlatLCDM(67.66, 0.3096)
     ref_freqs = collect(range(5.0; step = 5.0, length = 80))
     intensity = hcat(fill(1.0e-43, length(ref_freqs)), fill(2.0e-43, length(ref_freqs)))
@@ -70,14 +79,14 @@ using Turing: DynamicPPL
     )
 
     Λ = (; H0 = 67.66, Ωm = 0.3096, R₀ = 30.0)
-    @test length(spectral_density(cbc, fixture_measurement.frequencies, Λ)) == 5
-    @test length(spectral_density(inspiral, fixture_measurement.frequencies, Λ)) == 5
-    @test spectral_density(cbc, fixture_measurement.frequencies)(Λ) ≈
-        spectral_density(cbc, fixture_measurement.frequencies, Λ)
-    @test spectral_density(inspiral, fixture_measurement.frequencies)(Λ) ≈
-        spectral_density(inspiral, fixture_measurement.frequencies, Λ)
+    @test length(spectral_density(cbc, grid, Λ)) == 5
+    @test length(spectral_density(inspiral, grid, Λ)) == 5
+    @test spectral_density(cbc, grid)(Λ) ≈
+        spectral_density(cbc, grid, Λ)
+    @test spectral_density(inspiral, grid)(Λ) ≈
+        spectral_density(inspiral, grid, Λ)
 
-    # Round-trip a uniformly-spaced v2 HDF5 CrossCorrelationMeasurement for likelihood scoring.
+    # Round-trip a uniformly-spaced CrossCorrelationMeasurement through JLD2 for likelihood scoring.
     network = Network([:H1, :L1, :V1])
     uniform_freqs = collect(range(20.0; step = 20.0, length = 5))
     mask = Bool[
@@ -85,15 +94,20 @@ using Turing: DynamicPPL
         true false true true true
         true true true true false
     ]
-    tmp_h5 = tempname() * ".h5"
+    tmp_h5 = tempname() * ".jld2"
     try
         template_corr = distribution(
             _integration_estimator(network, uniform_freqs, 1.0), cbc;
             mask, shot_noise = ShotNoise.None(),
         )
         X_expected = expected_cross_correlation(template_corr, Λ)
-        write(tmp_h5, CrossCorrelationMeasurement(uniform_freqs, X_expected, [4, 4]))
-        measurement = read(tmp_h5, CrossCorrelationMeasurement)
+        JLD2.save_object(
+            tmp_h5,
+            CrossCorrelationMeasurement(
+                _integration_estimator(network, uniform_freqs, 1.0), X_expected, [4, 4]
+            )
+        )
+        measurement = JLD2.load_object(tmp_h5)
         X = measurement.cross_correlation_estimator
         x = [70.0, 0.31, 35.0]
         params(v) = (; H0 = v[1], Ωm = v[2], R₀ = v[3])
@@ -101,7 +115,7 @@ using Turing: DynamicPPL
         for (label, bg) in (("CompactBinaryBackground", cbc), ("InspiralBackground", inspiral))
             @testset "$label masked likelihood and gradients" begin
                 corr = distribution(
-                    _integration_estimator(network, measurement.frequencies, 1.0), bg;
+                    _integration_estimator(network, GWBackground.frequencies(measurement), 1.0), bg;
                     mask, shot_noise = ShotNoise.None(),
                 )
                 ℒ = likelihood(corr, X)
@@ -114,9 +128,9 @@ using Turing: DynamicPPL
             end
         end
 
-        # Construct and score a conditioned Turing model on the masked v2 measurement.
+        # Construct and score a conditioned Turing model on the masked reloaded measurement.
         corr = distribution(
-            _integration_estimator(network, measurement.frequencies, 1.0), cbc;
+            _integration_estimator(network, GWBackground.frequencies(measurement), 1.0), cbc;
             mask, shot_noise = ShotNoise.None(),
         )
         ℒ = likelihood(corr, X)
@@ -148,5 +162,74 @@ using Turing: DynamicPPL
         @test recorded[@varname(importance_relative_ess)] ≈ importance_relative_ess(cbc, full_proposal)
     finally
         isfile(tmp_h5) && rm(tmp_h5)
+    end
+end
+
+@testset "combined-network workflow: simulate, reload, select and score" begin
+    model = _projection_catalog()
+    sky = _sky()
+    Λ₀ = merge(_Λ, (; γ = 1.6, Ξ₀ = 1.0, Ξₙ = 2.0))
+    Λ = merge(Λ₀, (; H0 = 72.0, R₀ = 35.0, γ = 2.3, Ξ₀ = 0.92))
+    network = Network([:H1, :L1, :V1])
+    sub = Network([:H1, :L1])
+    kwargs = (; num_segments = 4, segment_duration = 4.0)
+    bands(net) = vcat(
+        CrossCorrelationEstimator(net, 30.0:10.0:50.0; kwargs...),
+        CrossCorrelationEstimator(net, 70.0:20.0:110.0; kwargs...)
+    )
+    union_estimator, sub_estimator = bands(network), bands(sub)
+
+    injection = CBCBackgroundInjection(_likelihood_event_pool(40), TaylorF2(); observer_rate_hz = 0.5)
+    drawn = rand(Xoshiro(11), simulation(union_estimator, injection; detector_noise = true))
+    @test sum(drawn.segment_counts) > 0
+    @test size(drawn.cross_correlation_estimator) == (3, 6)
+
+    # A JLD2 reload keeps the bands, labels and data.
+    path = tempname() * ".jld2"
+    JLD2.save_object(path, drawn)
+    reloaded = JLD2.load_object(path)
+    rm(path)
+    @test reloaded.bands == drawn.bands
+    @test detector_pairs(reloaded) == detector_pairs(drawn)
+    @test reloaded.cross_correlation_estimator == drawn.cross_correlation_estimator
+
+    # The combined draw scores on the full network and, after selection, on a subnetwork.
+    selected = select_network(reloaded, sub)
+    @test detector_pairs(selected) == [(:H1, :L1)]
+    @test selected.cross_correlation_estimator == reloaded.cross_correlation_estimator[1:1, :]
+    @test_throws ArgumentError likelihood(distribution(sub_estimator, model), reloaded)
+    @test_throws ArgumentError likelihood(distribution(union_estimator, model), selected)
+
+    masks = (union = Bool[1 0 1 1 1 1; 1 1 0 1 1 1; 1 1 1 1 0 1], sub = Bool[1, 1, 0, 1, 1, 1])
+    strategies = (
+        ShotNoise.None(), ShotNoise.Full(), ShotNoise.Fixed(Λ₀), ShotNoise.Projected(Λ₀; rank = 3),
+    )
+    scored = (
+        (union_estimator, masks.union, reloaded),
+        (sub_estimator, masks.sub, selected),
+    )
+    for (estimator, mask, data) in scored, shot_noise in strategies
+        family = distribution(estimator, model; mask, shot_noise, sky)
+        x = cross_correlation_vector(family, data.cross_correlation_estimator)
+        μ = cross_correlation_vector(family, expected_cross_correlation(family, Λ))
+        Σ = Matrix(covariance(family, Λ))
+        direct = -(length(x) * log(2π) + logdet(Symmetric(Σ)) + dot(x - μ, Σ \ (x - μ))) / 2
+        ℒ = likelihood(family, data)
+        @test loglikelihood(ℒ, Λ) ≈ direct rtol = 1.0e-8
+        @test loglikelihood(ℒ, Λ) ≈ loglikelihood(_direct_likelihood(family, data.cross_correlation_estimator), Λ) rtol = 1.0e-8
+        @test loglikelihood(ℒ, Λ) ≈ loglikelihood(likelihood(family, data.cross_correlation_estimator), Λ) rtol = 1.0e-12
+
+        # Optimal amplitude weights agree with the dense solve.
+        w = amplitude_weights(family, Λ)
+        @test w ≈ (Σ \ μ) / dot(μ, Σ \ μ) rtol = 1.0e-8
+        @test amplitude_estimate(w, μ) ≈ 1
+    end
+
+    # The physical shot-noise budget reconstructs the Full shot covariance on both networks.
+    for (estimator, mask, _) in scored
+        full = distribution(estimator, model; mask, shot_noise = ShotNoise.Full(), sky)
+        parts = shot_noise_components(estimator, model, Λ; sky, mask)
+        total = sum(Matrix, values(parts))
+        @test total ≈ Matrix(covariance_components(full, Λ).shot) rtol = 1.0e-10
     end
 end

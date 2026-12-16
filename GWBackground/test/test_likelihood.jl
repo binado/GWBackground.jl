@@ -23,11 +23,15 @@ using GWBackground:
     covariance_components,
     cross_correlation_standard_deviation,
     cross_correlation_vector,
+    detector_pairs,
     distribution,
     expected_cross_correlation,
     intensity_second_moment,
     likelihood,
     loglikelihood,
+    select_network,
+    shot_noise_components,
+    total_merger_rate,
     network_spectral_density_estimator,
     simulation,
     spectral_density,
@@ -201,8 +205,6 @@ end
     injection = CBCBackgroundInjection(_likelihood_event_pool(4), TaylorF2(); observer_rate_hz = 0.0)
     toy_Λ = (; A = 1.0e-46, α = -2 / 3)
     restricted = (
-        # A frequency vector rather than a range
-        CrossCorrelationEstimator(network, [30.0, 40.0, 50.0]; num_segments = 2, segment_duration = 4.0),
         # Fractional Fourier modes per bin (0.15 s × 10 Hz = 1.5 modes)
         CrossCorrelationEstimator(network, 30.0:10.0:50.0; num_segments = 2, segment_duration = 0.15),
         # Fewer than one Fourier mode per bin
@@ -211,7 +213,7 @@ end
     for e in restricted
         @test_throws ArgumentError simulation(e, injection)
         family = distribution(e, _PowerLawToy())
-        spectrum = spectral_density(_PowerLawToy(), e.frequencies, toy_Λ)
+        spectrum = spectral_density(_PowerLawToy(), GWBackground.frequencies(e), toy_Λ)
         measurement = rand(Xoshiro(1), simulation(e, FixedSpectrumInjection(spectrum)))
         X = measurement.cross_correlation_estimator
         @test cross_correlation_vector(family, X) ≈ mean(family(toy_Λ)) rtol = 1.0e-12
@@ -235,7 +237,7 @@ end
 
     # Noise-free fixed power is the family mean on counted entries and Γ Sₕ on the full grid.
     noise_free = rand(MersenneTwister(7), simulation(estimator, injection))
-    @test noise_free.frequencies == frequencies
+    @test GWBackground.frequencies(noise_free) == frequencies
     @test noise_free.cross_correlation_estimator ≈ expected_cross_correlation(family, _Λ) rtol = 1.0e-13
     @test cross_correlation_vector(family, noise_free.cross_correlation_estimator) ≈
         mean(gaussian) rtol = 1.0e-13
@@ -270,12 +272,19 @@ end
     end
     @test length(rand(MersenneTwister(9), gaussian)) == count(mask)
 
-    # A shifted grid of equal length and mismatched matrix shapes are rejected.
-    shifted = CrossCorrelationMeasurement(frequencies .+ 1.0, copy(X), copy(measurement.segment_counts))
-    @test_throws DimensionMismatch likelihood(family, shifted)
+    # A shifted grid, other pairs and mismatched matrix shapes are rejected.
+    shifted_estimator = CrossCorrelationEstimator(
+        _DETECTORS, frequencies .+ 1.0; num_segments = 50, segment_duration = 2.0e5
+    )
+    shifted = CrossCorrelationMeasurement(shifted_estimator, X, measurement.segment_counts)
+    @test_throws ArgumentError likelihood(family, shifted)
+    @test_throws ArgumentError likelihood(family, select_network(measurement, Network([:H1, :L1])))
+    reordered = CrossCorrelationMeasurement(
+        measurement.bands, reverse(detector_pairs(measurement)), X, copy(measurement.segment_counts)
+    )
+    @test_throws ArgumentError likelihood(family, reordered)
     @test_throws DimensionMismatch likelihood(family, X[1:2, :])
-    short = CrossCorrelationMeasurement([30.0], X[:, 1:1], [0])
-    @test_throws DimensionMismatch likelihood(family, short)
+    @test_throws DimensionMismatch CrossCorrelationMeasurement(estimator, X[:, 1:1], [0])
 
     # A CBC draw from the shared estimator binds to a family on the same grid.
     network = Network([:H1, :L1])
@@ -285,7 +294,7 @@ end
     draw = rand(Xoshiro(3), simulation(cbc_estimator, cbc; detector_noise = true))
     cbc_family = distribution(cbc_estimator, _PowerLawToy())
     toy_Λ = (; A = 1.0e-46, α = -2 / 3)
-    @test draw.frequencies == cbc_family.frequencies
+    @test GWBackground.frequencies(draw) == cbc_family.frequencies
     @test length(draw.segment_counts) == cbc_estimator.num_segments
     x = cross_correlation_vector(cbc_family, draw.cross_correlation_estimator)
     @test loglikelihood(likelihood(cbc_family, draw), toy_Λ) ≈
@@ -368,7 +377,6 @@ end
     @test amplitude_estimate(weights, signal) ≈ 1
     @test amplitude_variance(weights, covariance(none, _Λ)) ≈
         1 / sum(signal .^ 2 ./ diag(covariance(none, _Λ)))
-    @test_throws MethodError amplitude_weights(full, _Λ)
 
     # Shot-noise dominance at high rate
     Λ_high = merge(_Λ, (; R₀ = 3.0e6))
@@ -993,4 +1001,141 @@ end
     covariance_components(family, Λ_masked).detector[1, 1] *= 2
     cov(d).diag[1] *= 2
     @test covariance(family, Λ_masked) == Σ
+end
+
+@testset "amplitude weights solve the dense system for every strategy" begin
+    frequencies = [30.0, 60.0, 90.0]
+    model = _projection_catalog()
+    sky = _sky()
+    mask = Bool[1 0 1; 0 1 1; 1 1 0]
+    Λ₀ = merge(_Λ, (; γ = 1.6, Ξ₀ = 1.0, Ξₙ = 2.0))
+    Λ = merge(Λ₀, (; H0 = 72.0, R₀ = 35.0, γ = 2.3, Ξ₀ = 0.92))
+    strategies = (
+        ShotNoise.None(), ShotNoise.Full(), ShotNoise.Fixed(Λ₀), ShotNoise.Projected(Λ₀; rank = 3),
+    )
+    for shot_noise in strategies
+        family = distribution(
+            _likelihood_estimator(_DETECTORS, frequencies, 1.0), model;
+            mask, shot_noise, sky,
+        )
+        μ = cross_correlation_vector(family, expected_cross_correlation(family, Λ))
+        Σ = Matrix(covariance(family, Λ))
+        w = amplitude_weights(family, Λ)
+        reference = Σ \ μ / (μ' * (Σ \ μ))
+        @test w ≈ reference rtol = 1.0e-8
+        @test amplitude_estimate(w, μ) ≈ 1
+        @test amplitude_variance(w, Σ) ≈ 1 / (μ' * (Σ \ μ)) rtol = 1.0e-8
+        @test amplitude_weights(μ, Σ) ≈ reference rtol = 1.0e-8
+        @test amplitude_weights(μ, Symmetric(Σ)) ≈ reference rtol = 1.0e-8
+        @test amplitude_weights(μ, Diagonal(diag(Σ))) ≈ (μ ./ diag(Σ)) ./ sum(abs2, μ ./ sqrt.(diag(Σ))) rtol = 1.0e-8
+    end
+
+    @test_throws DimensionMismatch amplitude_weights(ones(3), ones(2, 2))
+    @test_throws ArgumentError amplitude_weights(zeros(2), Matrix(1.0I, 2, 2))
+    @test_throws ArgumentError amplitude_weights([1.0, 1.0], [1.0 0.0; 0.0 -1.0])
+end
+
+@testset "joint Gaussian over composed bands" begin
+    model = _projection_catalog()
+    sky = _sky()
+    Λ₀ = merge(_Λ, (; γ = 1.6, Ξ₀ = 1.0, Ξₙ = 2.0))
+    Λ = merge(Λ₀, (; H0 = 72.0, R₀ = 35.0, γ = 2.3, Ξ₀ = 0.92))
+    kwargs = (; num_segments = 1, segment_duration = year_to_second(0.4))
+    whole = CrossCorrelationEstimator(_DETECTORS, [30.0, 40.0, 50.0, 60.0]; kwargs...)
+    split = vcat(
+        CrossCorrelationEstimator(_DETECTORS, [30.0, 40.0]; kwargs...),
+        CrossCorrelationEstimator(_DETECTORS, [50.0, 60.0]; kwargs...)
+    )
+    mask = Bool[1 0 1 1; 1 1 0 1; 0 1 1 1]
+    strategies = (
+        ShotNoise.None(), ShotNoise.Full(), ShotNoise.Fixed(Λ₀), ShotNoise.Projected(Λ₀; rank = 3),
+    )
+    for shot_noise in strategies
+        a = distribution(whole, model; mask, shot_noise, sky)
+        b = distribution(split, model; mask, shot_noise, sky)
+        @test mean(a(Λ)) ≈ mean(b(Λ)) rtol = 1.0e-12
+        @test Matrix(covariance(a, Λ)) ≈ Matrix(covariance(b, Λ)) rtol = 1.0e-10
+        x = mean(a(Λ)) .+ 1.0e-48 .* collect(1.0:count(mask))
+        flat = zeros(12)
+        flat[a.index] .= x
+        matrix = permutedims(reshape(flat, 4, 3))
+        @test loglikelihood(likelihood(a, matrix), Λ) ≈ loglikelihood(likelihood(b, matrix), Λ) rtol = 1.0e-10
+    end
+
+    # Unequal widths: detector variance scales with each band's own width and the
+    # cross-band block is the connected Stokes kernel times the raw second moment.
+    wide = vcat(
+        CrossCorrelationEstimator(_DETECTORS, [30.0, 40.0]; kwargs...),
+        CrossCorrelationEstimator(_DETECTORS, [60.0, 80.0]; kwargs...)
+    )
+    freqs = GWBackground.frequencies(wide)
+    family = distribution(wide, model; shot_noise = ShotNoise.Full(), sky)
+    T = kwargs.segment_duration
+    components = covariance_components(family, Λ)
+    widths = [10.0, 10.0, 20.0, 20.0]
+    for (p, (first, second)) in enumerate(detector_pairs(_DETECTORS)), i in 1:4
+        Sa = GWBackground.psd(freqs[i], _DETECTORS[first].psd; outside = :inf)
+        Sb = GWBackground.psd(freqs[i], _DETECTORS[second].psd; outside = :inf)
+        expected = NORMALIZED_ORF_SCALE^2 * Sa * Sb / (2 * T * widths[i])
+        @test components.detector[(p - 1) * 4 + i, (p - 1) * 4 + i] ≈ expected rtol = 1.0e-10
+    end
+    stokes = stokes_overlap_reduction_functions(_DETECTORS, freqs, sky)
+    K = @. stokes.II + (stokes.QQ + stokes.UU) / 71 + (69 / 71) * stokes.VV
+    M = intensity_second_moment(model, freqs, Λ)
+    # pair 1 at the first band's bin 2 versus pair 2 at the second band's bin 3
+    row, column = (1 - 1) * 4 + 2, (2 - 1) * 4 + 3
+    direct = NORMALIZED_ORF_SCALE^2 * K[1, 2, 2, 3] * M[2, 3] / T
+    @test direct != 0
+    @test Matrix(components.shot)[row, column] ≈ direct rtol = 1.0e-10
+    @test Matrix(covariance(family, Λ))[row, column] ≈ direct rtol = 1.0e-10
+end
+
+@testset "physical shot-noise components" begin
+    model = _projection_catalog()
+    sky = _sky()
+    Λ = merge(_Λ, (; γ = 2.3, Ξ₀ = 0.92, Ξₙ = 2.0))
+    kwargs = (; num_segments = 1, segment_duration = year_to_second(0.4))
+    wide = vcat(
+        CrossCorrelationEstimator(_DETECTORS, [30.0, 40.0]; kwargs...),
+        CrossCorrelationEstimator(_DETECTORS, [60.0, 80.0]; kwargs...)
+    )
+    mask = Bool[1 0 1 1; 1 1 0 1; 0 1 1 1]
+    for mask_choice in (nothing, mask)
+        full = distribution(wide, model; mask = mask_choice, shot_noise = ShotNoise.Full(), sky)
+        parts = shot_noise_components(wide, model, Λ; sky, mask = mask_choice)
+        @test keys(parts) == (:count, :intensity, :linear, :circular)
+        shot = Matrix(covariance_components(full, Λ).shot)
+        total = Matrix(parts.count) + Matrix(parts.intensity) + Matrix(parts.linear) + Matrix(parts.circular)
+        @test total ≈ shot rtol = 1.0e-10
+        @test all(p -> size(p) == size(shot), parts)
+        @test keys(covariance_components(full, Λ)) == (:detector, :shot)
+        @test Matrix(covariance(full, Λ)) ≈ Matrix(covariance_components(full, Λ).detector) + shot
+
+        # Analytic terms for a cross-band entry.
+        freqs = GWBackground.frequencies(wide)
+        T = kwargs.segment_duration
+        stokes = stokes_overlap_reduction_functions(_DETECTORS, freqs, sky)
+        M = intensity_second_moment(model, freqs, Λ)
+        rate = total_merger_rate(model, Λ)
+        μ = cross_correlation_vector(full, expected_cross_correlation(full, Λ))
+        flat_index = full.index
+        row = findfirst(==(6), flat_index)       # pair 2, frequency 2
+        column = findfirst(==(11), flat_index)    # pair 3, frequency 3 (second band)
+        @test row !== nothing && column !== nothing
+        scale = NORMALIZED_ORF_SCALE^2 / T
+        @test parts.count[row, column] ≈ μ[row] * μ[column] / (rate * T) rtol = 1.0e-10
+        direct_ii = scale * stokes.II[2, 2, 3, 3] * M[2, 3]
+        @test parts.intensity[row, column] ≈ direct_ii - μ[row] * μ[column] / (rate * T) rtol = 1.0e-8
+        @test parts.linear[row, column] ≈
+            scale * (stokes.QQ[2, 2, 3, 3] + stokes.UU[2, 2, 3, 3]) / 71 * M[2, 3] rtol = 1.0e-10
+        @test parts.circular[row, column] ≈ scale * (69 / 71) * stokes.VV[2, 2, 3, 3] * M[2, 3] rtol = 1.0e-10
+        @test parts.count[row, column] != 0
+    end
+
+    @test_throws ArgumentError shot_noise_components(wide, model, Λ; sky = nothing)
+
+    none = shot_noise_components(wide, model, merge(Λ, (; R₀ = 0.0)); sky, mask)
+    @test all(iszero, Matrix(none.count)) && all(iszero, Matrix(none.intensity))
+    @test all(iszero, Matrix(none.linear)) && all(iszero, Matrix(none.circular))
+    @test size(none.count) == (count(mask), count(mask))
 end

@@ -1,6 +1,9 @@
 using FrequencyDomainWaveforms: TaylorF2
 using GWBackground:
     GWBackground,
+    detector_pairs,
+    frequencies,
+    select_network,
     CrossCorrelationMeasurement,
     Detector,
     Network,
@@ -13,7 +16,6 @@ using GWBackground:
     FixedSpectrumInjection,
     simulation
 using GWDistributions: second_to_year, year_to_second
-using HDF5: HDF5, attrs, h5open
 using Random: Xoshiro
 using Statistics: mean, std
 using Test
@@ -71,7 +73,7 @@ const _ONE_YEAR = (; num_segments = 1, segment_duration = year_to_second(1.0))
     quiet = rand(Xoshiro(1), experiment)
     other = rand(Xoshiro(2), experiment)
     @test quiet isa CrossCorrelationMeasurement
-    @test quiet.frequencies == collect(frequencies)
+    @test GWBackground.frequencies(quiet) == collect(frequencies)
     @test quiet.cross_correlation_estimator == other.cross_correlation_estimator
     for (index, (first, second)) in enumerate(((:H1, :L1), (:H1, :V1), (:L1, :V1)))
         overlap = overlap_reduction_function(
@@ -138,8 +140,8 @@ end
     spectrum .*= 2
     second = rand(Xoshiro(1), experiment)
     @test second.cross_correlation_estimator ≈ 2 .* first.cross_correlation_estimator
-    @test first.frequencies !== second.frequencies
-    @test first.frequencies !== estimator.frequencies
+    @test first.cross_correlation_estimator !== second.cross_correlation_estimator
+    @test first.segment_counts !== second.segment_counts
     first.cross_correlation_estimator .= 0
     first.segment_counts .= -1
     third = rand(Xoshiro(1), experiment)
@@ -171,44 +173,6 @@ end
     @test all(!iszero, noisy.cross_correlation_estimator)
 end
 
-@testset "background HDF5 round trip" begin
-    @test Base.get_extension(GWBackground, :GWBackgroundHDF5Ext) !== nothing
-    @test which(write, (String, CrossCorrelationMeasurement)).module === GWBackground
-    @test which(read, (String, Type{CrossCorrelationMeasurement})).module === GWBackground
-    measurement = CrossCorrelationMeasurement(
-        [10.0, 20.0, 30.0], [1.0 2.0 3.0; 4.0 5.0 6.0], [2, 0, 5]
-    )
-    path = tempname() * ".h5"
-    @test write(path, measurement) == path
-    recovered = read(path, CrossCorrelationMeasurement)
-    @test recovered.frequencies == measurement.frequencies
-    @test recovered.cross_correlation_estimator == measurement.cross_correlation_estimator
-    @test recovered.segment_counts == measurement.segment_counts
-    h5open(path, "r") do file
-        @test attrs(file)["format_version"] == GWBackground.BACKGROUND_FORMAT_VERSION
-        # HDF5.jl reverses the C layout, so the file's (pairs, frequencies) is (nfreq, npair) here.
-        @test size(file["pair_spectral_density"]) == (3, 2)
-    end
-
-    h5open(path, "r+") do file
-        attrs(file)["format_version"] = GWBackground.BACKGROUND_FORMAT_VERSION + 1
-    end
-    @test_throws ArgumentError read(path, CrossCorrelationMeasurement)
-
-    write(path, measurement)
-    h5open(path, "r+") do file
-        HDF5.delete_attribute(file, "format_version")
-    end
-    @test_throws ArgumentError read(path, CrossCorrelationMeasurement)
-
-    write(path, measurement)
-    h5open(path, "r+") do file
-        HDF5.delete_object(file, "segment_counts")
-    end
-    @test_throws ArgumentError read(path, CrossCorrelationMeasurement)
-    rm(path)
-end
-
 @testset "missing source columns are errors, not defaults" begin
     using GWBackground: waveform_parameters
     source = (mass_1 = 30.0, mass_2 = 25.0, luminosity_distance = 500.0)
@@ -237,9 +201,13 @@ end
     fractional = CrossCorrelationEstimator(network, _FREQUENCIES; num_segments = 2, segment_duration = 0.15)
     @test_throws ArgumentError simulation(fractional, injection)
     vector_grid = CrossCorrelationEstimator(network, collect(_FREQUENCIES); num_segments = 2, segment_duration = 4.0)
-    @test_throws ArgumentError simulation(vector_grid, injection)
-    single_bin = CrossCorrelationEstimator(network, 30.0:10.0:30.0; num_segments = 2, segment_duration = 4.0)
-    @test_throws ArgumentError simulation(single_bin, injection)
+    @test simulation(vector_grid, injection) isa Any
+    @test_throws ArgumentError CrossCorrelationEstimator(
+        network, 30.0:10.0:30.0; num_segments = 2, segment_duration = 4.0
+    )
+    # Every band needs whole segment modes, including bands after the first.
+    ragged = vcat(estimator, CrossCorrelationEstimator(network, 80.0:0.15:81.0; num_segments = 2, segment_duration = 4.0))
+    @test_throws ArgumentError simulation(ragged, injection)
 end
 
 @testset "segmented event-pool simulation" begin
@@ -262,13 +230,13 @@ end
     @test maximum(first.segment_counts) > 1
     @test first.segment_counts == rand(Xoshiro(42), noisy).segment_counts
     @test first.cross_correlation_estimator == rand(Xoshiro(42), quiet).cross_correlation_estimator
-    @test first.frequencies == collect(frequencies)
+    @test GWBackground.frequencies(first) == collect(frequencies)
 
     # Fresh draws from one RNG are independent realizations with their own buffers.
     rng = Xoshiro(42)
     a, b = rand(rng, quiet), rand(rng, quiet)
     @test a.cross_correlation_estimator != b.cross_correlation_estimator
-    @test a.frequencies !== b.frequencies
+    @test a.cross_correlation_estimator !== b.cross_correlation_estimator
     a.cross_correlation_estimator .= 0
     a.segment_counts .= 0
     @test rand(Xoshiro(42), quiet).cross_correlation_estimator == first.cross_correlation_estimator
@@ -361,4 +329,69 @@ end
     @test any(covered) && !all(covered)
     @test all(iszero, spectrum[:, .!covered])
     @test all(!iszero, spectrum[:, covered])
+end
+
+@testset "bands share one event realization" begin
+    network = Network([:H1, :L1, :V1])
+    event = _event()
+    pool = map(value -> fill(value, 64), event)
+    kwargs = (; num_segments = 4, segment_duration = 4.0)
+    injection = CBCBackgroundInjection(pool, TaylorF2(); observer_rate_hz = 0.5)
+    whole = CrossCorrelationEstimator(network, 30.0:10.0:70.0; kwargs...)
+    split = vcat(
+        CrossCorrelationEstimator(network, 30.0:10.0:50.0; kwargs...),
+        CrossCorrelationEstimator(network, 60.0:10.0:70.0; kwargs...)
+    )
+    a = rand(Xoshiro(5), simulation(whole, injection))
+    b = rand(Xoshiro(5), simulation(split, injection))
+    @test sum(a.segment_counts) > 0
+    @test b.segment_counts == a.segment_counts
+    @test b.cross_correlation_estimator ≈ a.cross_correlation_estimator rtol = 1.0e-12
+    @test frequencies(b) == frequencies(a)
+
+    # Unequal widths: every band keeps the shared counts and gets its own mode count.
+    unequal = vcat(
+        CrossCorrelationEstimator(network, 30.0:10.0:50.0; kwargs...),
+        CrossCorrelationEstimator(network, 80.0:20.0:120.0; kwargs...)
+    )
+    single_band = CrossCorrelationEstimator(network, 80.0:20.0:120.0; kwargs...)
+    c = rand(Xoshiro(5), simulation(unequal, injection))
+    d = rand(Xoshiro(5), simulation(single_band, injection))
+    @test size(c.cross_correlation_estimator) == (3, 6)
+    @test c.segment_counts == d.segment_counts
+    @test c.cross_correlation_estimator[:, 4:6] ≈ d.cross_correlation_estimator rtol = 1.0e-12
+
+    # Noise-free sub-networks equal separate seeded draws.
+    sub = Network([:H1, :V1])
+    sub_estimator = vcat(
+        CrossCorrelationEstimator(sub, 30.0:10.0:50.0; kwargs...),
+        CrossCorrelationEstimator(sub, 80.0:20.0:120.0; kwargs...)
+    )
+    selected = select_network(c, sub)
+    separate = rand(Xoshiro(5), simulation(sub_estimator, injection))
+    @test selected.cross_correlation_estimator ≈ separate.cross_correlation_estimator rtol = 1.0e-12
+    @test selected.segment_counts == separate.segment_counts
+    @test selected.bands == separate.bands
+
+    # Fixed spectrum on the flat union grid, with per-band detector scales.
+    spectrum = fill(1.0e-47, 6)
+    long = (; num_segments = 50, segment_duration = 100.0)
+    fixed = vcat(
+        CrossCorrelationEstimator(Network([:H1, :L1]), 30.0:10.0:50.0; long...),
+        CrossCorrelationEstimator(Network([:H1, :L1]), 80.0:20.0:120.0; long...)
+    )
+    quiet = rand(Xoshiro(1), simulation(fixed, FixedSpectrumInjection(spectrum)))
+    overlap = overlap_reduction_function(
+        network[:H1].detector, network[:L1].detector, frequencies(fixed)
+    )
+    @test vec(quiet.cross_correlation_estimator) ≈ overlap .* spectrum
+    @test_throws DimensionMismatch simulation(fixed, FixedSpectrumInjection(spectrum[1:5]))
+    noisy = simulation(fixed, FixedSpectrumInjection(spectrum); detector_noise = true)
+    rng = Xoshiro(3)
+    trials = reduce(vcat, [rand(rng, noisy).cross_correlation_estimator for _ in 1:2000])
+    sigma = cross_correlation_standard_deviation(fixed)
+    @test std(trials; dims = 1) ≈ sigma rtol = 0.1 atol = 0
+    @test sigma[:, 4:6] ≈ cross_correlation_standard_deviation(
+        Network([:H1, :L1]), 80.0:20.0:120.0; observation_time = second_to_year(5000.0)
+    )
 end

@@ -290,3 +290,63 @@ end
         @test overlap ≈ repeated rtol = 1.0e-13
     end
 end
+
+@testset "estimators compose into ordered uniform bands" begin
+    network = Network([:H1, :L1, :V1])
+    kwargs = (; num_segments = 4, segment_duration = 10.0)
+    low = CrossCorrelationEstimator(network, 5.0:1.0:200.0; kwargs...)
+    high = CrossCorrelationEstimator(network, collect(203.0:5.0:1023.0); kwargs...)
+    third = CrossCorrelationEstimator(network, 1100.0:10.0:1200.0; kwargs...)
+    e = vcat(low, high)
+    @test length(e.bands) == 2
+    @test frequencies(e) == vcat(collect(5.0:1.0:200.0), collect(203.0:5.0:1023.0))
+    @test frequencies(vcat(low, high, third)) == vcat(frequencies(e), collect(1100.0:10.0:1200.0))
+    @test length(vcat(vcat(low, high), third).bands) == 3
+    @test e.observation_time == low.observation_time
+    sigma = cross_correlation_standard_deviation(e)
+    @test sigma[:, 1:length(low.bands[1])] ≈ cross_correlation_standard_deviation(low)
+
+    # touching bands are valid, overlapping or reversed bands are not
+    touching = CrossCorrelationEstimator(network, 200.5 .+ (0.5:1.0:10.5); kwargs...)
+    @test length(vcat(low, touching).bands) == 2
+    @test_throws ArgumentError vcat(low, CrossCorrelationEstimator(network, 100.0:1.0:300.0; kwargs...))
+    @test_throws ArgumentError vcat(high, low)
+    @test_throws ArgumentError vcat(
+        low, CrossCorrelationEstimator(network, 300.0:1.0:400.0; num_segments = 5, segment_duration = 10.0)
+    )
+    @test_throws ArgumentError vcat(
+        low, CrossCorrelationEstimator(Network([:H1, :L1]), 300.0:1.0:400.0; kwargs...)
+    )
+    @test_throws ArgumentError CrossCorrelationEstimator(network, [10.0, 20.0, 35.0]; kwargs...)
+    @test_throws ArgumentError CrossCorrelationEstimator(network, [20.0, 10.0]; kwargs...)
+    @test_throws ArgumentError CrossCorrelationEstimator(network, [10.0]; kwargs...)
+end
+
+@testset "measurements carry labels and select sub-networks" begin
+    network = Network([:H1, :L1, :V1])
+    e = vcat(
+        CrossCorrelationEstimator(network, 5.0:1.0:8.0; num_segments = 2, segment_duration = 10.0),
+        CrossCorrelationEstimator(network, 20.0:5.0:30.0; num_segments = 2, segment_duration = 10.0)
+    )
+    X = reshape(collect(1.0:21.0), 3, 7)
+    m = CrossCorrelationMeasurement(e, X, [1, 2])
+    @test frequencies(m) == frequencies(e)
+    @test detector_pairs(m) == detector_pairs(network)
+    @test m.cross_correlation_estimator == X
+    @test m.cross_correlation_estimator !== X
+    @test_throws DimensionMismatch CrossCorrelationMeasurement(e, X[:, 1:6], [1, 2])
+    @test_throws DimensionMismatch CrossCorrelationMeasurement(e, X[1:2, :], [1, 2])
+
+    sub = select_network(m, Network([:L1, :V1]))
+    @test detector_pairs(sub) == [(:L1, :V1)]
+    @test sub.cross_correlation_estimator == X[3:3, :]
+    @test sub.bands == m.bands
+    @test sub.segment_counts == m.segment_counts && sub.segment_counts !== m.segment_counts
+    sub.cross_correlation_estimator[1] = -1.0
+    @test m.cross_correlation_estimator[3, 1] == X[3, 1]
+    @test_throws ArgumentError select_network(sub, network)
+    @test_throws ArgumentError select_network(m, Network([:H1, :K1]))
+    @test_throws ArgumentError CrossCorrelationMeasurement(
+        m.bands, [(:L1, :H1), (:H1, :V1), (:L1, :V1)], X, [1, 2]
+    )
+end

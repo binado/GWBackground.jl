@@ -6,8 +6,8 @@ CurrentModule = GWBackground
 
 ## Physical units and normalization
 
-- `frequencies` are in Hz. The Gaussian likelihood uses uniformly spaced bins.
-- A [`CrossCorrelationEstimator`](@ref) fixes the [`Network`](@ref), the frequency grid and the segmentation: `num_segments` segments of `segment_duration` seconds. Its derived field `observation_time` is the total exposure `num_segments * segment_duration` in Julian years; there is no independent time override.
+- `frequencies` are in Hz. Each frequency band is uniformly spaced; [`frequencies`](@ref)`(x)` returns the flat `Vector{Float64}` of bin centers in band order for an estimator or a measurement.
+- A [`CrossCorrelationEstimator`](@ref) fixes the [`Network`](@ref), one or more uniform frequency bands (stored in `bands`) and the segmentation: `num_segments` segments of `segment_duration` seconds. Its derived field `observation_time` is the total exposure `num_segments * segment_duration` in Julian years; there is no independent time override.
 - `total_merger_rate(bg, Λ)` returns the observer-frame merger rate in Hz ($\mathrm{s}^{-1}$).
 
 A [`CrossCorrelationMeasurement`](@ref) stores the segment-averaged pair statistic $X_{ab}(f)$ in Hz$^{-1}$. Where the overlap reduction function is nonzero, it relates to the draft's overlap-normalized estimator by
@@ -49,12 +49,56 @@ loglikelihood(ℒ, Λ)
 
 A draw from a simulation and a draw from a family are different objects:
 
-- `rand(rng, experiment)` returns a full [`CrossCorrelationMeasurement`](@ref): its own frequencies, the `(P, F)` estimator matrix over every pair and frequency, and one Poisson count per estimator segment. Every call is a new independent realization. [`FixedSpectrumInjection`](@ref)`(Sₕ)` injects a fixed strain spectrum on the estimator grid instead of drawing events; its segment counts are metadata only.
+- `rand(rng, experiment)` returns a full [`CrossCorrelationMeasurement`](@ref): its own bands and pair labels, the `(P, F)` estimator matrix over every pair and frequency, and one Poisson count per estimator segment. Every call is a new independent realization. [`FixedSpectrumInjection`](@ref)`(Sₕ)` injects a fixed strain spectrum on the estimator grid instead of drawing events; its segment counts are metadata only.
 - `family(Λ)` is the multivariate Gaussian law of the length-`N` **counted vector** (pair-major counted entries, see below) at hyperparameters `Λ`, so `rand(rng, family(Λ))` returns a vector, not a measurement. The family always includes detector variance, even when it fits a noise-free injection.
 
-[`likelihood`](@ref)`(family, measurement)` checks that the measurement lies on exactly the estimator grid and binds its matrix; `likelihood(family, X)` binds a `(P, F)` matrix directly. Segment counts are metadata and do not enter the likelihood. Neither form can check detector identities or exposure, so external matrices must already follow the estimator's [`detector_pairs`](@ref) order.
+[`likelihood`](@ref)`(family, measurement)` checks that the measurement carries exactly the estimator's pair labels and bands and binds its matrix; `likelihood(family, X)` binds a `(P, F)` matrix directly. Segment counts are metadata and do not enter the likelihood. The matrix form cannot check detector identities or bands, so external matrices must already follow the estimator's [`detector_pairs`](@ref) order and band layout; prefer a labeled measurement.
 
 For analyses specified by a total observing time only, use one effective segment, for example `num_segments = 1, segment_duration = year_to_second(1.0)` (`year_to_second` from GWDistributions) for one Julian year.
+
+## Single and multiband analyses
+
+A single uniform grid, given as a range or a uniform vector, is one band, and everything above works unchanged. To analyze several bands, build one estimator per band and compose them:
+
+```julia
+low  = CrossCorrelationEstimator(network, 5.0:1.0:200.0; num_segments, segment_duration)
+high = CrossCorrelationEstimator(network, 203.0:5.0:1023.0; num_segments, segment_duration)
+e = vcat(low, high)
+m = rand(rng, simulation(e, injection; detector_noise = true))
+family = distribution(e, background; shot_noise = ShotNoise.Full(), sky)
+ℒ = likelihood(family, m)
+```
+
+- Composition requires matching ordered detector names, geometry, noise curves and segmentation. Bands keep argument order, may leave gaps, and must not overlap (an upper edge at or below the next lower edge, up to roundoff). Only estimators compose; measurements do not.
+- One CBC realization draws counts, event rows and arrival times once and evaluates every band for each event, so the bands share sources and detector noise. Every band needs a whole number of segment Fourier modes per bin and uses its own mode count and noise scale. Fixed spectra are given as one flat vector over `frequencies(e)`.
+- The family is one joint Gaussian over all bands, with pair-major order over the flat centers. Detector variance uses each band's own bin width, and the cross-band blocks of the shot covariance use the same connected Stokes kernel as the within-band blocks. Observation bands do not shrink the reference-frame coverage or the Gram matrix cost of the catalog.
+- Bands do not carry their own likelihood: there is no independent-band likelihood. Fit the joint family.
+
+## Measurements keep pair labels and bands
+
+A [`CrossCorrelationMeasurement`](@ref) stores `bands` (a tuple of ranges), `pairs` (the `(Symbol, Symbol)` labels of its rows), `cross_correlation_estimator` and `segment_counts`. `CrossCorrelationMeasurement(estimator, X, counts)` copies the estimator's bands and canonical pair labels and checks the matrix size. [`detector_pairs`](@ref)`(measurement)` returns the labels.
+
+[`select_network`](@ref)`(measurement, network)` returns an independent copy restricted to the pairs of `network`, in the order of `detector_pairs(network)`; it throws `ArgumentError` for a missing pair. A combined-network simulation therefore serves every subnetwork with the same realization, and common detectors share their noise:
+
+```julia
+network = Network([:E1, :E2, :E3, :C1, :C2])
+e = CrossCorrelationEstimator(network, grid; num_segments, segment_duration)
+m = rand(rng, simulation(e, injection; detector_noise = true))
+et = select_network(network, [:E1, :E2, :E3])
+et_data = select_network(m, et)        # the ET rows of the same draw
+```
+
+[`likelihood`](@ref)`(family, measurement)` binds a measurement only when its pair labels and bands match the family and throws `ArgumentError` otherwise. `likelihood(family, X)` still binds an unlabeled matrix without checks.
+
+## Shot-noise budget and amplitude weights
+
+[`shot_noise_components`](@ref)`(estimator, background, Λ; sky, mask = nothing)` returns `(; count, intensity, linear, circular)`, the physical split of the `ShotNoise.Full()` shot covariance on the same counted entries. It is computed on demand and adds nothing to regular families. [`amplitude_weights`](@ref)`(family, Λ)` (or `amplitude_weights(μ, Σ)` for a mean and covariance already in hand) returns the minimum-variance weights for an overall amplitude for every shot-noise strategy, with `amplitude_estimate` and `amplitude_variance` applying them.
+
+## Migration from the single-grid layout
+
+- `estimator.frequencies` and `measurement.frequencies` are gone. Use [`frequencies`](@ref)`(x)`; the stored fields are `bands` (and `pairs` for measurements). `CrossCorrelationMeasurement(frequencies, X, counts)` is replaced by `CrossCorrelationMeasurement(estimator, X, counts)`.
+- A measurement no longer binds to a family on the same grid by frequency equality alone. Pair labels and bands must match, and a mismatch is an `ArgumentError` rather than a `DimensionMismatch`.
+- Measurement files are plain JLD2 objects: `JLD2.save_object(path, measurement)` and `JLD2.load_object(path)`. The HDF5 reader and writer (and `BACKGROUND_FORMAT_VERSION`) are gone, so Python `astrogwb` files are no longer read. JLD2 stores the struct as is, so regenerate observations from their source configuration after a field change, and invalidate any cache keyed on old files or on the old measurement fields.
 
 ## Frequency-grid-independent backgrounds and callables
 
@@ -97,7 +141,7 @@ For predictive workflows or diagnostics, sample a length-`N` counted vector from
 
 ## End-to-end workflow
 
-This example compares spectra and likelihood scores for a small waveform catalog and an analytic inspiral background at fixed hyperparameters. Run it with `julia --project=GWBackground/test` from the instantiated workspace. It writes and reads a mock format-version-2 HDF5 file on a uniform grid. For an existing measurement, read it with `read(path, CrossCorrelationMeasurement)` and build a [`CrossCorrelationEstimator`](@ref) with the detector network, grid and segmentation used to obtain it; the file records neither detector names nor segment duration. Its rows follow [`detector_pairs`](@ref) order.
+This example compares spectra and likelihood scores for a small waveform catalog and an analytic inspiral background at fixed hyperparameters. Run it with `julia --project=GWBackground/test` from the instantiated workspace. It saves and reloads a mock measurement on a uniform grid with JLD2. For an existing measurement, load it with `JLD2.load_object(path)` and build a [`CrossCorrelationEstimator`](@ref) with the detector network and segmentation used to obtain it; the measurement records its pair labels and bands but not the full network or segment duration. Check labels with [`detector_pairs`](@ref)`(measurement)`.
 
 ```julia
 using BackgroundCosmology: FlatLCDM
@@ -105,7 +149,7 @@ using Distributions: Uniform
 using FrequencyDomainWaveforms: IMRPhenomXAS
 using GWBackground
 using GWDistributions: year_to_second
-using HDF5
+using JLD2
 using Random: Xoshiro
 using Turing
 
@@ -139,13 +183,13 @@ estimator = CrossCorrelationEstimator(
     network, grid; num_segments = 1, segment_duration = year_to_second(1.0)
 )
 
-# Simulate one detector-noise realization and round-trip it through HDF5.
+# Simulate one detector-noise realization and round-trip it through JLD2.
 injection = FixedSpectrumInjection(spectral_density(cbc, grid, Λ₀))
 mock = rand(Xoshiro(42), simulation(estimator, injection; detector_noise = true))
 measurement = mktempdir() do directory
-    path = joinpath(directory, "measurement.h5")
-    write(path, mock)
-    read(path, CrossCorrelationMeasurement)
+    path = joinpath(directory, "measurement.jld2")
+    JLD2.save_object(path, mock)
+    JLD2.load_object(path)
 end
 
 backgrounds = (; cbc, inspiral)
@@ -182,7 +226,7 @@ The table below maps removed transitional APIs to the current API. External call
 | `CatalogModel(ref; frequencies, ...)` | [`CompactBinaryBackground`](@ref)`(ref; ...)` | Supply the observed grid when evaluating or binding the background. Replace `UniformWeights(; cache_second_moment = ...)` with `UniformWeights()`. |
 | `spectral_density(bg, Λ)` | [`spectral_density`](@ref)`(bg, frequencies, Λ)` | Two-arg `spectral_density(bg, frequencies)` returns a callable `Λ -> ...`. |
 | `background_moments(bg, Λ)` | [`background_moments`](@ref)`(bg, frequencies, Λ)` | Two-arg `background_moments(bg, frequencies)` returns a callable `Λ -> ...`. |
-| `BackgroundDraw` | [`CrossCorrelationMeasurement`](@ref) | The Julia `cross_correlation_estimator` field corresponds to the HDF5 v2 dataset `pair_spectral_density`. |
+| `BackgroundDraw` | [`CrossCorrelationMeasurement`](@ref) | Store it with `JLD2.save_object`; the Julia `cross_correlation_estimator` field replaces `pair_spectral_density`. |
 | `simulate_background(...)` | `rand(rng, `[`simulation`](@ref)`(estimator, injection; detector_noise))` | Bind a [`CBCBackgroundInjection`](@ref) or [`FixedSpectrumInjection`](@ref) to a [`CrossCorrelationEstimator`](@ref); each draw is a full-grid measurement. |
 | `cross_correlation_estimator(X, net, freqs)` | [`network_spectral_density_estimator`](@ref)`(X, net, freqs)` | Combines detector pairs into a single spectrum. |
 | `pair_cross_power_std(net, freqs; ...)` | [`cross_correlation_standard_deviation`](@ref)`(net, freqs; ...)` | Returns detector-only standard deviations in `(P, F)` order. |

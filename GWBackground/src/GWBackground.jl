@@ -44,7 +44,6 @@ include("detector/observation.jl")
 include("inspiral.jl")
 include("estimator.jl")
 include("simulation.jl")
-include("io.jl")
 include("snr.jl")
 include("shot_noise.jl")
 include("projected_shot_noise.jl")
@@ -95,8 +94,7 @@ export ReferenceIntensityCatalog,
     project_background,
     CBCBackgroundInjection,
     FixedSpectrumInjection,
-    simulation,
-    BACKGROUND_FORMAT_VERSION
+    simulation
 
 # Detector network. Detector geometry is GWDetectors.Detector and noise curves are
 # GWNoise.TabulatedPSD; the overlap comes from the response tensors, so elevation and
@@ -115,7 +113,8 @@ export Network,
     gaussian_bin_scale,
     cross_correlation_standard_deviation,
     network_cross_power_std,
-    frequency_bin_width
+    frequency_bin_width,
+    frequencies
 
 # Redshift grid
 export DEFAULT_Z_GRID
@@ -158,6 +157,7 @@ export ShotNoise,
     analysis_mask,
     covariance,
     covariance_components,
+    shot_noise_components,
     distribution,
     amplitude_weights,
     amplitude_estimate,
@@ -165,10 +165,5 @@ export ShotNoise,
     likelihood,
     loglikelihood,
     gwbackground_turing_model
-
-function __init__()
-    _register_io_error_hint()
-    return nothing
-end
 
 end

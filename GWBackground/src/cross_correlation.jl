@@ -37,14 +37,21 @@ function distribution(
         e::CrossCorrelationEstimator, background::AbstractBackground;
         mask = nothing, shot_noise = ShotNoise.None(), sky = nothing
     )
-    return _prepare_family(e, background; mask, shot_noise, sky)
+    prepared, observation = _prepare_observation(e, background; mask, shot_noise, sky)
+    shot = _prepare_shot_noise(shot_noise, prepared, observation)
+    (; frequencies, overlap, counted, index, variance) = observation
+    return _CrossCorrelationFamily(
+        prepared, frequencies, e.bands, detector_pairs(e.network), overlap, counted, index, variance, shot
+    )
 end
 
 # Gaussian family of the counted cross-correlation vector prepared once per estimator and
 # background: overlap matrix, counted entries, detector variance and shot strategy.
-struct _CrossCorrelationFamily{B, S}
+struct _CrossCorrelationFamily{B, S, R <: Tuple}
     background::B
     frequencies::Vector{Float64}
+    bands::R
+    pairs::Vector{Tuple{Symbol, Symbol}}
     overlap::Matrix{Float64}
     analysis_mask::BitMatrix
     index::Vector{Int}
@@ -66,12 +73,12 @@ function _pair_mask(mask::AbstractMatrix{Bool}, npair, nfreq)
     return BitMatrix(mask)
 end
 
-function _prepare_family(
+function _prepare_observation(
         e::CrossCorrelationEstimator, background::AbstractBackground;
         mask, shot_noise, sky
     )
     network = e.network
-    freq_vec = Float64.(collect(e.frequencies))
+    freq_vec = frequencies(e)
     overlap = _pair_overlap_matrix(e)
     npair, nfreq = size(overlap)
     sigma = cross_correlation_standard_deviation(e)
@@ -92,9 +99,8 @@ function _prepare_family(
     _validate_shot_noise(shot_noise, background, sky, length(index))
     prepared = _prepare_background(background, freq_vec; need_gram = Val(shot_noise isa ShotNoise.Full))
     duration = e.num_segments * e.segment_duration
-    observation = (; network, frequencies = freq_vec, sky, duration, index, variance)
-    shot = _prepare_shot_noise(shot_noise, prepared, observation)
-    return _CrossCorrelationFamily(prepared, freq_vec, overlap, counted, index, variance, shot)
+    observation = (; network, frequencies = freq_vec, sky, duration, index, variance, overlap, counted)
+    return prepared, observation
 end
 
 
@@ -146,10 +152,14 @@ end
 
 function _mean_cross_power(family::_CrossCorrelationFamily, spectrum::AbstractVector{<:Real})
     _check_spectrum_length(family, spectrum)
-    nfreq = length(family.frequencies)
-    return map(family.index) do entry
+    return _mean_cross_power(family.index, family.overlap, spectrum)
+end
+
+function _mean_cross_power(index, overlap, spectrum)
+    nfreq = size(overlap, 2)
+    return map(index) do entry
         pair, bin = fldmod1(entry, nfreq)
-        family.overlap[pair, bin] * spectrum[bin]
+        overlap[pair, bin] * spectrum[bin]
     end
 end
 

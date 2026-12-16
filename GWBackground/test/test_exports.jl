@@ -14,3 +14,22 @@ end
     foreign = filter(!_owned_or_extended, names(GWBackground))
     @test isempty(foreign)
 end
+
+@testset "composable estimator workflow is exported" begin
+    exported = names(GWBackground)
+    for name in (
+            :CrossCorrelationEstimator, :CrossCorrelationMeasurement, :frequencies, :detector_pairs,
+            :select_network, :shot_noise_components, :amplitude_weights, :amplitude_estimate,
+            :amplitude_variance, :covariance_components, :likelihood, :distribution,
+        )
+        @test name in exported
+    end
+    estimator_type = GWBackground.CrossCorrelationEstimator
+    @test which(vcat, (estimator_type, estimator_type)).module === GWBackground
+    @test which(vcat, (estimator_type, estimator_type, estimator_type)).module === GWBackground
+    measurement_type = GWBackground.CrossCorrelationMeasurement
+    @test which(frequencies, (measurement_type,)).module === GWBackground
+    @test which(detector_pairs, (measurement_type,)).module === GWBackground
+    @test which(select_network, (measurement_type, GWBackground.Network)).module === GWBackground
+    @test !hasfield(estimator_type, :frequencies) && !hasfield(measurement_type, :frequencies)
+end
