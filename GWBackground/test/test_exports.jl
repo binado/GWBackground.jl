@@ -25,6 +25,7 @@ end
         @test name in exported
     end
     estimator_type = GWBackground.CrossCorrelationEstimator
+    @test which(vcat, (estimator_type,)).module === GWBackground
     @test which(vcat, (estimator_type, estimator_type)).module === GWBackground
     @test which(vcat, (estimator_type, estimator_type, estimator_type)).module === GWBackground
     measurement_type = GWBackground.CrossCorrelationMeasurement

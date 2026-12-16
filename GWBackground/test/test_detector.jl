@@ -302,6 +302,11 @@ end
     @test frequencies(e) == vcat(collect(5.0:1.0:200.0), collect(203.0:5.0:1023.0))
     @test frequencies(vcat(low, high, third)) == vcat(frequencies(e), collect(1100.0:10.0:1200.0))
     @test length(vcat(vcat(low, high), third).bands) == 3
+    # a single estimator composes to itself, so folds work for any count
+    @test vcat(low) === low
+    @test reduce(vcat, (low,)) === low
+    @test foldl(vcat, (low, high)) == e
+    @test reduce(vcat, [low, high, third]) == vcat(low, high, third)
     @test e.observation_time == low.observation_time
     sigma = cross_correlation_standard_deviation(e)
     @test sigma[:, 1:length(low.bands[1])] ≈ cross_correlation_standard_deviation(low)
