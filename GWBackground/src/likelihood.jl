@@ -181,15 +181,44 @@ end
 
 """
     amplitude_weights(family, Λ::NamedTuple)
+    amplitude_weights(μ::AbstractVector, Σ::AbstractMatrix)
 
-Inverse-variance weights for an overall amplitude under detector noise alone (`ShotNoise.None()`).
+Minimum-variance weights `w = Σ⁻¹μ / (μᵀΣ⁻¹μ)` for an overall amplitude, normalized to unit
+response `wᵀμ = 1`. The family method uses the mean and covariance of `family(Λ)` for every
+shot-noise strategy: diagonal division for `ShotNoise.None()`, a dense solve for
+`ShotNoise.Full()`, the cached factor for `ShotNoise.Fixed` and a reduced solve in the
+whitened basis for `ShotNoise.Projected`, which never rebuilds the dense covariance. The
+matrix method reuses an already computed mean and covariance.
+
+Throws an `ArgumentError` when the response `μᵀΣ⁻¹μ` is zero or not finite, and a
+`DimensionMismatch` when `μ` and `Σ` disagree in size.
 """
-function amplitude_weights(
-        family::_CrossCorrelationFamily{<:Any, _NoShotNoise}, Λ::NamedTuple
-    )
-    μ = _mean_cross_power(family, spectral_density(family.background, Λ))
-    projected = family.variance \ μ
-    return projected ./ dot(projected, μ)
+function amplitude_weights(family::_CrossCorrelationFamily, Λ::NamedTuple)
+    return _amplitude_weights(family(Λ))
+end
+
+function amplitude_weights(μ::AbstractVector{<:Real}, Σ::AbstractMatrix{<:Real})
+    size(Σ) == (length(μ), length(μ)) ||
+        throw(DimensionMismatch("covariance must be $(length(μ)) × $(length(μ)) to match the mean"))
+    return _normalized_weights(μ, Σ \ μ)
+end
+
+_amplitude_weights(d::MvNormal) = _normalized_weights(mean(d), d.Σ \ mean(d))
+
+# Σ = D (I + B R Bᵀ) D with orthonormal `B`, so Σ⁻¹μ = D⁻¹ (m - B (y - (I + R)⁻¹ y)) for
+# m = D⁻¹μ and y = Bᵀm.
+function _amplitude_weights(d::_ProjectedNormal)
+    m = d.μ ./ d.detector_std
+    y = _contract_intensity(transpose(d.basis), m)
+    solved = m - _contract_intensity(d.basis, y - d.factor \ y)
+    return _normalized_weights(d.μ, solved ./ d.detector_std)
+end
+
+function _normalized_weights(μ::AbstractVector, solved::AbstractVector)
+    response = dot(μ, solved)
+    isfinite(response) && !iszero(response) ||
+        throw(ArgumentError("amplitude response μᵀΣ⁻¹μ must be finite and nonzero"))
+    return solved ./ response
 end
 
 """`w · observed` for one flattened realization."""
