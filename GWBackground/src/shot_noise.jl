@@ -158,3 +158,47 @@ function _prepare_shot_noise(strategy::ShotNoise.Projected, prepared, observatio
         basis, nodes, _mean_spectrum_nodes(prepared), std, sum(log, variance.diag)
     )
 end
+
+"""
+    shot_noise_components(estimator, background, Λ::NamedTuple; sky, mask = nothing)
+        -> (; count, intensity, linear, circular)
+
+Physical split of the `ShotNoise.Full()` shot covariance of `distribution(estimator,
+background; mask, shot_noise = ShotNoise.Full(), sky)` at `Λ`, as `N × N` matrices over the
+same counted pair-major entries. The four terms sum to the shot component of
+[`covariance_components`](@ref):
+
+- `count`: the Poisson fluctuation of the number of mergers, ``\\mu\\mu^T / (\\mathcal{R} T)``
+  for the mean ``\\mu`` and the total merger rate ``\\mathcal{R}`` ([`total_merger_rate`](@ref)),
+- `intensity`: the ``II`` contribution less `count`, the spread of source intensities,
+- `linear`: the ``(QQ + UU)/71`` contribution,
+- `circular`: the ``(69/71)\\,VV`` contribution.
+
+Every matrix is zero when the merger rate is zero. The diagnostic is computed on demand
+and does not add work to regular families or likelihood evaluations. `background` must be
+a [`CompactBinaryBackground`](@ref) and `sky` a [`SkySample`](@ref).
+"""
+function shot_noise_components(
+        e::CrossCorrelationEstimator, background::CompactBinaryBackground, Λ::NamedTuple;
+        sky, mask = nothing
+    )
+    family = _prepare_family(e, background; mask, shot_noise = ShotNoise.Full(), sky)
+    moments = first(_catalog_moments(family.background, Λ, Val(true)))
+    rate = moments.total_merger_rate
+    moment = moments.intensity_second_moment
+    n = length(family.index)
+    if iszero(rate)
+        zeros_like() = Symmetric(zeros(n, n))
+        return (; count = zeros_like(), intensity = zeros_like(), linear = zeros_like(), circular = zeros_like())
+    end
+    duration = family.shot.duration
+    nfreq = length(family.frequencies)
+    stokes = stokes_overlap_reduction_functions(e.network, family.frequencies, sky)
+    weighted(overlap) = Symmetric(_catalog_covariance(family.index, nfreq, duration, overlap, moment))
+    μ = _mean_cross_power(family, moments.spectral_density)
+    count = Symmetric(μ * transpose(μ) ./ (rate * duration))
+    intensity = Symmetric(weighted(stokes.II) - count)
+    linear = weighted((stokes.QQ .+ stokes.UU) ./ 71)
+    circular = weighted((69 / 71) .* stokes.VV)
+    return (; count, intensity, linear, circular)
+end
