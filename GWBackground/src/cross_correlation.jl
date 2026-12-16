@@ -42,9 +42,11 @@ end
 
 # Gaussian family of the counted cross-correlation vector prepared once per estimator and
 # background: overlap matrix, counted entries, detector variance and shot strategy.
-struct _CrossCorrelationFamily{B, S}
+struct _CrossCorrelationFamily{B, S, R <: Tuple}
     background::B
     frequencies::Vector{Float64}
+    bands::R
+    pairs::Vector{Tuple{Symbol, Symbol}}
     overlap::Matrix{Float64}
     analysis_mask::BitMatrix
     index::Vector{Int}
@@ -71,7 +73,7 @@ function _prepare_family(
         mask, shot_noise, sky
     )
     network = e.network
-    freq_vec = Float64.(collect(e.frequencies))
+    freq_vec = frequencies(e)
     overlap = _pair_overlap_matrix(e)
     npair, nfreq = size(overlap)
     sigma = cross_correlation_standard_deviation(e)
@@ -94,7 +96,9 @@ function _prepare_family(
     duration = e.num_segments * e.segment_duration
     observation = (; network, frequencies = freq_vec, sky, duration, index, variance)
     shot = _prepare_shot_noise(shot_noise, prepared, observation)
-    return _CrossCorrelationFamily(prepared, freq_vec, overlap, counted, index, variance, shot)
+    return _CrossCorrelationFamily(
+        prepared, freq_vec, e.bands, detector_pairs(network), overlap, counted, index, variance, shot
+    )
 end
 
 
