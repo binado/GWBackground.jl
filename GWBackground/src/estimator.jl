@@ -103,12 +103,19 @@ function CrossCorrelationEstimator(
     )
 end
 
+function _same_curve(a, b)
+    return a === b || (
+        a.frequencies == b.frequencies && a.values == b.values &&
+            a.interpolation == b.interpolation
+    )
+end
+
 function _check_composable(a::CrossCorrelationEstimator, b::CrossCorrelationEstimator)
     a.network.names == b.network.names ||
         throw(ArgumentError("estimators must share the same ordered detector names"))
     a.network.detectors == b.network.detectors ||
         throw(ArgumentError("estimators must share the same detector geometry"))
-    a.network.psds == b.network.psds ||
+    all(_same_curve.(a.network.psds, b.network.psds)) ||
         throw(ArgumentError("estimators must share the same detector noise curves"))
     a.num_segments == b.num_segments && a.segment_duration == b.segment_duration ||
         throw(ArgumentError("estimators must share the same segmentation"))

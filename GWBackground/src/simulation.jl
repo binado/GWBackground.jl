@@ -229,20 +229,22 @@ struct _Simulation{E, I, S}
     settings::S
 end
 
+function _band_modes(e::CrossCorrelationEstimator, band)
+    return e.segment_duration * step(band)
+end
+
 function _validate_cbc(e::CrossCorrelationEstimator, outside::Symbol)
-    e.frequencies isa AbstractRange ||
-        throw(ArgumentError("CBC simulation requires a frequency range"))
-    length(e.frequencies) >= 2 ||
-        throw(ArgumentError("CBC simulation requires at least two frequency bins"))
     outside in (:error, :zero) || throw(ArgumentError("outside must be :error or :zero"))
-    modes = e.segment_duration * frequency_bin_width(_projection_frequencies(e.frequencies))
-    modes >= 1 - 1.0e-8 && isapprox(modes, round(modes); atol = 1.0e-8, rtol = 1.0e-8) ||
-        throw(ArgumentError("each bin must contain a positive whole number of segment Fourier modes"))
+    for band in e.bands
+        modes = _band_modes(e, band)
+        modes >= 1 - 1.0e-8 && isapprox(modes, round(modes); atol = 1.0e-8, rtol = 1.0e-8) ||
+            throw(ArgumentError("each bin must contain a positive whole number of segment Fourier modes"))
+    end
     return nothing
 end
 
 function _validate_fixed(e::CrossCorrelationEstimator, i::FixedSpectrumInjection, expected_count::Real)
-    length(i.spectrum) == length(e.frequencies) ||
+    length(i.spectrum) == length(frequencies(e)) ||
         throw(DimensionMismatch("strain spectral density must match the frequency grid"))
     expected_count >= 0 || throw(ArgumentError("expected_count must be nonnegative"))
     return nothing
@@ -271,6 +273,8 @@ measurement.
 
 Each segment gets a Poisson count with mean `observer_rate_hz * segment_duration`. Draws
 select distinct pool rows across all segments; rows become eligible again on the next draw.
+Counts, event rows and arrival times are drawn once per realization and every band of a composed
+estimator evaluates the same events, each with its own whole-mode check and coherent weight.
 Event arrival times are uniform about the segment center, detector geometry is fixed at
 GMST zero and each waveform is projected entirely into its assigned segment. The estimator
 blends the incoherent event power with the coherent segment power (including detector noise
@@ -315,8 +319,6 @@ function _draw(rng::AbstractRNG, i::CBCBackgroundInjection, s::_Simulation)
     e = s.estimator
     network = e.network
     segment_duration = e.segment_duration
-    grid = _projection_frequencies(e.frequencies)
-    modes = round(segment_duration * frequency_bin_width(grid))
     pairs = _projection_pairs(network)
     sources = i.sources
     pool_size = _pool_size(sources)
@@ -330,39 +332,58 @@ function _draw(rng::AbstractRNG, i::CBCBackgroundInjection, s::_Simulation)
     # A separate stream keeps counts, row selection and arrival times identical
     # when detector noise is toggled.
     noise_rng = Xoshiro(rand(rng, UInt64))
-    amplitudes = s.detector_noise ?
-        _detector_noise_amplitudes(network, grid, segment_duration, s.settings.outside) : nothing
-    event_strain = Matrix{ComplexF64}(undef, length(grid), length(network))
-    segment_strain = similar(event_strain)
-    incoherent = zeros(Float64, length(grid), length(pairs))
-    coherent = zero(incoherent)
+    bands = map(e.bands) do band
+        grid = _projection_frequencies(band)
+        event_strain = Matrix{ComplexF64}(undef, length(grid), length(network))
+        return (;
+            grid,
+            ratio = inv(sqrt(round(_band_modes(e, band)))),
+            amplitudes = s.detector_noise ?
+                _detector_noise_amplitudes(network, grid, segment_duration, s.settings.outside) :
+                nothing,
+            event_strain,
+            segment_strain = similar(event_strain),
+            incoherent = zeros(Float64, length(grid), length(pairs)),
+            coherent = zeros(Float64, length(grid), length(pairs)),
+        )
+    end
     next_row = 1
     for count in counts
-        fill!(segment_strain, 0)
+        for band in bands
+            fill!(band.segment_strain, 0)
+        end
         for _ in 1:count
             row = rows[next_row]
             next_row += 1
             source = map(column -> column[row], sources)
             arrival_time = (rand(rng) - 0.5) * segment_duration
-            _project_event!(event_strain, source, i.generator, network, grid)
-            _add_pair_power!(incoherent, event_strain, pairs)
-            @inbounds for f in eachindex(grid)
-                phase = cis(-2π * grid[f] * arrival_time)
-                for d in axes(event_strain, 2)
-                    segment_strain[f, d] += phase * event_strain[f, d]
+            for band in bands
+                grid = band.grid
+                _project_event!(band.event_strain, source, i.generator, network, grid)
+                _add_pair_power!(band.incoherent, band.event_strain, pairs)
+                @inbounds for f in eachindex(grid)
+                    phase = cis(-2π * grid[f] * arrival_time)
+                    for d in axes(band.event_strain, 2)
+                        band.segment_strain[f, d] += phase * band.event_strain[f, d]
+                    end
                 end
             end
         end
-        if amplitudes !== nothing
-            _add_detector_noise!(segment_strain, noise_rng, amplitudes)
+        for band in bands
+            if band.amplitudes !== nothing
+                _add_detector_noise!(band.segment_strain, noise_rng, band.amplitudes)
+            end
+            _add_pair_power!(band.coherent, band.segment_strain, pairs)
         end
-        _add_pair_power!(coherent, segment_strain, pairs)
     end
-    ratio = inv(sqrt(modes))
     duration = e.num_segments * segment_duration
-    power = @. (1 - ratio) * incoherent + ratio * coherent
-    spectrum = _PAIR_RESPONSE_SCALE .* permutedims(power) ./ duration
-    return CrossCorrelationMeasurement(collect(grid), spectrum, counts)
+    spectrum = reduce(
+        hcat, map(bands) do band
+            power = @. (1 - band.ratio) * band.incoherent + band.ratio * band.coherent
+            _PAIR_RESPONSE_SCALE .* permutedims(power) ./ duration
+        end
+    )
+    return CrossCorrelationMeasurement(e, spectrum, counts)
 end
 
 function _draw(rng::AbstractRNG, i::FixedSpectrumInjection, s::_Simulation)
@@ -372,5 +393,5 @@ function _draw(rng::AbstractRNG, i::FixedSpectrumInjection, s::_Simulation)
     if s.detector_noise
         spectrum .+= cross_correlation_standard_deviation(e) .* randn(rng, size(spectrum))
     end
-    return CrossCorrelationMeasurement(collect(Float64, e.frequencies), spectrum, counts)
+    return CrossCorrelationMeasurement(e, spectrum, counts)
 end
