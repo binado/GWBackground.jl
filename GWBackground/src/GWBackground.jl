@@ -44,7 +44,6 @@ include("detector/observation.jl")
 include("inspiral.jl")
 include("estimator.jl")
 include("simulation.jl")
-include("io.jl")
 include("snr.jl")
 include("shot_noise.jl")
 include("projected_shot_noise.jl")
@@ -95,8 +94,7 @@ export ReferenceIntensityCatalog,
     project_background,
     CBCBackgroundInjection,
     FixedSpectrumInjection,
-    simulation,
-    BACKGROUND_FORMAT_VERSION
+    simulation
 
 # Detector network. Detector geometry is GWDetectors.Detector and noise curves are
 # GWNoise.TabulatedPSD; the overlap comes from the response tensors, so elevation and
@@ -167,10 +165,5 @@ export ShotNoise,
     likelihood,
     loglikelihood,
     gwbackground_turing_model
-
-function __init__()
-    _register_io_error_hint()
-    return nothing
-end
 
 end

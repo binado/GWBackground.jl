@@ -21,7 +21,6 @@ Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 
 [weakdeps]
 ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
-HDF5 = "f67ccb44-e63f-5c2f-98bd-6dc0ccc4ba2f"
 Turing = "fce5fe82-541a-59a6-adf8-730c64b5f9a0"
 
 [sources]
@@ -41,7 +40,6 @@ BackgroundCosmology = {url = "https://github.com/binado/BackgroundCosmology.jl",
 
 [extensions]
 GWBackgroundForwardDiffExt = "ForwardDiff"
-GWBackgroundHDF5Ext = "HDF5"
 GWBackgroundTuringExt = "Turing"
 
 [compat]
@@ -54,7 +52,6 @@ FrequencyDomainWaveforms = "0.4"
 GWDetectors = "0.3"
 GWDistributions = "0.3"
 GWNoise = "0.3"
-HDF5 = "0.17"
 PDMats = "0.11"
 Turing = "0.45"
 julia = "1.13"

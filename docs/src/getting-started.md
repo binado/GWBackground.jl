@@ -22,4 +22,4 @@ julia> Tuple(bin_widths(frequencies))
 (20.0, 20.0, 20.0, 20.0, 20.0)
 ```
 
-For an end-to-end inference example (including reading HDF5 v3 measurements, masking, and Turing conditioning), see [Gaussian likelihoods and inference](inference.md), the [catalog-based MCMC notebook](https://github.com/binado/GWBackground.jl/blob/main/notebooks/mcmc.jl), and the [segmented observation notebook](https://github.com/binado/GWBackground.jl/blob/main/notebooks/madau_dickinson.jl).
+For an end-to-end inference example (including reloading JLD2 measurements, masking, and Turing conditioning), see [Gaussian likelihoods and inference](inference.md), the [catalog-based MCMC notebook](https://github.com/binado/GWBackground.jl/blob/main/notebooks/mcmc.jl), and the [segmented observation notebook](https://github.com/binado/GWBackground.jl/blob/main/notebooks/madau_dickinson.jl).
