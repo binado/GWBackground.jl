@@ -30,6 +30,8 @@ using GWBackground:
     likelihood,
     loglikelihood,
     select_network,
+    shot_noise_components,
+    total_merger_rate,
     network_spectral_density_estimator,
     simulation,
     spectral_density,
@@ -1086,4 +1088,54 @@ end
     @test direct != 0
     @test Matrix(components.shot)[row, column] ≈ direct rtol = 1.0e-10
     @test Matrix(covariance(family, Λ))[row, column] ≈ direct rtol = 1.0e-10
+end
+
+@testset "physical shot-noise components" begin
+    model = _projection_catalog()
+    sky = _sky()
+    Λ = merge(_Λ, (; γ = 2.3, Ξ₀ = 0.92, Ξₙ = 2.0))
+    kwargs = (; num_segments = 1, segment_duration = year_to_second(0.4))
+    wide = vcat(
+        CrossCorrelationEstimator(_DETECTORS, [30.0, 40.0]; kwargs...),
+        CrossCorrelationEstimator(_DETECTORS, [60.0, 80.0]; kwargs...)
+    )
+    mask = Bool[1 0 1 1; 1 1 0 1; 0 1 1 1]
+    for mask_choice in (nothing, mask)
+        full = distribution(wide, model; mask = mask_choice, shot_noise = ShotNoise.Full(), sky)
+        parts = shot_noise_components(wide, model, Λ; sky, mask = mask_choice)
+        @test keys(parts) == (:count, :intensity, :linear, :circular)
+        shot = Matrix(covariance_components(full, Λ).shot)
+        total = Matrix(parts.count) + Matrix(parts.intensity) + Matrix(parts.linear) + Matrix(parts.circular)
+        @test total ≈ shot rtol = 1.0e-10
+        @test all(p -> size(p) == size(shot), parts)
+        @test keys(covariance_components(full, Λ)) == (:detector, :shot)
+        @test Matrix(covariance(full, Λ)) ≈ Matrix(covariance_components(full, Λ).detector) + shot
+
+        # Analytic terms for a cross-band entry.
+        freqs = GWBackground.frequencies(wide)
+        T = kwargs.segment_duration
+        stokes = stokes_overlap_reduction_functions(_DETECTORS, freqs, sky)
+        M = intensity_second_moment(model, freqs, Λ)
+        rate = total_merger_rate(model, Λ)
+        μ = cross_correlation_vector(full, expected_cross_correlation(full, Λ))
+        flat_index = full.index
+        row = findfirst(==(6), flat_index)       # pair 2, frequency 2
+        column = findfirst(==(11), flat_index)    # pair 3, frequency 3 (second band)
+        @test row !== nothing && column !== nothing
+        scale = NORMALIZED_ORF_SCALE^2 / T
+        @test parts.count[row, column] ≈ μ[row] * μ[column] / (rate * T) rtol = 1.0e-10
+        direct_ii = scale * stokes.II[2, 2, 3, 3] * M[2, 3]
+        @test parts.intensity[row, column] ≈ direct_ii - μ[row] * μ[column] / (rate * T) rtol = 1.0e-8
+        @test parts.linear[row, column] ≈
+            scale * (stokes.QQ[2, 2, 3, 3] + stokes.UU[2, 2, 3, 3]) / 71 * M[2, 3] rtol = 1.0e-10
+        @test parts.circular[row, column] ≈ scale * (69 / 71) * stokes.VV[2, 2, 3, 3] * M[2, 3] rtol = 1.0e-10
+        @test parts.count[row, column] != 0
+    end
+
+    @test_throws ArgumentError shot_noise_components(wide, model, Λ; sky = nothing)
+
+    none = shot_noise_components(wide, model, merge(Λ, (; R₀ = 0.0)); sky, mask)
+    @test all(iszero, Matrix(none.count)) && all(iszero, Matrix(none.intensity))
+    @test all(iszero, Matrix(none.linear)) && all(iszero, Matrix(none.circular))
+    @test size(none.count) == (count(mask), count(mask))
 end
