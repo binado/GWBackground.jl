@@ -66,7 +66,7 @@ GWBackground.spectral_density(
 
 const _COMP_DETECTORS = Network([:H1, :L1, :V1])
 const _COMP_SKY = SkySample([0.2, 1.4, 2.6, 4.0], [0.3, -0.4, 0.8, -0.2], fill(0.25, 4))
-const _COMP_Λ₀ = (; H0 = 67.66, Ωm = 0.3, R₀ = 35.0, γ = 1.8)
+const _COMP_Λ₀ = (; H0 = 67.66, Ωₘ = 0.3, R₀ = 35.0, γ = 1.8)
 
 # One effective segment spanning `observation_time` Julian years.
 function _compressed_estimator(network, frequencies, observation_time)
@@ -128,7 +128,7 @@ end
 
 @testset "Compressed and projected likelihoods match direct oracle and gradients" begin
     bg = _compressed_test_catalog()
-    params(x) = (; H0 = x[1], Ωm = x[2], R₀ = x[3], γ = x[4])
+    params(x) = (; H0 = x[1], Ωₘ = x[2], R₀ = x[3], γ = x[4])
     x_points = [
         [67.66, 0.3, 35.0, 1.8],
         [72.1, 0.27, 48.5, 2.4],
@@ -205,7 +205,7 @@ end
     @test ℒ_full isa GWBackground._DirectLikelihood
     @test ℒ_proj isa GWBackground._CompressedProjectedLikelihood
 
-    params(x) = (; H0 = x[1], Ωm = x[2], R₀ = x[3], γ = x[4])
+    params(x) = (; H0 = x[1], Ωₘ = x[2], R₀ = x[3], γ = x[4])
     for xv in ([67.66, 0.3, 200.0, 1.8], [71.0, 0.28, 350.0, 2.2])
         Λ = params(xv)
         @test loglikelihood(ℒ_proj, Λ) ≈ loglikelihood(ℒ_full, Λ) atol = 1.0e-10 rtol = 0

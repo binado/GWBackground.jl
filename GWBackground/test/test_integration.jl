@@ -59,7 +59,7 @@ using Turing: DynamicPPL
         reference_redshift = 0.05,
         reference_distance = luminosity_distance(cosmology, 0.05),
     )
-    merger_rate = (z, Λ) -> Λ.R₀ * (1 + z)^Λ.Ωm
+    merger_rate = (z, Λ) -> Λ.R₀ * (1 + z)^Λ.Ωₘ
 
     cbc = CompactBinaryBackground(
         catalog;
@@ -78,7 +78,7 @@ using Turing: DynamicPPL
         redshift_quadrature_order = 6,
     )
 
-    Λ = (; H0 = 67.66, Ωm = 0.3096, R₀ = 30.0)
+    Λ = (; H0 = 67.66, Ωₘ = 0.3096, R₀ = 30.0)
     @test length(spectral_density(cbc, grid, Λ)) == 5
     @test length(spectral_density(inspiral, grid, Λ)) == 5
     @test spectral_density(cbc, grid)(Λ) ≈
@@ -110,7 +110,7 @@ using Turing: DynamicPPL
         measurement = JLD2.load_object(tmp_h5)
         X = measurement.cross_correlation_estimator
         x = [70.0, 0.31, 35.0]
-        params(v) = (; H0 = v[1], Ωm = v[2], R₀ = v[3])
+        params(v) = (; H0 = v[1], Ωₘ = v[2], R₀ = v[3])
 
         for (label, bg) in (("CompactBinaryBackground", cbc), ("InspiralBackground", inspiral))
             @testset "$label masked likelihood and gradients" begin
@@ -137,17 +137,17 @@ using Turing: DynamicPPL
 
         @model function _integration_prior()
             H0 ~ Uniform(40.0, 100.0)
-            Ωm ~ Uniform(0.1, 0.5)
+            Ωₘ ~ Uniform(0.1, 0.5)
             R₀ ~ Uniform(10.0, 80.0)
-            return (; H0, Ωm, R₀)
+            return (; H0, Ωₘ, R₀)
         end
 
         unconditioned = gwbackground_turing_model(ℒ, _integration_prior())
-        tm = unconditioned | (; Ωm = Λ.Ωm, R₀ = Λ.R₀)
+        tm = unconditioned | (; Ωₘ = Λ.Ωₘ, R₀ = Λ.R₀)
         proposal_H0 = 71.2
-        full_proposal = (; H0 = proposal_H0, Ωm = Λ.Ωm, R₀ = Λ.R₀)
+        full_proposal = (; H0 = proposal_H0, Ωₘ = Λ.Ωₘ, R₀ = Λ.R₀)
         full_prior = logpdf(Uniform(40.0, 100.0), proposal_H0) +
-            logpdf(Uniform(0.1, 0.5), Λ.Ωm) +
+            logpdf(Uniform(0.1, 0.5), Λ.Ωₘ) +
             logpdf(Uniform(10.0, 80.0), Λ.R₀)
         expected_ll = loglikelihood(ℒ, full_proposal)
 

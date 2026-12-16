@@ -52,7 +52,7 @@ function _model(catalog; weighting = UniformWeights())
     )
 end
 
-const _Λ = (; H0 = 67.66, Ωm = 0.3, R₀ = 100.0)
+const _Λ = (; H0 = 67.66, Ωₘ = 0.3, R₀ = 100.0)
 
 @testset "reference catalog spectrum" begin
     catalog = _catalog(
@@ -119,9 +119,9 @@ const _Λ = (; H0 = 67.66, Ωm = 0.3, R₀ = 100.0)
         merger_rate = _rate,
         minimum_redshift = 0.1,
         maximum_redshift = 2.0,
-        cosmology = Λ -> FlatLCDM(100 * Λ.h, Λ.Ωm)
+        cosmology = Λ -> FlatLCDM(100 * Λ.h, Λ.Ωₘ)
     )
-    @test spectral_density(reduced, _FREQS, (; h = _Λ.H0 / 100, Ωm = _Λ.Ωm, R₀ = _Λ.R₀)) ≈ spectrum
+    @test spectral_density(reduced, _FREQS, (; h = _Λ.H0 / 100, Ωₘ = _Λ.Ωₘ, R₀ = _Λ.R₀)) ≈ spectrum
     @inferred spectral_density(matched, _FREQS, _Λ)
     not_a_cosmology = CompactBinaryBackground(
         catalog;

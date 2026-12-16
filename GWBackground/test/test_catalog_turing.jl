@@ -31,9 +31,9 @@ using Turing: DynamicPPL
 
 @model function _full_prior()
     H0 ~ Uniform(40.0, 100.0)
-    Ωm ~ Uniform(0.1, 0.5)
+    Ωₘ ~ Uniform(0.1, 0.5)
     R₀ ~ Uniform(10.0, 80.0)
-    return (; H0, Ωm, R₀)
+    return (; H0, Ωₘ, R₀)
 end
 
 @model function _power_law_prior()
@@ -49,7 +49,7 @@ GWBackground.spectral_density(
 
 const _BAND = range(30.0; step = 30.0, length = 3)
 const _DETECTORS = Network([:H1, :L1, :V1])
-const _Λ = (; H0 = 67.66, Ωm = 0.3, R₀ = 30.0)
+const _Λ = (; H0 = 67.66, Ωₘ = 0.3, R₀ = 30.0)
 const _SKY = SkySample([0.2, 1.4, 2.6, 4.0], [0.3, -0.4, 0.8, -0.2], fill(0.25, 4))
 
 # One effective segment spanning `observation_time` Julian years.
@@ -61,7 +61,7 @@ end
 
 function _prior_density(Λ)
     return logpdf(Uniform(40.0, 100.0), Λ.H0) +
-        logpdf(Uniform(0.1, 0.5), Λ.Ωm) +
+        logpdf(Uniform(0.1, 0.5), Λ.Ωₘ) +
         logpdf(Uniform(10.0, 80.0), Λ.R₀)
 end
 
@@ -109,10 +109,10 @@ end
     frequencies = collect(range(25.0; step = 5.0, length = 8))
     mask = [!iszero(mod(pair + bin, 3)) for pair in 1:3, bin in eachindex(frequencies)]
 
-    uniform_cbc = _catalog(; merger_rate = (z, Λ) -> Λ.R₀ * (1 + z)^(5 * Λ.Ωm))
+    uniform_cbc = _catalog(; merger_rate = (z, Λ) -> Λ.R₀ * (1 + z)^(5 * Λ.Ωₘ))
     reweighted_cbc = _catalog(
-        Reweighting((intrinsic, Λ) -> [0.0, (Λ.H0 - 67.66) / 3.0 + Λ.Ωm]);
-        merger_rate = (z, Λ) -> Λ.R₀ * (1 + z)^Λ.Ωm,
+        Reweighting((intrinsic, Λ) -> [0.0, (Λ.H0 - 67.66) / 3.0 + Λ.Ωₘ]);
+        merger_rate = (z, Λ) -> Λ.R₀ * (1 + z)^Λ.Ωₘ,
     )
 
     configs = [
@@ -126,7 +126,7 @@ end
     ]
 
     x = [71.3, 0.33, 36.0]
-    params(v) = (; H0 = v[1], Ωm = v[2], R₀ = v[3])
+    params(v) = (; H0 = v[1], Ωₘ = v[2], R₀ = v[3])
     proposal = params(x)
     prior_val = _prior_density(proposal)
 
@@ -162,7 +162,7 @@ end
             @test g_lj ≈ ForwardDiff.gradient(v -> _prior_density(params(v)) + ll_bound(v), x) rtol = 1.0e-10
 
             # Caller conditioning preserves logjoint and derivatives.
-            conditioned = tm | (; Ωm = x[2], R₀ = x[3])
+            conditioned = tm | (; Ωₘ = x[2], R₀ = x[3])
             @test Turing.logjoint(conditioned, (; H0 = x[1])) ≈ prior_val + ll_ref atol = 1.0e-10 rtol = 0
             @test ForwardDiff.derivative(h -> Turing.logjoint(conditioned, (; H0 = h)), x[1]) ≈
                 g_lj[1] rtol = 1.0e-10
@@ -186,7 +186,7 @@ end
 
     @test Turing.loglikelihood(insp_tm, _Λ) ≈ loglikelihood(insp_ℒ, _Λ)
     @test Turing.logjoint(insp_tm, _Λ) ≈ _prior_density(_Λ) + loglikelihood(insp_ℒ, _Λ)
-    conditioned = insp_tm | (; Ωm = _Λ.Ωm, R₀ = _Λ.R₀)
+    conditioned = insp_tm | (; Ωₘ = _Λ.Ωₘ, R₀ = _Λ.R₀)
     g_conditioned = ForwardDiff.derivative(h -> Turing.logjoint(conditioned, (; H0 = h)), _Λ.H0)
     g_bound = ForwardDiff.derivative(h -> loglikelihood(insp_ℒ, merge(_Λ, (; H0 = h))), _Λ.H0)
     @test isfinite(g_conditioned) && !iszero(g_conditioned)
@@ -231,7 +231,7 @@ end
     function rate(z, Λ)
         Λ.R₀ > 60 && return -1.0e12
         Λ.R₀ > 40 && return NaN
-        return Λ.R₀ * (1 + z)^Λ.Ωm
+        return Λ.R₀ * (1 + z)^Λ.Ωₘ
     end
     proj_bg = _catalog(; merger_rate = rate)
     proj_corr = distribution(
@@ -260,7 +260,7 @@ end
     tm = gwbackground_turing_model(likelihood(corr, X), _full_prior()) | (; R₀ = _Λ.R₀)
     chain = sample(
         tm, Turing.NUTS(2, 0.8), 2;
-        progress = false, initial_params = InitFromParams((; H0 = _Λ.H0, Ωm = _Λ.Ωm))
+        progress = false, initial_params = InitFromParams((; H0 = _Λ.H0, Ωₘ = _Λ.Ωₘ))
     )
     @test size(chain, 1) == 2
 end

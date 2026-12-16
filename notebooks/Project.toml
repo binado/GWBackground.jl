@@ -23,19 +23,19 @@ Turing = "fce5fe82-541a-59a6-adf8-730c64b5f9a0"
 [sources]
 # Workspace members are sourced from the repo-root Project.toml.
 # GravitationalWaves.jl#75 (closes #73).
-GWDistributions = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWDistributions", rev = "ead7c54adc91ce37d052e6bd78051e6f045221da"}
+GWDistributions = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWDistributions", rev = "0d2b61582533b95d63820f38f14e29df8a88ed16"}
 FrequencyDomainWaveforms = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/FrequencyDomainWaveforms", rev = "ead7c54adc91ce37d052e6bd78051e6f045221da"}
-BackgroundCosmology = {url = "https://github.com/binado/BackgroundCosmology.jl", rev = "134040163d90df97aeb2b6bd1b964299e562c9f6"}
+BackgroundCosmology = {url = "https://github.com/binado/BackgroundCosmology.jl", rev = "6992dee3c2abae6822f27b98ca99af1dfcd24822"}
 
 [compat]
 ADTypes = "1"
-BackgroundCosmology = "0.3"
+BackgroundCosmology = "0.4"
 CairoMakie = "0.15"
 Distributions = "0.25.123"
 Enzyme = "0.13"
 FlexiChains = "0.6"
 FrequencyDomainWaveforms = "0.4"
-GWDistributions = "0.3"
+GWDistributions = "0.4"
 LaTeXStrings = "1"
 PairPlots = "3"
 QuasiMonteCarlo = "0.5.1"

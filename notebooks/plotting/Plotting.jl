@@ -68,7 +68,7 @@ end
 
 const PARAM_LABELS = Dict{Symbol, LaTeXString}(
     :H0 => L"H_0",
-    :Ωm => L"\Omega_m",
+    :Ωₘ => L"\Omega_m",
     :w0 => L"w_0",
     :wa => L"w_a",
     :Ξ₀ => L"\Xi_0",
