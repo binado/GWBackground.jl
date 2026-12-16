@@ -32,7 +32,7 @@ using GWBackground:
     loglikelihood,
     spectral_density,
     total_merger_rate
-using HDF5: HDF5
+using JLD2: JLD2
 using GWDistributions: year_to_second
 using Test
 
@@ -45,13 +45,9 @@ end
 using Turing
 using Turing: DynamicPPL
 
-@testset "End-to-end v3 HDF5 measurement, masked likelihoods, and conditioned Turing model" begin
-    fixture_path = joinpath(@__DIR__, "fixtures", "astrogwb_background.h5")
-    fixture_measurement = read(fixture_path, CrossCorrelationMeasurement)
-    @test GWBackground.frequencies(fixture_measurement) == [10.0, 20.0, 30.0, 60.0, 80.0]
-    @test size(fixture_measurement.cross_correlation_estimator) == (3, 5)
-
-    # Build two frequency-grid-independent backgrounds and bind them to the fixture's grid.
+@testset "End-to-end JLD2 measurement, masked likelihoods, and conditioned Turing model" begin
+    # Build two frequency-grid-independent backgrounds and evaluate them on a small grid.
+    grid = [10.0, 20.0, 30.0, 60.0, 80.0]
     cosmology = FlatLCDM(67.66, 0.3096)
     ref_freqs = collect(range(5.0; step = 5.0, length = 80))
     intensity = hcat(fill(1.0e-43, length(ref_freqs)), fill(2.0e-43, length(ref_freqs)))
@@ -83,14 +79,14 @@ using Turing: DynamicPPL
     )
 
     Λ = (; H0 = 67.66, Ωm = 0.3096, R₀ = 30.0)
-    @test length(spectral_density(cbc, GWBackground.frequencies(fixture_measurement), Λ)) == 5
-    @test length(spectral_density(inspiral, GWBackground.frequencies(fixture_measurement), Λ)) == 5
-    @test spectral_density(cbc, GWBackground.frequencies(fixture_measurement))(Λ) ≈
-        spectral_density(cbc, GWBackground.frequencies(fixture_measurement), Λ)
-    @test spectral_density(inspiral, GWBackground.frequencies(fixture_measurement))(Λ) ≈
-        spectral_density(inspiral, GWBackground.frequencies(fixture_measurement), Λ)
+    @test length(spectral_density(cbc, grid, Λ)) == 5
+    @test length(spectral_density(inspiral, grid, Λ)) == 5
+    @test spectral_density(cbc, grid)(Λ) ≈
+        spectral_density(cbc, grid, Λ)
+    @test spectral_density(inspiral, grid)(Λ) ≈
+        spectral_density(inspiral, grid, Λ)
 
-    # Round-trip a uniformly-spaced v3 HDF5 CrossCorrelationMeasurement for likelihood scoring.
+    # Round-trip a uniformly-spaced CrossCorrelationMeasurement through JLD2 for likelihood scoring.
     network = Network([:H1, :L1, :V1])
     uniform_freqs = collect(range(20.0; step = 20.0, length = 5))
     mask = Bool[
@@ -98,20 +94,20 @@ using Turing: DynamicPPL
         true false true true true
         true true true true false
     ]
-    tmp_h5 = tempname() * ".h5"
+    tmp_h5 = tempname() * ".jld2"
     try
         template_corr = distribution(
             _integration_estimator(network, uniform_freqs, 1.0), cbc;
             mask, shot_noise = ShotNoise.None(),
         )
         X_expected = expected_cross_correlation(template_corr, Λ)
-        write(
+        JLD2.save_object(
             tmp_h5,
             CrossCorrelationMeasurement(
                 _integration_estimator(network, uniform_freqs, 1.0), X_expected, [4, 4]
             )
         )
-        measurement = read(tmp_h5, CrossCorrelationMeasurement)
+        measurement = JLD2.load_object(tmp_h5)
         X = measurement.cross_correlation_estimator
         x = [70.0, 0.31, 35.0]
         params(v) = (; H0 = v[1], Ωm = v[2], R₀ = v[3])
@@ -132,7 +128,7 @@ using Turing: DynamicPPL
             end
         end
 
-        # Construct and score a conditioned Turing model on the masked v3 measurement.
+        # Construct and score a conditioned Turing model on the masked reloaded measurement.
         corr = distribution(
             _integration_estimator(network, GWBackground.frequencies(measurement), 1.0), cbc;
             mask, shot_noise = ShotNoise.None(),
@@ -188,10 +184,10 @@ end
     @test sum(drawn.segment_counts) > 0
     @test size(drawn.cross_correlation_estimator) == (3, 6)
 
-    # v3 reload keeps the bands, labels and data.
-    path = tempname() * ".h5"
-    write(path, drawn)
-    reloaded = read(path, CrossCorrelationMeasurement)
+    # A JLD2 reload keeps the bands, labels and data.
+    path = tempname() * ".jld2"
+    JLD2.save_object(path, drawn)
+    reloaded = JLD2.load_object(path)
     rm(path)
     @test reloaded.bands == drawn.bands
     @test detector_pairs(reloaded) == detector_pairs(drawn)

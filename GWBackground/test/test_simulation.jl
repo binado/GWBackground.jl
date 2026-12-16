@@ -16,7 +16,6 @@ using GWBackground:
     FixedSpectrumInjection,
     simulation
 using GWDistributions: second_to_year, year_to_second
-using HDF5: HDF5, attrs, h5open
 using Random: Xoshiro
 using Statistics: mean, std
 using Test
@@ -172,77 +171,6 @@ end
     )
     @test all(isfinite, noisy.cross_correlation_estimator)
     @test all(!iszero, noisy.cross_correlation_estimator)
-end
-
-@testset "background HDF5 round trip" begin
-    @test Base.get_extension(GWBackground, :GWBackgroundHDF5Ext) !== nothing
-    @test which(write, (String, CrossCorrelationMeasurement)).module === GWBackground
-    @test which(read, (String, Type{CrossCorrelationMeasurement})).module === GWBackground
-    network = Network([:H1, :L1, :V1])
-    kwargs = (; num_segments = 3, segment_duration = 10.0)
-    estimator = vcat(
-        CrossCorrelationEstimator(network, [10.0, 20.0, 30.0]; kwargs...),
-        CrossCorrelationEstimator(network, 60.0:20.0:80.0; kwargs...)
-    )
-    X = [1.0e-3 * pair + 1.0e-5 * bin for pair in 1:3, bin in 1:5]
-    measurement = CrossCorrelationMeasurement(estimator, X, [2, 0, 5])
-    path = tempname() * ".h5"
-    @test write(path, measurement) == path
-    recovered = read(path, CrossCorrelationMeasurement)
-    @test recovered.bands == measurement.bands
-    @test detector_pairs(recovered) == detector_pairs(measurement)
-    @test GWBackground.frequencies(recovered) == GWBackground.frequencies(measurement)
-    @test recovered.cross_correlation_estimator == measurement.cross_correlation_estimator
-    @test recovered.segment_counts == measurement.segment_counts
-    h5open(path, "r") do file
-        @test attrs(file)["format_version"] == GWBackground.BACKGROUND_FORMAT_VERSION == 3
-        # HDF5.jl reverses the C layout, so the file's (pairs, frequencies) is (nfreq, npair) here.
-        @test size(file["pair_spectral_density"]) == (5, 3)
-        @test read(file, "pair_a") == ["H1", "H1", "L1"]
-        @test read(file, "pair_b") == ["L1", "V1", "V1"]
-        @test read(file, "band_lengths") == [3, 2]
-    end
-
-    # Unsupported versions (including v2, which has no pair identities) and missing metadata.
-    for version in (2, GWBackground.BACKGROUND_FORMAT_VERSION + 1)
-        write(path, measurement)
-        h5open(path, "r+") do file
-            attrs(file)["format_version"] = version
-        end
-        @test_throws ArgumentError read(path, CrossCorrelationMeasurement)
-    end
-
-    write(path, measurement)
-    h5open(path, "r+") do file
-        HDF5.delete_attribute(file, "format_version")
-    end
-    @test_throws ArgumentError read(path, CrossCorrelationMeasurement)
-
-    for key in ("segment_counts", "pair_a", "pair_b", "band_lengths", "frequencies")
-        write(path, measurement)
-        h5open(path, "r+") do file
-            HDF5.delete_object(file, key)
-        end
-        @test_throws ArgumentError read(path, CrossCorrelationMeasurement)
-    end
-
-    # Inconsistent labels or bands are rejected on read.
-    corruptions = (
-        ("band_lengths", [3, 1]),
-        ("band_lengths", [2, 3]),
-        ("pair_a", ["L1", "H1", "L1"]),
-        ("pair_a", ["H1", "H1"]),
-        ("frequencies", [10.0, 20.0, 35.0, 60.0, 80.0]),
-    )
-    for (key, value) in corruptions
-        write(path, measurement)
-        h5open(path, "r+") do file
-            HDF5.delete_object(file, key)
-            file[key] = value
-        end
-        @test_throws ArgumentError read(path, CrossCorrelationMeasurement)
-    end
-    rm(path)
 end
 
 @testset "missing source columns are errors, not defaults" begin

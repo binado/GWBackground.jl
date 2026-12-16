@@ -98,7 +98,7 @@ et_data = select_network(m, et)        # the ET rows of the same draw
 
 - `estimator.frequencies` and `measurement.frequencies` are gone. Use [`frequencies`](@ref)`(x)`; the stored fields are `bands` (and `pairs` for measurements). `CrossCorrelationMeasurement(frequencies, X, counts)` is replaced by `CrossCorrelationMeasurement(estimator, X, counts)`.
 - A measurement no longer binds to a family on the same grid by frequency equality alone. Pair labels and bands must match, and a mismatch is an `ArgumentError` rather than a `DimensionMismatch`.
-- HDF5 format version 3 is the only supported version. It adds the datasets `pair_a`, `pair_b` (UTF-8 detector names) and `band_lengths` (centers per band, in column order) to the unchanged `(pairs, frequencies)` layout. Version 2 files have no pair identities, so they are rejected. Regenerate observations from their source configuration, and invalidate any cache keyed on v2 files or on the old measurement fields.
+- Measurement files are plain JLD2 objects: `JLD2.save_object(path, measurement)` and `JLD2.load_object(path)`. The HDF5 reader and writer (and `BACKGROUND_FORMAT_VERSION`) are gone, so Python `astrogwb` files are no longer read. JLD2 stores the struct as is, so regenerate observations from their source configuration after a field change, and invalidate any cache keyed on old files or on the old measurement fields.
 
 ## Frequency-grid-independent backgrounds and callables
 
@@ -141,7 +141,7 @@ For predictive workflows or diagnostics, sample a length-`N` counted vector from
 
 ## End-to-end workflow
 
-This example compares spectra and likelihood scores for a small waveform catalog and an analytic inspiral background at fixed hyperparameters. Run it with `julia --project=GWBackground/test` from the instantiated workspace. It writes and reads a mock format-version-3 HDF5 file on a uniform grid. For an existing measurement, read it with `read(path, CrossCorrelationMeasurement)` and build a [`CrossCorrelationEstimator`](@ref) with the detector network and segmentation used to obtain it; the file records its pair labels and bands but not the full network or segment duration. Check labels with [`detector_pairs`](@ref)`(measurement)`.
+This example compares spectra and likelihood scores for a small waveform catalog and an analytic inspiral background at fixed hyperparameters. Run it with `julia --project=GWBackground/test` from the instantiated workspace. It saves and reloads a mock measurement on a uniform grid with JLD2. For an existing measurement, load it with `JLD2.load_object(path)` and build a [`CrossCorrelationEstimator`](@ref) with the detector network and segmentation used to obtain it; the measurement records its pair labels and bands but not the full network or segment duration. Check labels with [`detector_pairs`](@ref)`(measurement)`.
 
 ```julia
 using BackgroundCosmology: FlatLCDM
@@ -149,7 +149,7 @@ using Distributions: Uniform
 using FrequencyDomainWaveforms: IMRPhenomXAS
 using GWBackground
 using GWDistributions: year_to_second
-using HDF5
+using JLD2
 using Random: Xoshiro
 using Turing
 
@@ -183,13 +183,13 @@ estimator = CrossCorrelationEstimator(
     network, grid; num_segments = 1, segment_duration = year_to_second(1.0)
 )
 
-# Simulate one detector-noise realization and round-trip it through HDF5.
+# Simulate one detector-noise realization and round-trip it through JLD2.
 injection = FixedSpectrumInjection(spectral_density(cbc, grid, Λ₀))
 mock = rand(Xoshiro(42), simulation(estimator, injection; detector_noise = true))
 measurement = mktempdir() do directory
-    path = joinpath(directory, "measurement.h5")
-    write(path, mock)
-    read(path, CrossCorrelationMeasurement)
+    path = joinpath(directory, "measurement.jld2")
+    JLD2.save_object(path, mock)
+    JLD2.load_object(path)
 end
 
 backgrounds = (; cbc, inspiral)
@@ -226,7 +226,7 @@ The table below maps removed transitional APIs to the current API. External call
 | `CatalogModel(ref; frequencies, ...)` | [`CompactBinaryBackground`](@ref)`(ref; ...)` | Supply the observed grid when evaluating or binding the background. Replace `UniformWeights(; cache_second_moment = ...)` with `UniformWeights()`. |
 | `spectral_density(bg, Λ)` | [`spectral_density`](@ref)`(bg, frequencies, Λ)` | Two-arg `spectral_density(bg, frequencies)` returns a callable `Λ -> ...`. |
 | `background_moments(bg, Λ)` | [`background_moments`](@ref)`(bg, frequencies, Λ)` | Two-arg `background_moments(bg, frequencies)` returns a callable `Λ -> ...`. |
-| `BackgroundDraw` | [`CrossCorrelationMeasurement`](@ref) | The Julia `cross_correlation_estimator` field corresponds to the HDF5 v3 dataset `pair_spectral_density`; v3 adds `pair_a`, `pair_b` and `band_lengths`. |
+| `BackgroundDraw` | [`CrossCorrelationMeasurement`](@ref) | Store it with `JLD2.save_object`; the Julia `cross_correlation_estimator` field replaces `pair_spectral_density`. |
 | `simulate_background(...)` | `rand(rng, `[`simulation`](@ref)`(estimator, injection; detector_noise))` | Bind a [`CBCBackgroundInjection`](@ref) or [`FixedSpectrumInjection`](@ref) to a [`CrossCorrelationEstimator`](@ref); each draw is a full-grid measurement. |
 | `cross_correlation_estimator(X, net, freqs)` | [`network_spectral_density_estimator`](@ref)`(X, net, freqs)` | Combines detector pairs into a single spectrum. |
 | `pair_cross_power_std(net, freqs; ...)` | [`cross_correlation_standard_deviation`](@ref)`(net, freqs; ...)` | Returns detector-only standard deviations in `(P, F)` order. |

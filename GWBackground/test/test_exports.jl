@@ -31,6 +31,5 @@ end
     @test which(frequencies, (measurement_type,)).module === GWBackground
     @test which(detector_pairs, (measurement_type,)).module === GWBackground
     @test which(select_network, (measurement_type, GWBackground.Network)).module === GWBackground
-    @test hasproperty(GWBackground, :BACKGROUND_FORMAT_VERSION) && GWBackground.BACKGROUND_FORMAT_VERSION == 3
     @test !hasfield(estimator_type, :frequencies) && !hasfield(measurement_type, :frequencies)
 end
