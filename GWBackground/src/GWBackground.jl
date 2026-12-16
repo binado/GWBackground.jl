@@ -115,7 +115,8 @@ export Network,
     gaussian_bin_scale,
     cross_correlation_standard_deviation,
     network_cross_power_std,
-    frequency_bin_width
+    frequency_bin_width,
+    frequencies
 
 # Redshift grid
 export DEFAULT_Z_GRID
