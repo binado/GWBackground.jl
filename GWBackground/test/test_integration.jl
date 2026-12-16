@@ -1,5 +1,7 @@
 using BackgroundCosmology: FlatLCDM, luminosity_distance
 using Distributions: Uniform, logpdf
+using LinearAlgebra: Symmetric, dot, logdet
+using Random: Xoshiro
 using ForwardDiff: ForwardDiff
 using GWBackground:
     GWBackground,
@@ -12,6 +14,17 @@ using GWBackground:
     ShotNoise,
     UniformWeights,
     _direct_likelihood,
+    amplitude_estimate,
+    amplitude_weights,
+    covariance,
+    covariance_components,
+    cross_correlation_vector,
+    detector_pairs,
+    distribution,
+    select_network,
+    shot_noise_components,
+    simulation,
+    CBCBackgroundInjection,
     expected_cross_correlation,
     gwbackground_turing_model,
     importance_relative_ess,
@@ -153,5 +166,74 @@ using Turing: DynamicPPL
         @test recorded[@varname(importance_relative_ess)] ≈ importance_relative_ess(cbc, full_proposal)
     finally
         isfile(tmp_h5) && rm(tmp_h5)
+    end
+end
+
+@testset "combined-network workflow: simulate, reload, select and score" begin
+    model = _projection_catalog()
+    sky = _sky()
+    Λ₀ = merge(_Λ, (; γ = 1.6, Ξ₀ = 1.0, Ξₙ = 2.0))
+    Λ = merge(Λ₀, (; H0 = 72.0, R₀ = 35.0, γ = 2.3, Ξ₀ = 0.92))
+    network = Network([:H1, :L1, :V1])
+    sub = Network([:H1, :L1])
+    kwargs = (; num_segments = 4, segment_duration = 4.0)
+    bands(net) = vcat(
+        CrossCorrelationEstimator(net, 30.0:10.0:50.0; kwargs...),
+        CrossCorrelationEstimator(net, 70.0:20.0:110.0; kwargs...)
+    )
+    union_estimator, sub_estimator = bands(network), bands(sub)
+
+    injection = CBCBackgroundInjection(_likelihood_event_pool(40), TaylorF2(); observer_rate_hz = 0.5)
+    drawn = rand(Xoshiro(11), simulation(union_estimator, injection; detector_noise = true))
+    @test sum(drawn.segment_counts) > 0
+    @test size(drawn.cross_correlation_estimator) == (3, 6)
+
+    # v3 reload keeps the bands, labels and data.
+    path = tempname() * ".h5"
+    write(path, drawn)
+    reloaded = read(path, CrossCorrelationMeasurement)
+    rm(path)
+    @test reloaded.bands == drawn.bands
+    @test detector_pairs(reloaded) == detector_pairs(drawn)
+    @test reloaded.cross_correlation_estimator == drawn.cross_correlation_estimator
+
+    # The combined draw scores on the full network and, after selection, on a subnetwork.
+    selected = select_network(reloaded, sub)
+    @test detector_pairs(selected) == [(:H1, :L1)]
+    @test selected.cross_correlation_estimator == reloaded.cross_correlation_estimator[1:1, :]
+    @test_throws ArgumentError likelihood(distribution(sub_estimator, model), reloaded)
+    @test_throws ArgumentError likelihood(distribution(union_estimator, model), selected)
+
+    masks = (union = Bool[1 0 1 1 1 1; 1 1 0 1 1 1; 1 1 1 1 0 1], sub = Bool[1, 1, 0, 1, 1, 1])
+    strategies = (
+        ShotNoise.None(), ShotNoise.Full(), ShotNoise.Fixed(Λ₀), ShotNoise.Projected(Λ₀; rank = 3),
+    )
+    scored = (
+        (union_estimator, masks.union, reloaded),
+        (sub_estimator, masks.sub, selected),
+    )
+    for (estimator, mask, data) in scored, shot_noise in strategies
+        family = distribution(estimator, model; mask, shot_noise, sky)
+        x = cross_correlation_vector(family, data.cross_correlation_estimator)
+        μ = cross_correlation_vector(family, expected_cross_correlation(family, Λ))
+        Σ = Matrix(covariance(family, Λ))
+        direct = -(length(x) * log(2π) + logdet(Symmetric(Σ)) + dot(x - μ, Σ \ (x - μ))) / 2
+        ℒ = likelihood(family, data)
+        @test loglikelihood(ℒ, Λ) ≈ direct rtol = 1.0e-8
+        @test loglikelihood(ℒ, Λ) ≈ loglikelihood(_direct_likelihood(family, data.cross_correlation_estimator), Λ) rtol = 1.0e-8
+        @test loglikelihood(ℒ, Λ) ≈ loglikelihood(likelihood(family, data.cross_correlation_estimator), Λ) rtol = 1.0e-12
+
+        # Optimal amplitude weights agree with the dense solve.
+        w = amplitude_weights(family, Λ)
+        @test w ≈ (Σ \ μ) / dot(μ, Σ \ μ) rtol = 1.0e-8
+        @test amplitude_estimate(w, μ) ≈ 1
+    end
+
+    # The physical shot-noise budget reconstructs the Full shot covariance on both networks.
+    for (estimator, mask, _) in scored
+        full = distribution(estimator, model; mask, shot_noise = ShotNoise.Full(), sky)
+        parts = shot_noise_components(estimator, model, Λ; sky, mask)
+        total = sum(Matrix, values(parts))
+        @test total ≈ Matrix(covariance_components(full, Λ).shot) rtol = 1.0e-10
     end
 end
