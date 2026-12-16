@@ -123,17 +123,17 @@ function _check_composable(a::CrossCorrelationEstimator, b::CrossCorrelationEsti
 end
 
 """
-    vcat(a::CrossCorrelationEstimator, b::CrossCorrelationEstimator, rest...)
+    vcat(a::CrossCorrelationEstimator, rest::CrossCorrelationEstimator...)
 
 Compose estimators into one over the concatenated bands, in argument order. The estimators
 must share ordered detector names, geometry, noise curves and segmentation, and each band
-must end at or below the next band's lower edge (gaps are allowed).
+must end at or below the next band's lower edge (gaps are allowed). A single estimator
+composes to itself, so `reduce(vcat, estimators)` and `foldl(vcat, estimators)` work for any
+number of estimators.
 """
-function Base.vcat(
-        a::CrossCorrelationEstimator, b::CrossCorrelationEstimator,
-        rest::CrossCorrelationEstimator...
-    )
-    estimators = (a, b, rest...)
+function Base.vcat(a::CrossCorrelationEstimator, rest::CrossCorrelationEstimator...)
+    isempty(rest) && return a
+    estimators = (a, rest...)
     for next in Base.tail(estimators)
         _check_composable(a, next)
     end
