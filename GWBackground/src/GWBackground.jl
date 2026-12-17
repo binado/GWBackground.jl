@@ -12,7 +12,6 @@ Inference state is a flat hyperparameter `NamedTuple`.
 """
 module GWBackground
 
-using DataInterpolations: LinearInterpolation
 using Distributions
 import Distributions: loglikelihood
 using FastGaussQuadrature: gausslegendre

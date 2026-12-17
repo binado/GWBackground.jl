@@ -12,8 +12,8 @@ The root repository is organized as a monorepo comprised of different small pack
 |------|------|
 | [`GWBackground/`](GWBackground/) | Core library: redshift and spectral-density evaluation, detector PSDs/ORFs, `ReferenceIntensityCatalog` and `CompactBinaryBackground`, `InspiralBackground`, a shared observing setup (`CrossCorrelationEstimator`) for background simulation (`simulation`, `CBCBackgroundInjection`, `FixedSpectrumInjection`) and Gaussian pair likelihoods (`distribution`, `ShotNoise`, `likelihood`), a `ForwardDiff` AD hook via package extension, and Turing model construction |
 | [`GWPopulations/`](GWPopulations/) | Intrinsic populations, event-pool draws, and population catalog I/O |
-| [GWDistributions](https://github.com/binado/GravitationalWaves.jl/tree/main/packages/GWDistributions) | Population distributions from `packages/GWDistributions` in GravitationalWaves.jl, pinned at the commit that closed [GravitationalWaves.jl#73](https://github.com/binado/GravitationalWaves.jl/issues/73). Not a workspace member. |
-| [BackgroundCosmology.jl](https://github.com/binado/BackgroundCosmology.jl) | FLRW cosmology (`FlatLCDM`, `FlatWCDM`, `FlatW0WaCDM`). Not a workspace member; declared as a git source. |
+| [GWDistributions](https://github.com/binado/GravitationalWaves.jl/tree/main/packages/GWDistributions) | Population distributions from `packages/GWDistributions` in GravitationalWaves.jl, pinned at [GravitationalWaves.jl#115](https://github.com/binado/GravitationalWaves.jl/pull/115) (BackgroundCosmology v0.5). Not a workspace member. |
+| [BackgroundCosmology.jl](https://github.com/binado/BackgroundCosmology.jl) | FLRW cosmology (`FlatLCDM`, `FlatWCDM`, `FlatW0WaCDM`, `solve`). Not a workspace member; declared as a git source at v0.5.0. |
 | [`notebooks/`](notebooks/) | **Canonical MCMC workflows** (Pluto / Jupytext): model configuration, NUTS sampling, diagnostics. |
 | [`scripts/`](scripts/) | Developer utilities (chain tools, fixture generation, detector noise-curve sync). |
 
@@ -42,7 +42,8 @@ julia --project=GWPopulations -e 'using Pkg; Pkg.test()'
 Population distributions come from `packages/GWDistributions` in
 [GravitationalWaves.jl](https://github.com/binado/GravitationalWaves.jl). Cosmology is the separate
 [BackgroundCosmology.jl](https://github.com/binado/BackgroundCosmology.jl) package (`FlatLCDM`,
-`E(c, z)`, `luminosity_distance(c, z)`). `GWBackground` does not re-export either package;
+`E(c, z)`, `luminosity_distance(c, z)`, and `solve(c; grid)` for a `CosmologySolution`).
+`GWBackground` does not re-export either package;
 import cosmology and distribution names from them directly.
 
 ## Documentation
@@ -74,7 +75,7 @@ and version aliases when releases are published.
 ### Data and model assembly
 
 1. Build a [`ReferenceIntensityCatalog`](GWBackground/src/catalog/reference.jl) of face-on intensities on a linear frequency grid.
-2. Wrap it in a `CompactBinaryBackground`. `H0` scales the spectrum as `φ⁻¹` and `R₀` as `φ`, with the catalog reference distance held fixed.
+2. Wrap it in a `CompactBinaryBackground`. `H₀` scales the spectrum as `φ⁻¹` and `R₀` as `φ`, with the catalog reference distance held fixed.
 3. Describe the observing setup once with `estimator = CrossCorrelationEstimator(network, frequencies; num_segments, segment_duration)` (`segment_duration` in seconds; the derived `estimator.observation_time` is in Julian years). Several uniform bands compose with `vcat(low, high)` into one joint estimator. For a total-time-only analysis use one effective segment of `year_to_second(observation_time)` seconds.
 4. Prepare the Gaussian family with `family = distribution(estimator, bg; mask = nothing, shot_noise = ShotNoise.None(), sky = nothing)`. Set `shot_noise` to `ShotNoise.None()`, `ShotNoise.Full()`, `ShotNoise.Fixed(Λ₀)` for a fiducial covariance, or `ShotNoise.Projected(Λ₀; rank = 40)` for a varying covariance in a fixed subspace with uniform catalog weights. Spectrum-only models such as `InspiralBackground` support `ShotNoise.None()`.
 5. Bind a full `CrossCorrelationMeasurement` or a `(P, F)` cross-correlation matrix `X` with `ℒ = likelihood(family, measurement)` or `likelihood(family, X)` (supporting `loglikelihood(ℒ, Λ)`).

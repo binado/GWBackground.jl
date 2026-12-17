@@ -11,8 +11,8 @@ QuasiMonteCarlo = "8a4e6c94-4038-4cdc-81c3-7e6ffdb2a71b"
 Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 
 [sources]
-# GravitationalWaves.jl#75 (closes #73). Distributions, including the LAL megaparsec.
-GWDistributions = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWDistributions", rev = "0d2b61582533b95d63820f38f14e29df8a88ed16"}
+# GravitationalWaves.jl#115: BackgroundCosmology v0.5 (`H₀`, `solve`).
+GWDistributions = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWDistributions", rev = "8872fbd8cd596b27999377c799a6e745b531bd18"}
 
 [compat]
 Distributions = "0.25.123"

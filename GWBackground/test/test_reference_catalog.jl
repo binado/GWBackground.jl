@@ -1,6 +1,14 @@
 using FrequencyDomainWaveforms: TaylorF2
 using ForwardDiff
-using BackgroundCosmology: E, FlatLCDM, FlatWCDM, hubble_distance, luminosity_distance
+using BackgroundCosmology:
+    E,
+    FlatLCDM,
+    FlatWCDM,
+    comoving_volume_element,
+    distance_and_volume_grid,
+    hubble_distance,
+    luminosity_distance,
+    solve
 using GWDistributions: JULIAN_YEAR_SEC, OrderedUniformSourceMassPair
 using GWBackground:
     GWBackground,
@@ -52,7 +60,7 @@ function _model(catalog; weighting = UniformWeights())
     )
 end
 
-const _Λ = (; H0 = 67.66, Ωₘ = 0.3, R₀ = 100.0)
+const _Λ = (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 100.0)
 
 @testset "reference catalog spectrum" begin
     catalog = _catalog(
@@ -69,7 +77,7 @@ const _Λ = (; H0 = 67.66, Ωₘ = 0.3, R₀ = 100.0)
     louder = merge(_Λ, (; R₀ = 200.0))
     @test spectral_density(matched, _FREQS, louder) ≈ 2 .* spectrum
     @test total_merger_rate(matched, louder) ≈ 2 * total_merger_rate(matched, _Λ)
-    farther = merge(_Λ, (; H0 = 2 * _Λ.H0))
+    farther = merge(_Λ, (; H₀ = 2 * _Λ.H₀))
     @test spectral_density(matched, _FREQS, farther) ≈ spectrum ./ 2
     # Ξ(0) = 1 for any Ξ₀; a nonzero Ξₙ moves Ξ away from one across the window.
     modified = merge(_Λ, (; Ξ₀ = 2.0, Ξₙ = 1.0))
@@ -121,7 +129,7 @@ const _Λ = (; H0 = 67.66, Ωₘ = 0.3, R₀ = 100.0)
         maximum_redshift = 2.0,
         cosmology = Λ -> FlatLCDM(100 * Λ.h, Λ.Ωₘ)
     )
-    @test spectral_density(reduced, _FREQS, (; h = _Λ.H0 / 100, Ωₘ = _Λ.Ωₘ, R₀ = _Λ.R₀)) ≈ spectrum
+    @test spectral_density(reduced, _FREQS, (; h = _Λ.H₀ / 100, Ωₘ = _Λ.Ωₘ, R₀ = _Λ.R₀)) ≈ spectrum
     @inferred spectral_density(matched, _FREQS, _Λ)
     not_a_cosmology = CompactBinaryBackground(
         catalog;
@@ -129,11 +137,11 @@ const _Λ = (; H0 = 67.66, Ωₘ = 0.3, R₀ = 100.0)
         merger_rate = _rate,
         minimum_redshift = 0.1,
         maximum_redshift = 1.0,
-        cosmology = Λ -> Λ.H0
+        cosmology = Λ -> Λ.H₀
     )
     @test_throws TypeError spectral_density(not_a_cosmology, [20.0, 40.0], _Λ)
 
-    # Differentiating intensity_second_moment w.r.t. R₀ or H0.
+    # Differentiating intensity_second_moment w.r.t. R₀ or H₀.
     dR0 = ForwardDiff.derivative(
         r -> intensity_second_moment(
             matched, _FREQS, merge(
@@ -144,16 +152,16 @@ const _Λ = (; H0 = 67.66, Ωₘ = 0.3, R₀ = 100.0)
         )[1, 2], _Λ.R₀
     )
     @test isfinite(dR0) && !iszero(dR0)
-    dH0 = ForwardDiff.derivative(
+    dH₀ = ForwardDiff.derivative(
         h -> intensity_second_moment(
             matched, _FREQS, merge(
                 _Λ, (;
-                    H0 = h,
+                    H₀ = h,
                 )
             )
-        )[1, 2], _Λ.H0
+        )[1, 2], _Λ.H₀
     )
-    @test isfinite(dH0) && !iszero(dH0)
+    @test isfinite(dH₀) && !iszero(dH₀)
 end
 
 @testset "a shifted mass window reweights the catalog" begin
@@ -276,7 +284,7 @@ end
 @testset "propagation distance ratio and Phinney kernel" begin
     z = [0.0, 0.5, 2.0]
     # Without Ξ₀ the propagation is GR, so the ratio is one.
-    @test propagation_distance_ratio(z, (; H0 = 70.0)) == ones(3)
+    @test propagation_distance_ratio(z, (; H₀ = 70.0)) == ones(3)
     Λ = (; Ξ₀ = 1.5, Ξₙ = 2.0)
     @test propagation_distance_ratio(z, Λ) ≈ 1.5 .+ (1 - 1.5) ./ (1 .+ z) .^ 2
     # At z = 0 the ratio is exactly one for any Ξₙ.
@@ -292,6 +300,24 @@ end
     ]
     @test kernel ≈ expected rtol = 1.0e-13
     @test phinney_kernel(z, 2 .* rate, ratio, cosmology, 500.0) ≈ 2 .* kernel
+end
+
+@testset "catalog distances follow the cosmology solution" begin
+    bg = _model(_catalog(fill(1.0e-46, 5), fill(2.0e-46, 5)))
+    c = FlatLCDM(_Λ.H₀, _Λ.Ωₘ)
+    sol = solve(c; grid = bg.redshift)
+    table = distance_and_volume_grid(sol)
+    @test table.luminosity_distance ≈ luminosity_distance.(Ref(c), bg.redshift) rtol = 1.0e-6
+    @test table.differential_comoving_volume ≈
+        4π .* comoving_volume_element.(Ref(c), bg.redshift) rtol = 1.0e-6
+    rate = fill(_Λ.R₀, length(bg.redshift))
+    expected = sum(
+        bg.redshift_weights .* (
+            1.0e-9 .* rate .* table.differential_comoving_volume ./
+                ((1 .+ bg.redshift) .* JULIAN_YEAR_SEC)
+        )
+    )
+    @test total_merger_rate(bg, _Λ) ≈ expected rtol = 1.0e-12
 end
 
 @testset "log-frequency interpolation table" begin

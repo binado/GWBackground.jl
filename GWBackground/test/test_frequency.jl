@@ -42,11 +42,11 @@ end
 end
 
 @testset "spectral conversions and per-bin SNR" begin
-    H0 = 67.0
+    H₀ = 67.0
     f = [20.0, 40.0, 60.0]
     S = [1.0e-49, 2.0e-49, 4.0e-49]
-    Ω = Ωgw(S, f, H0)
-    h0 = hubble_constant_si(H0)
+    Ω = Ωgw(S, f, H₀)
+    h0 = hubble_constant_si(H₀)
     @test S ≈ @. Ω * 3 * h0^2 / (4 * π^2 * f^3)
 
     @test characteristic_strain(S, f) .^ 2 ≈ @. 2 * f * S

@@ -114,11 +114,11 @@ end
         maximum_component_mass = _MMAX,
         redshift_quadrature_order = 8
     )
-    Λ = (; H0 = 67.66, Ωₘ = 0.3, R₀ = 30.0)
+    Λ = (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 30.0)
     spectrum = spectral_density(background, frequencies, Λ)
     @test all(spectrum .> 0)
     @test spectral_density(background, frequencies, merge(Λ, (; R₀ = 60.0))) ≈ 2 .* spectrum
-    @test spectral_density(background, frequencies, merge(Λ, (; H0 = 2 * Λ.H0))) ≈
+    @test spectral_density(background, frequencies, merge(Λ, (; H₀ = 2 * Λ.H₀))) ≈
         spectrum ./ 2
     coefficient = let
         gigaparsec = 1000 * MEGAPARSEC
@@ -126,9 +126,9 @@ end
             (
             3 * π^(1 / 3) * SPEED_OF_LIGHT^2 * gigaparsec^3 *
                 JULIAN_YEAR_SEC
-        ) / hubble_constant_si(Λ.H0)
+        ) / hubble_constant_si(Λ.H₀)
     end
-    cosmology = FlatLCDM(Λ.H0, Λ.Ωₘ)
+    cosmology = FlatLCDM(Λ.H₀, Λ.Ωₘ)
     weights = let
         midpoint = 1.0
         half = 1.0
@@ -152,7 +152,7 @@ end
     )
     @test spectral_density(wcdm_bg, frequencies, merge(Λ, (; w0 = -0.8))) ≉ spectrum
 
-    # The Hubble constant comes from the cosmology, so a reparametrised one needs no `Λ.H0`.
+    # The Hubble constant comes from the cosmology, so a reparametrised one needs no `Λ.H₀`.
     reduced_bg = InspiralBackground(
         (z, Λ) -> Λ.R₀;
         minimum_redshift = 0.0,
@@ -162,7 +162,7 @@ end
         redshift_quadrature_order = 8,
         cosmology = Λ -> FlatLCDM(100 * Λ.h, Λ.Ωₘ)
     )
-    @test spectral_density(reduced_bg, frequencies, (; h = Λ.H0 / 100, Ωₘ = Λ.Ωₘ, R₀ = Λ.R₀)) ≈ spectrum
+    @test spectral_density(reduced_bg, frequencies, (; h = Λ.H₀ / 100, Ωₘ = Λ.Ωₘ, R₀ = Λ.R₀)) ≈ spectrum
     @inferred spectral_density(background, frequencies, Λ)
 
     @test_throws ArgumentError spectral_density(background, Float64[], Λ)

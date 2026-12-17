@@ -101,10 +101,11 @@ function _evaluate_correlation(
     bg = family.background.background
     shot = family.shot
     cosmo, rate, ratio, kernel = _kernel_state(bg, Λ)
-    weights = _second_moment_weights(bg, cosmo, kernel, ratio)
+    distances = _redshift_distances(cosmo, bg.redshift)
+    weights = _second_moment_weights(bg, distances.luminosity_distance, kernel, ratio)
     reduced = _reduced_shot_covariance(shot, weights)
     spectrum = _contract_intensity(shot.mean_nodes, kernel)
-    merger_rate = _total_merger_rate(bg, cosmo, rate)
+    merger_rate = _total_merger_rate(bg, distances.differential_comoving_volume, rate)
     ess = _relative_ess(bg.weighting, nothing; strict = false)
     return (;
         spectrum,

@@ -259,8 +259,10 @@ independent of any observed frequency grid.
 `merger_rate(z, Λ)` returns the source-frame rate density at one redshift, in
 Gpc⁻³ yr⁻¹. `weighting` is an [`AbstractWeighting`](@ref) that selects the target population.
 `cosmology(Λ)` returns the `AbstractCosmology` at a hyperparameter point: a cosmology type
-builds itself from the matching fields of `Λ` (`FlatWCDM` reads `H0`, `Ωₘ`, `w0`), and any
-other callable reparametrises, e.g. `Λ -> FlatLCDM(100 * Λ.h, Λ.Ωₘ)`.
+builds itself from the matching fields of `Λ` (`FlatWCDM` reads `H₀`, `Ωₘ`, `w0`), and any
+other callable reparametrises, e.g. `Λ -> FlatLCDM(100 * Λ.h, Λ.Ωₘ)`. Luminosity distance
+and all-sky `dV_c/dz` on the redshift nodes are the on-grid values of
+`solve(cosmology; grid = redshift)`.
 
 The catalog is face-on, so the spectrum applies the `2/5` inclination average itself.
 Observed frequencies are supplied when evaluating [`spectral_density`](@ref),
@@ -471,13 +473,19 @@ function _phinney_kernel_weights(
     )
 end
 
+# One `CosmologySolution` shares the `1/E` integral across luminosity distance and
+# all-sky volume. `E` and `hubble_distance` stay exact on the cosmology.
+function _redshift_distances(cosmo::AbstractCosmology, redshift)
+    return distance_and_volume_grid(solve(cosmo; grid = redshift))
+end
+
 function _total_merger_rate(
         bg::CompactBinaryBackground,
-        cosmo::AbstractCosmology,
+        differential_comoving_volume::AbstractVector{<:Real},
         rate::AbstractVector{<:Real}
     )
-    volume = [4π * comoving_volume_element(cosmo, z) for z in bg.redshift]
-    differential = @. 1.0e-9 * rate * volume / ((1 + bg.redshift) * JULIAN_YEAR_SEC)
+    differential = @. 1.0e-9 * rate * differential_comoving_volume /
+        ((1 + bg.redshift) * JULIAN_YEAR_SEC)
     return sum(bg.redshift_weights .* differential)
 end
 
@@ -518,11 +526,11 @@ end
 
 function _second_moment_weights(
         bg::CompactBinaryBackground,
-        cosmo::AbstractCosmology,
+        luminosity_distances::AbstractVector{<:Real},
         kernel::AbstractVector{<:Real},
         ratio::AbstractVector{<:Real}
     )
-    gw_distance = ratio .* [luminosity_distance(cosmo, z) for z in bg.redshift]
+    gw_distance = ratio .* luminosity_distances
     distance_factor = @. (bg.reference_distance / gw_distance)^2
     return kernel .* distance_factor
 end
@@ -559,10 +567,12 @@ function _add_node_second_moment!(
 end
 
 function _second_moment_from_weights(
-        prepared::_PreparedCompactBinaryBackground, cosmo, kernel, ratio, weights
+        prepared::_PreparedCompactBinaryBackground, luminosity_distances, kernel, ratio, weights
     )
     gram = _gram(prepared, weights)
-    variance_kernel = _second_moment_weights(prepared.background, cosmo, kernel, ratio)
+    variance_kernel = _second_moment_weights(
+        prepared.background, luminosity_distances, kernel, ratio
+    )
     return _second_moment_from_gram(prepared, gram, variance_kernel)
 end
 
@@ -609,12 +619,20 @@ function _catalog_moments(
     )
     bg = prepared.background
     cosmo, rate, ratio, kernel = _kernel_state(bg, Λ)
+    distances = _redshift_distances(cosmo, bg.redshift)
     log_weights, weights = _importance(bg, Λ; strict)
     second_moment = _maybe_second_moment(
-        need_second_moment, prepared, cosmo, kernel, ratio, weights
+        need_second_moment,
+        prepared,
+        distances.luminosity_distance,
+        kernel,
+        ratio,
+        weights
     )
     moments = BackgroundMoments(
-        _spectrum(prepared, kernel, weights), second_moment, _total_merger_rate(bg, cosmo, rate)
+        _spectrum(prepared, kernel, weights),
+        second_moment,
+        _total_merger_rate(bg, distances.differential_comoving_volume, rate)
     )
     return moments, _relative_ess(bg.weighting, log_weights; strict)
 end
@@ -636,9 +654,13 @@ function spectral_density(
 end
 
 function intensity_second_moment(prepared::_PreparedCompactBinaryBackground, Λ::NamedTuple)
-    cosmo, _, ratio, kernel = _kernel_state(prepared.background, Λ)
-    weights = _importance(prepared.background, Λ).weights
-    return _second_moment_from_weights(prepared, cosmo, kernel, ratio, weights)
+    bg = prepared.background
+    cosmo, _, ratio, kernel = _kernel_state(bg, Λ)
+    distances = _redshift_distances(cosmo, bg.redshift)
+    weights = _importance(bg, Λ).weights
+    return _second_moment_from_weights(
+        prepared, distances.luminosity_distance, kernel, ratio, weights
+    )
 end
 
 function intensity_second_moment(
@@ -675,7 +697,9 @@ function background_moments(
 end
 
 function total_merger_rate(bg::CompactBinaryBackground, Λ::NamedTuple)
-    return _total_merger_rate(bg, _cosmology(bg, Λ), _merger_rate(bg, Λ))
+    cosmo = _cosmology(bg, Λ)
+    distances = _redshift_distances(cosmo, bg.redshift)
+    return _total_merger_rate(bg, distances.differential_comoving_volume, _merger_rate(bg, Λ))
 end
 
 function importance_relative_ess(bg::CompactBinaryBackground, Λ::NamedTuple)

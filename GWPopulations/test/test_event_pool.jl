@@ -9,7 +9,7 @@ using Statistics: mean
 @testset "COBA event pool" begin
     pop = coba(OrderedUniformSourceMassPair(; low = 1.0, high = 2.5))
     params = (;
-        H0 = 67.66, Ωₘ = 0.3096, γ = 1.42, κ = 4.62, z_peak = 1.84,
+        H₀ = 67.66, Ωₘ = 0.3096, γ = 1.42, κ = 4.62, z_peak = 1.84,
         local_merger_rate = 240.0, xi_0 = 1.2, xi_n = 2.0,
     )
     dist = madau_dickinson_redshift_distribution(;

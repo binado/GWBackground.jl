@@ -111,7 +111,7 @@ struct _SpectrumToy <: AbstractBackground end
 GWBackground.spectral_density(::_SpectrumToy, ::AbstractVector{<:Real}, Λ::NamedTuple) = Λ.spectrum
 
 const _DETECTORS = Network([:H1, :L1, :V1])
-const _Λ = (; H0 = 67.66, Ωₘ = 0.3, R₀ = 30.0)
+const _Λ = (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 30.0)
 
 # One effective segment spanning `observation_time` Julian years.
 function _likelihood_estimator(network, frequencies, observation_time)
@@ -264,7 +264,7 @@ end
     # Measurements and their matrices bind to the same likelihood, which matches the family.
     measurement = rand(MersenneTwister(8), noisy)
     X = measurement.cross_correlation_estimator
-    for Λ in (_Λ, merge(_Λ, (; R₀ = 45.0)), merge(_Λ, (; H0 = 72.0)))
+    for Λ in (_Λ, merge(_Λ, (; R₀ = 45.0)), merge(_Λ, (; H₀ = 72.0)))
         @test loglikelihood(likelihood(family, measurement), Λ) ==
             loglikelihood(likelihood(family, X), Λ)
         @test loglikelihood(likelihood(family, measurement), Λ) ≈
@@ -393,8 +393,8 @@ end
     for corr in (none, full)
         dR0 = ForwardDiff.derivative(r -> score(corr, merge(_Λ, (; R₀ = r))), 40.0)
         @test isfinite(dR0) && !iszero(dR0)
-        dH0 = ForwardDiff.derivative(h -> score(corr, merge(_Λ, (; H0 = h))), 70.0)
-        @test isfinite(dH0) && !iszero(dH0)
+        dH₀ = ForwardDiff.derivative(h -> score(corr, merge(_Λ, (; H₀ = h))), 70.0)
+        @test isfinite(dH₀) && !iszero(dH₀)
     end
 
     reweighted = _reweighted_model()
@@ -540,7 +540,7 @@ end
     sky = _sky()
     mask = Bool[1 0 1; 0 1 1; 1 1 0]
     Λ₀ = merge(_Λ, (; γ = 1.6, Ξ₀ = 1.0, Ξₙ = 2.0))
-    Λ = merge(Λ₀, (; H0 = 72.0, R₀ = 35.0, γ = 2.3, Ξ₀ = 0.92))
+    Λ = merge(Λ₀, (; H₀ = 72.0, R₀ = 35.0, γ = 2.3, Ξ₀ = 0.92))
 
     full = distribution(
         _likelihood_estimator(_DETECTORS, frequencies, 1.0), model;
@@ -587,9 +587,9 @@ end
 
     full_rank = projected(count(mask))
     @test covariance(full_rank, Λ) ≈ covariance(full, Λ) rtol = 1.0e-12
-    parameters(x) = merge(Λ, (; H0 = x[1], γ = x[2], Ξ₀ = x[3]))
+    parameters(x) = merge(Λ, (; H₀ = x[1], γ = x[2], Ξ₀ = x[3]))
     score(c, x) = logpdf(c(parameters(x)), data)
-    x = [Λ.H0, Λ.γ, Λ.Ξ₀]
+    x = [Λ.H₀, Λ.γ, Λ.Ξ₀]
     @test score(full_rank, x) ≈ score(full, x) atol = 1.0e-12 rtol = 0
     @test ForwardDiff.gradient(y -> score(full_rank, y), x) ≈
         ForwardDiff.gradient(y -> score(full, y), x) rtol = 1.0e-10
@@ -679,9 +679,9 @@ end
     )
     toy_bg = _PowerLawToy()
 
-    Λ_uniform = (; H0 = 67.66, Ωₘ = 0.3, R₀ = 30.0, γ = 2.0)
-    Λ_reweighted = (; H0 = 67.66, Ωₘ = 0.3, R₀ = 30.0, μ = 33.0)
-    Λ_inspiral = (; H0 = 67.66, Ωₘ = 0.3, R₀ = 30.0)
+    Λ_uniform = (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 30.0, γ = 2.0)
+    Λ_reweighted = (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 30.0, μ = 33.0)
+    Λ_inspiral = (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 30.0)
     Λ_toy = (; A = 1.0e-46, α = -2.3)
 
     # CompactBinaryBackground (uniform) × all 4 ShotNoise strategies, including masked data
@@ -713,12 +713,12 @@ end
         @test eval.importance_relative_ess == 1.0
 
         grad_ll = ForwardDiff.gradient(
-            θ -> loglikelihood(ℒ, (; H0 = θ[1], Ωₘ = 0.3, R₀ = θ[2], γ = θ[3])),
-            [Λ_uniform.H0, Λ_uniform.R₀, Λ_uniform.γ],
+            θ -> loglikelihood(ℒ, (; H₀ = θ[1], Ωₘ = 0.3, R₀ = θ[2], γ = θ[3])),
+            [Λ_uniform.H₀, Λ_uniform.R₀, Λ_uniform.γ],
         )
         grad_ref = ForwardDiff.gradient(
-            θ -> logpdf(corr((; H0 = θ[1], Ωₘ = 0.3, R₀ = θ[2], γ = θ[3])), x),
-            [Λ_uniform.H0, Λ_uniform.R₀, Λ_uniform.γ],
+            θ -> logpdf(corr((; H₀ = θ[1], Ωₘ = 0.3, R₀ = θ[2], γ = θ[3])), x),
+            [Λ_uniform.H₀, Λ_uniform.R₀, Λ_uniform.γ],
         )
         @test grad_ll ≈ grad_ref rtol = 1.0e-11
     end
@@ -742,19 +742,19 @@ end
         @test eval.importance_relative_ess ≈ GWBackground.importance_relative_ess(reweighted_bg, Λ_reweighted)
 
         grad_ll = ForwardDiff.gradient(
-            θ -> loglikelihood(ℒ, (; H0 = θ[1], Ωₘ = 0.3, R₀ = θ[2], μ = θ[3])),
-            [Λ_reweighted.H0, Λ_reweighted.R₀, Λ_reweighted.μ],
+            θ -> loglikelihood(ℒ, (; H₀ = θ[1], Ωₘ = 0.3, R₀ = θ[2], μ = θ[3])),
+            [Λ_reweighted.H₀, Λ_reweighted.R₀, Λ_reweighted.μ],
         )
         grad_ref = ForwardDiff.gradient(
-            θ -> logpdf(corr((; H0 = θ[1], Ωₘ = 0.3, R₀ = θ[2], μ = θ[3])), x),
-            [Λ_reweighted.H0, Λ_reweighted.R₀, Λ_reweighted.μ],
+            θ -> logpdf(corr((; H₀ = θ[1], Ωₘ = 0.3, R₀ = θ[2], μ = θ[3])), x),
+            [Λ_reweighted.H₀, Λ_reweighted.R₀, Λ_reweighted.μ],
         )
         @test grad_ll ≈ grad_ref rtol = 1.0e-11
     end
 
     # InspiralBackground and minimal custom AbstractBackground (ShotNoise.None)
     for (bg, Λ_bg, extract, θ0) in (
-            (inspiral_bg, Λ_inspiral, θ -> (; H0 = θ[1], Ωₘ = θ[2], R₀ = θ[3]), [67.66, 0.3, 30.0]),
+            (inspiral_bg, Λ_inspiral, θ -> (; H₀ = θ[1], Ωₘ = θ[2], R₀ = θ[3]), [67.66, 0.3, 30.0]),
             (toy_bg, Λ_toy, θ -> (; A = θ[1], α = θ[2]), [1.0e-46, -2.3]),
         )
         estimator = _likelihood_estimator(_DETECTORS, frequencies, observation_time)
@@ -812,7 +812,7 @@ end
         minimum_redshift = 0.05,
         maximum_redshift = 1.0,
     )
-    Λ_rew = (; H0 = 67.66, Ωₘ = 0.3, R₀ = 30.0, μ = 33.0)
+    Λ_rew = (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 30.0, μ = 33.0)
     X = zeros(3, 3)
 
     for shot_noise in (ShotNoise.None(), ShotNoise.Full(), ShotNoise.Fixed(Λ_rew))
@@ -860,18 +860,18 @@ end
         _likelihood_estimator(_DETECTORS, frequencies, observation_time), uniform_bg,
     )
     ℒ_none = likelihood(corr_none, X)
-    @test loglikelihood(ℒ_none, (; H0 = 67.66, Ωₘ = 0.3, R₀ = NaN, γ = 2.0)) == -Inf
-    @test loglikelihood(ℒ_none, (; H0 = 67.66, Ωₘ = 0.3, R₀ = Inf, γ = 2.0)) == -Inf
+    @test loglikelihood(ℒ_none, (; H₀ = 67.66, Ωₘ = 0.3, R₀ = NaN, γ = 2.0)) == -Inf
+    @test loglikelihood(ℒ_none, (; H₀ = 67.66, Ωₘ = 0.3, R₀ = Inf, γ = 2.0)) == -Inf
 
     # Non-PD covariance -> -Inf without throwing PosDefException
-    Λ_base = (; H0 = 67.66, Ωₘ = 0.3, R₀ = 30.0, γ = 2.0)
+    Λ_base = (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 30.0, γ = 2.0)
     for shot_noise in (ShotNoise.Full(), ShotNoise.Projected(Λ_base; rank = 2))
         corr = distribution(
             _likelihood_estimator(_DETECTORS, frequencies, observation_time), uniform_bg;
             shot_noise, sky,
         )
         ℒ = likelihood(corr, X)
-        @test loglikelihood(ℒ, (; H0 = 67.66, Ωₘ = 0.3, R₀ = -1.0e30, γ = 2.0)) == -Inf
+        @test loglikelihood(ℒ, (; H₀ = 67.66, Ωₘ = 0.3, R₀ = -1.0e30, γ = 2.0)) == -Inf
     end
 
     # Reweighting: NaN/+Inf log weights -> -Inf, all -Inf log weights -> finite score with ESS == 0.0
@@ -892,15 +892,15 @@ end
         weighting = Reweighting((intrinsic, Λ) -> fill(Λ.w, 2)),
     )
     rew_freqs = [20.0, 40.0, 60.0]
-    for shot_noise in (ShotNoise.None(), ShotNoise.Full(), ShotNoise.Fixed((; H0 = 67.66, Ωₘ = 0.3, R₀ = 30.0, w = 0.0)))
+    for shot_noise in (ShotNoise.None(), ShotNoise.Full(), ShotNoise.Fixed((; H₀ = 67.66, Ωₘ = 0.3, R₀ = 30.0, w = 0.0)))
         corr = distribution(
             _likelihood_estimator(_DETECTORS, rew_freqs, observation_time), flagged_bg;
             shot_noise, sky,
         )
         ℒ = likelihood(corr, X)
-        @test loglikelihood(ℒ, (; H0 = 67.66, Ωₘ = 0.3, R₀ = 30.0, w = NaN)) == -Inf
-        @test loglikelihood(ℒ, (; H0 = 67.66, Ωₘ = 0.3, R₀ = 30.0, w = Inf)) == -Inf
-        zero_ess = GWBackground._evaluate_likelihood(ℒ, (; H0 = 67.66, Ωₘ = 0.3, R₀ = 30.0, w = -Inf))
+        @test loglikelihood(ℒ, (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 30.0, w = NaN)) == -Inf
+        @test loglikelihood(ℒ, (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 30.0, w = Inf)) == -Inf
+        zero_ess = GWBackground._evaluate_likelihood(ℒ, (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 30.0, w = -Inf))
         @test isfinite(zero_ess.loglikelihood)
         @test zero_ess.importance_relative_ess == 0.0
     end
@@ -1009,7 +1009,7 @@ end
     sky = _sky()
     mask = Bool[1 0 1; 0 1 1; 1 1 0]
     Λ₀ = merge(_Λ, (; γ = 1.6, Ξ₀ = 1.0, Ξₙ = 2.0))
-    Λ = merge(Λ₀, (; H0 = 72.0, R₀ = 35.0, γ = 2.3, Ξ₀ = 0.92))
+    Λ = merge(Λ₀, (; H₀ = 72.0, R₀ = 35.0, γ = 2.3, Ξ₀ = 0.92))
     strategies = (
         ShotNoise.None(), ShotNoise.Full(), ShotNoise.Fixed(Λ₀), ShotNoise.Projected(Λ₀; rank = 3),
     )
@@ -1039,7 +1039,7 @@ end
     model = _projection_catalog()
     sky = _sky()
     Λ₀ = merge(_Λ, (; γ = 1.6, Ξ₀ = 1.0, Ξₙ = 2.0))
-    Λ = merge(Λ₀, (; H0 = 72.0, R₀ = 35.0, γ = 2.3, Ξ₀ = 0.92))
+    Λ = merge(Λ₀, (; H₀ = 72.0, R₀ = 35.0, γ = 2.3, Ξ₀ = 0.92))
     kwargs = (; num_segments = 1, segment_duration = year_to_second(0.4))
     whole = CrossCorrelationEstimator(_DETECTORS, [30.0, 40.0, 50.0, 60.0]; kwargs...)
     split = vcat(

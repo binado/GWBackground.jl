@@ -116,9 +116,11 @@ const _Compressed = Union{_CompressedLikelihood, _CompressedProjectedLikelihood}
 function _evaluate_likelihood(ℒ::_Compressed, Λ::NamedTuple)
     model = ℒ.model
     cosmo, rate, ratio, a = _kernel_state(model, Λ)
-    merger_rate = _total_merger_rate(model, cosmo, rate)
+    distances = _redshift_distances(cosmo, model.redshift)
+    merger_rate = _total_merger_rate(model, distances.differential_comoving_volume, rate)
     ess = _relative_ess(model.weighting, nothing; strict = false)
-    score = all(isfinite, a) ? _compressed_logpdf(ℒ, cosmo, ratio, a) : -Inf
+    score = all(isfinite, a) ?
+        _compressed_logpdf(ℒ, distances.luminosity_distance, ratio, a) : -Inf
     return (;
         loglikelihood = isfinite(score) ? score : -Inf,
         total_merger_rate = merger_rate,
@@ -126,20 +128,23 @@ function _evaluate_likelihood(ℒ::_Compressed, Λ::NamedTuple)
     )
 end
 
-function _compressed_logpdf(likelihood::_CompressedLikelihood, cosmo, ratio, a)
+function _compressed_logpdf(likelihood::_CompressedLikelihood, luminosity_distances, ratio, a)
     norm2 = _residual_norm2(likelihood.mean, a)
     return -0.5 * (norm2 + likelihood.normalization)
 end
 
 @doc raw"""
-    _compressed_logpdf(likelihood, cosmo, ratio, a)
+    _compressed_logpdf(likelihood, luminosity_distances, ratio, a)
 
 Normalized log density for projected shot noise. With ``K(\Lambda) = I + B(\Lambda)`` the
 covariance along the retained modes, ``-2\ell = \lVert x_\perp\rVert^2 +
 \lVert L_K^{-1} y\rVert^2 + \log\det K + c``. See the "Noise models" page of the user guide.
-""" function _compressed_logpdf(likelihood::_CompressedProjectedLikelihood, cosmo, ratio, a)
+`luminosity_distances` is the on-grid luminosity distance of the cosmology solution.
+""" function _compressed_logpdf(
+        likelihood::_CompressedProjectedLikelihood, luminosity_distances, ratio, a
+    )
     model = likelihood.model
-    weights = _second_moment_weights(model, cosmo, a, ratio)
+    weights = _second_moment_weights(model, luminosity_distances, a, ratio)
     B = _reduced_shot_covariance(likelihood.shot, weights)
     all(isfinite, B) || return -Inf
     factor = cholesky(B + I; check = false)

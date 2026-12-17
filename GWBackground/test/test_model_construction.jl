@@ -1,10 +1,19 @@
 using Test
 using BackgroundCosmology:
-    E, FlatLCDM, FlatW0WaCDM, FlatWCDM, cosmology, distance_and_volume_grid,
-    luminosity_distance, w
+    CosmologySolution,
+    E,
+    FlatLCDM,
+    FlatW0WaCDM,
+    FlatWCDM,
+    comoving_volume_element,
+    cosmology,
+    distance_and_volume_grid,
+    luminosity_distance,
+    solve,
+    w
 
 @testset "model cosmology constructors" begin
-    base = (H0 = 67.0, Ωₘ = 0.3, γ = 2.7, κ = 5.7, zpeak = 2.0)
+    base = (H₀ = 67.0, Ωₘ = 0.3, γ = 2.7, κ = 5.7, zpeak = 2.0)
     @test cosmology(FlatLCDM, base) isa FlatLCDM
 
     Λ_w0 = (; base..., w0 = -0.9)
@@ -22,8 +31,14 @@ using BackgroundCosmology:
     d_L = luminosity_distance.(Ref(c), z)
     @test d_L[1] ≈ 0.0 atol = 1.0e-8
     @test issorted(d_L)
-    grid = distance_and_volume_grid(c, z)
+    # Repeated distance and volume queries go through one grid solution.
+    sol = solve(c; grid = z)
+    @test sol isa CosmologySolution
+    grid = distance_and_volume_grid(sol)
     @test grid.comoving_distance[1] ≈ 0.0 atol = 1.0e-8
     @test all(grid.differential_comoving_volume[2:end] .> 0)
+    @test grid.luminosity_distance ≈ luminosity_distance(sol)
     @test grid.luminosity_distance ≈ d_L rtol = 1.0e-6
+    @test grid.differential_comoving_volume ≈
+        4π .* comoving_volume_element.(Ref(c), z) rtol = 1.0e-6
 end
