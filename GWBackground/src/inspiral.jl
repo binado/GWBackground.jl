@@ -213,7 +213,7 @@ function spectral_density(prepared::_PreparedInspiralBackground, Λ::NamedTuple)
             for node in eachindex(bg.redshift)
     ]
     contracted = prepared.moments * integrand
-    coefficient = _ASTROPHYSICAL_STRAIN_COEFFICIENT / H0(cosmo)
+    coefficient = _ASTROPHYSICAL_STRAIN_COEFFICIENT / H₀(cosmo)
     return coefficient .* prepared.f_factor .* contracted
 end
 

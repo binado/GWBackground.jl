@@ -78,7 +78,7 @@ using Turing: DynamicPPL
         redshift_quadrature_order = 6,
     )
 
-    Λ = (; H0 = 67.66, Ωₘ = 0.3096, R₀ = 30.0)
+    Λ = (; H₀ = 67.66, Ωₘ = 0.3096, R₀ = 30.0)
     @test length(spectral_density(cbc, grid, Λ)) == 5
     @test length(spectral_density(inspiral, grid, Λ)) == 5
     @test spectral_density(cbc, grid)(Λ) ≈
@@ -110,7 +110,7 @@ using Turing: DynamicPPL
         measurement = JLD2.load_object(tmp_h5)
         X = measurement.cross_correlation_estimator
         x = [70.0, 0.31, 35.0]
-        params(v) = (; H0 = v[1], Ωₘ = v[2], R₀ = v[3])
+        params(v) = (; H₀ = v[1], Ωₘ = v[2], R₀ = v[3])
 
         for (label, bg) in (("CompactBinaryBackground", cbc), ("InspiralBackground", inspiral))
             @testset "$label masked likelihood and gradients" begin
@@ -136,27 +136,27 @@ using Turing: DynamicPPL
         ℒ = likelihood(corr, X)
 
         @model function _integration_prior()
-            H0 ~ Uniform(40.0, 100.0)
+            H₀ ~ Uniform(40.0, 100.0)
             Ωₘ ~ Uniform(0.1, 0.5)
             R₀ ~ Uniform(10.0, 80.0)
-            return (; H0, Ωₘ, R₀)
+            return (; H₀, Ωₘ, R₀)
         end
 
         unconditioned = gwbackground_turing_model(ℒ, _integration_prior())
         tm = unconditioned | (; Ωₘ = Λ.Ωₘ, R₀ = Λ.R₀)
-        proposal_H0 = 71.2
-        full_proposal = (; H0 = proposal_H0, Ωₘ = Λ.Ωₘ, R₀ = Λ.R₀)
-        full_prior = logpdf(Uniform(40.0, 100.0), proposal_H0) +
+        proposal_H₀ = 71.2
+        full_proposal = (; H₀ = proposal_H₀, Ωₘ = Λ.Ωₘ, R₀ = Λ.R₀)
+        full_prior = logpdf(Uniform(40.0, 100.0), proposal_H₀) +
             logpdf(Uniform(0.1, 0.5), Λ.Ωₘ) +
             logpdf(Uniform(10.0, 80.0), Λ.R₀)
         expected_ll = loglikelihood(ℒ, full_proposal)
 
         @test Turing.logprior(unconditioned, full_proposal) ≈ full_prior
         @test Turing.loglikelihood(unconditioned, full_proposal) ≈ expected_ll atol = 1.0e-10 rtol = 0
-        @test Turing.logjoint(tm, (; H0 = proposal_H0)) ≈ full_prior + expected_ll atol = 1.0e-10 rtol = 0
+        @test Turing.logjoint(tm, (; H₀ = proposal_H₀)) ≈ full_prior + expected_ll atol = 1.0e-10 rtol = 0
 
         recorded = DynamicPPL.ParamsWithStats(
-            DynamicPPL.InitFromParams((; H0 = proposal_H0)), tm
+            DynamicPPL.InitFromParams((; H₀ = proposal_H₀)), tm
         ).params
         @test recorded[@varname(total_merger_rate)] ≈ total_merger_rate(cbc, full_proposal)
         @test recorded[@varname(importance_relative_ess)] ≈ importance_relative_ess(cbc, full_proposal)
@@ -169,7 +169,7 @@ end
     model = _projection_catalog()
     sky = _sky()
     Λ₀ = merge(_Λ, (; γ = 1.6, Ξ₀ = 1.0, Ξₙ = 2.0))
-    Λ = merge(Λ₀, (; H0 = 72.0, R₀ = 35.0, γ = 2.3, Ξ₀ = 0.92))
+    Λ = merge(Λ₀, (; H₀ = 72.0, R₀ = 35.0, γ = 2.3, Ξ₀ = 0.92))
     network = Network([:H1, :L1, :V1])
     sub = Network([:H1, :L1])
     kwargs = (; num_segments = 4, segment_duration = 4.0)

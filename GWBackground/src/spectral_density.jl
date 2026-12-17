@@ -1,5 +1,5 @@
 """
-    Ωgw(spectral_density, frequency, H0::Real)
+    Ωgw(spectral_density, frequency, H₀::Real)
 
 Dimensionless gravitational-wave energy density per logarithmic frequency,
 
@@ -8,14 +8,14 @@ Dimensionless gravitational-wave energy density per logarithmic frequency,
 where ``S_h(f)`` is the strain spectral density (same units as [`spectral_density`](@ref) on polarization power)
 and ``H_0`` is the Hubble constant in **s⁻¹**.
 
-``H_0`` is passed in **km/s/Mpc** (matching hyperparameter `H0` and `FlatLCDM`.`H0`)
+``H_0`` is passed in **km/s/Mpc** (matching hyperparameter `H₀` and `FlatLCDM`.`H₀`)
 and converted internally via `BackgroundCosmology.hubble_constant_si`.
 
 `frequency` and `spectral_density` may be scalars or arrays; they broadcast together (e.g. same-length
 vectors for one spectrum per frequency bin).
 """
-function Ωgw(spectral_density, frequency, H0::Real)
-    h0_si = BackgroundCosmology.hubble_constant_si(H0)
+function Ωgw(spectral_density, frequency, H₀::Real)
+    h0_si = BackgroundCosmology.hubble_constant_si(H₀)
     pre = 4 * pi^2 / (3 * h0_si^2)
     return @. pre * frequency^3 * spectral_density
 end

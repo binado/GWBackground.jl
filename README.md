@@ -74,7 +74,7 @@ and version aliases when releases are published.
 ### Data and model assembly
 
 1. Build a [`ReferenceIntensityCatalog`](GWBackground/src/catalog/reference.jl) of face-on intensities on a linear frequency grid.
-2. Wrap it in a `CompactBinaryBackground`. `H0` scales the spectrum as `φ⁻¹` and `R₀` as `φ`, with the catalog reference distance held fixed.
+2. Wrap it in a `CompactBinaryBackground`. `H₀` scales the spectrum as `φ⁻¹` and `R₀` as `φ`, with the catalog reference distance held fixed.
 3. Describe the observing setup once with `estimator = CrossCorrelationEstimator(network, frequencies; num_segments, segment_duration)` (`segment_duration` in seconds; the derived `estimator.observation_time` is in Julian years). Several uniform bands compose with `vcat(low, high)` into one joint estimator. For a total-time-only analysis use one effective segment of `year_to_second(observation_time)` seconds.
 4. Prepare the Gaussian family with `family = distribution(estimator, bg; mask = nothing, shot_noise = ShotNoise.None(), sky = nothing)`. Set `shot_noise` to `ShotNoise.None()`, `ShotNoise.Full()`, `ShotNoise.Fixed(Λ₀)` for a fiducial covariance, or `ShotNoise.Projected(Λ₀; rank = 40)` for a varying covariance in a fixed subspace with uniform catalog weights. Spectrum-only models such as `InspiralBackground` support `ShotNoise.None()`.
 5. Bind a full `CrossCorrelationMeasurement` or a `(P, F)` cross-correlation matrix `X` with `ℒ = likelihood(family, measurement)` or `likelihood(family, X)` (supporting `loglikelihood(ℒ, Λ)`).

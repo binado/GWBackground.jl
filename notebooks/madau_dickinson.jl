@@ -138,7 +138,7 @@ begin
     num_redshift_nodes = 32
 
     fiducials = (;
-        H0 = 67.66,
+        H₀ = 67.66,
         Ωₘ = 0.3096,
         R₀ = 240.0,
         zpeak = 2.14,
@@ -147,7 +147,7 @@ begin
     )
 
     hyperprior = (
-        H0 = Uniform(20.0, 140.0),
+        H₀ = Uniform(20.0, 140.0),
         Ωₘ = Normal(0.3096, 0.006),
         R₀ = Normal(240.0, 2.4),
         zpeak = Uniform(0.0, 2.5),
@@ -169,7 +169,7 @@ begin
     write_outputs = true
 
     PARAM_LABELS = Dict(
-        :H0 => L"H_0",
+        :H₀ => L"H_0",
         :Ωₘ => L"\Omega_m",
         :R₀ => L"R_0",
         :zpeak => L"z_{\mathrm{peak}}",
@@ -215,13 +215,13 @@ end
 
 # ╔═╡ 1a2b3c4d-0009-4a00-8000-000000000009
 @model function md_prior(dists)
-    H0 ~ dists.H0
+    H₀ ~ dists.H₀
     Ωₘ ~ dists.Ωₘ
     R₀ ~ dists.R₀
     zpeak ~ dists.zpeak
     γ ~ dists.γ
     κ ~ dists.κ
-    return (; H0, Ωₘ, R₀, zpeak, γ, κ)
+    return (; H₀, Ωₘ, R₀, zpeak, γ, κ)
 end
 
 # ╔═╡ 1a2b3c4d-0010-4a00-8000-000000000010
@@ -234,7 +234,7 @@ The model rescales a face-on reference catalog across Gauss–Legendre redshift 
 # ╔═╡ 1a2b3c4d-0011-4a00-8000-000000000011
 begin
     @info "building reference catalog" detectors = join(network.names, ",") num_sources
-    _fiducial_cosmology = FlatLCDM(fiducials.H0, fiducials.Ωₘ)
+    _fiducial_cosmology = FlatLCDM(fiducials.H₀, fiducials.Ωₘ)
     _population = coba(OrderedUniformSourceMassPair(; source_mass_range...))
     _draws = QuasiMonteCarlo.sample(
         num_sources,
@@ -320,7 +320,7 @@ function plot_fiducial_omega_gw(model, fiducials, frequencies, eff_psd, observat
     df = frequency_bin_width(f)
     snr = spectral_snr(Sh0, eff_psd, observation_time, df)
 
-    Ωgw_plot = Ωgw(Sh0, f, fiducials.H0)
+    Ωgw_plot = Ωgw(Sh0, f, fiducials.H₀)
     mask = Ωgw_plot .> 0.0
     fm = f[mask]
     Ωgw_pos = Ωgw_plot[mask]

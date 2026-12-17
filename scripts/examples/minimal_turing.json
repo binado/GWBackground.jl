@@ -1,7 +1,7 @@
 {
   "cache": "test/fixtures/posterior_cache_julia.h5",
   "priors": {
-    "H0": { "low": 20.0, "high": 140.0 },
+    "H₀": { "low": 20.0, "high": 140.0 },
     "Omega_m": { "low": 0.0, "high": 1.0 },
     "chi0": { "low": 0.0, "high": 2.0 },
     "chin": { "low": -1.0, "high": 1.0 },
@@ -10,7 +10,7 @@
     "z_peak": { "low": 0.0, "high": 5.0 }
   },
   "init": {
-    "H0": 70.0,
+    "H₀": 70.0,
     "Omega_m": 0.3,
     "chi0": 1.1,
     "chin": 0.2,
