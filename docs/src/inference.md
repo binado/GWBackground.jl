@@ -153,7 +153,7 @@ using JLD2
 using Random: Xoshiro
 using Turing
 
-Λ₀ = (; H0 = 67.66, Ωₘ = 0.3096, R₀ = 30.0)
+Λ₀ = (; H₀ = 67.66, Ωₘ = 0.3096, R₀ = 30.0)
 merger_rate(z, Λ) = Λ.R₀  # Gpc⁻³ yr⁻¹
 redshifts = (; minimum_redshift = 0.05, maximum_redshift = 1.0)
 
@@ -164,7 +164,7 @@ catalog = ReferenceIntensityCatalog(
     (; source_frame_mass_1 = [1.8, 2.3], source_frame_mass_2 = [1.2, 1.8]);
     proposal_log_prob = zeros(2),
     reference_redshift = redshifts.minimum_redshift,
-    cosmology = FlatLCDM(Λ₀.H0, Λ₀.Ωₘ),
+    cosmology = FlatLCDM(Λ₀.H₀, Λ₀.Ωₘ),
 )
 cbc = CompactBinaryBackground(catalog; merger_rate, redshifts..., num_redshift_nodes = 8)
 
@@ -203,16 +203,16 @@ likelihoods = map(backgrounds) do background
 end
 logL = map(ℒ -> loglikelihood(ℒ, Λ₀), likelihoods)
 
-# Condition the CBC model on Ωₘ and R₀ and evaluate it at one H0 value.
+# Condition the CBC model on Ωₘ and R₀ and evaluate it at one H₀ value.
 @model function prior()
-    H0 ~ Uniform(40.0, 100.0)
+    H₀ ~ Uniform(40.0, 100.0)
     Ωₘ ~ Uniform(0.1, 0.5)
     R₀ ~ Uniform(10.0, 80.0)
-    return (; H0, Ωₘ, R₀)
+    return (; H₀, Ωₘ, R₀)
 end
 
 tm = gwbackground_turing_model(likelihoods.cbc, prior()) | (; Λ₀.Ωₘ, Λ₀.R₀)
-log_joint = Turing.logjoint(tm, (; Λ₀.H0))
+log_joint = Turing.logjoint(tm, (; Λ₀.H₀))
 ```
 
 ## API migration table

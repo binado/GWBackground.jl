@@ -243,7 +243,8 @@ function _shot_component(
     )
     bg = family.background.background
     cosmo, _, ratio, kernel = _kernel_state(bg, Λ)
-    weights = _second_moment_weights(bg, cosmo, kernel, ratio)
+    distances = _redshift_distances(cosmo, bg.redshift)
+    weights = _second_moment_weights(bg, distances.luminosity_distance, kernel, ratio)
     reduced = _reduced_shot_covariance(family.shot, weights)
     return _dense_projected_shot(family.shot.basis, family.shot.detector_std, reduced)
 end
@@ -279,7 +280,8 @@ function _gaussian(
     bg = family.background.background
     shot = family.shot
     cosmo, _, ratio, kernel = _kernel_state(bg, Λ)
-    weights = _second_moment_weights(bg, cosmo, kernel, ratio)
+    distances = _redshift_distances(cosmo, bg.redshift)
+    weights = _second_moment_weights(bg, distances.luminosity_distance, kernel, ratio)
     reduced = _reduced_shot_covariance(shot, weights)
     spectrum = _contract_intensity(shot.mean_nodes, kernel)
     μ = _mean_cross_power(family, spectrum)

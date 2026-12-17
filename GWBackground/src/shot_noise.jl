@@ -135,7 +135,8 @@ function _prepare_shot_noise(strategy::ShotNoise.Projected, prepared, observatio
 
     gram = _gram(prepared, nothing)
     cosmo, _, ratio, kernel = _kernel_state(background, strategy.fiducials)
-    weights = _second_moment_weights(background, cosmo, kernel, ratio)
+    distances = _redshift_distances(cosmo, background.redshift)
+    weights = _second_moment_weights(background, distances.luminosity_distance, kernel, ratio)
     moment = _second_moment_from_gram(prepared, gram, weights)
     scratch = _catalog_covariance(index, nfreq, duration, overlap, moment)
     scratch .*= whitening .* transpose(whitening)
