@@ -4,7 +4,6 @@ using GWBackground:
     GWBackground,
     AbstractBackground,
     CompactBinaryBackground,
-    CBCBackgroundInjection,
     CrossCorrelationEstimator,
     CrossCorrelationMeasurement,
     FixedSpectrumInjection,
@@ -28,6 +27,9 @@ using GWBackground:
     expected_cross_correlation,
     intensity_second_moment,
     likelihood,
+    project_background,
+    simulate_cbc_background_data,
+    split_events_into_segments,
     loglikelihood,
     select_network,
     shot_noise_components,
@@ -37,7 +39,8 @@ using GWBackground:
     spectral_density,
     stokes_overlap_reduction_functions,
     total_merger_rate
-using GWDistributions: second_to_year, year_to_second
+using GWDistributions: madau_dickinson_redshift_distribution, second_to_year, year_to_second
+using GWPopulations: OrderedUniformSourceMassPair, Population, UniformCosine, extrinsic
 using Distributions: MvNormal, logpdf, mean, cov, var
 using LinearAlgebra: Diagonal, Symmetric, I, diag, eigen, logdet
 using FrequencyDomainWaveforms: TaylorF2
@@ -128,19 +131,21 @@ function _sky(shift = 0.0)
     )
 end
 
-function _likelihood_event_pool(n)
-    return (;
-        mass_1 = fill(36.0, n),
-        mass_2 = fill(29.0, n),
-        luminosity_distance = range(300.0, 600.0; length = n),
-        right_ascension = range(0.1, 6.0; length = n),
-        declination = range(-1.0, 1.0; length = n),
-        polarization_angle = range(0.0, 3.0; length = n),
-        a_1 = zeros(n),
-        a_2 = zeros(n),
-        tilt_1 = zeros(n),
-        tilt_2 = zeros(n),
+# Nearby compact-binary population with an observer rate of about 0.47 Hz and no tides,
+# for TaylorF2 projections on short segments.
+function _likelihood_population()
+    params = (;
+        H₀ = 67.66, Ωₘ = 0.3096, γ = 2.35, κ = 4.4, z_peak = 2.14, local_merger_rate = 4.0e7,
+        xi_0 = 1.0, xi_n = 1.91,
     )
+    redshifts = madau_dickinson_redshift_distribution(;
+        params, minimum_redshift = 0.01, maximum_redshift = 0.1
+    )
+    intrinsic = Population(;
+        source_frame_mass = OrderedUniformSourceMassPair(; low = 20.0, high = 40.0),
+        inclination = UniformCosine(),
+    )
+    return merge(intrinsic, extrinsic(redshifts))
 end
 
 @testset "CrossCorrelationEstimator timing, derived years, and equal-exposure segmentations" begin
@@ -202,7 +207,7 @@ end
 
 @testset "CBC-only grid restrictions leave inference and fixed spectra unrestricted" begin
     network = Network([:H1, :L1])
-    injection = CBCBackgroundInjection(_likelihood_event_pool(4), TaylorF2(); observer_rate_hz = 0.0)
+    empty_segments = split_events_into_segments((;), [0, 0])
     toy_Λ = (; A = 1.0e-46, α = -2 / 3)
     restricted = (
         # Fractional Fourier modes per bin (0.15 s × 10 Hz = 1.5 modes)
@@ -211,7 +216,7 @@ end
         CrossCorrelationEstimator(network, 30.0:10.0:50.0; num_segments = 2, segment_duration = 0.05),
     )
     for e in restricted
-        @test_throws ArgumentError simulation(e, injection)
+        @test_throws ArgumentError project_background(Xoshiro(1), e, empty_segments, TaylorF2())
         family = distribution(e, _PowerLawToy())
         spectrum = spectral_density(_PowerLawToy(), GWBackground.frequencies(e), toy_Λ)
         measurement = rand(Xoshiro(1), simulation(e, FixedSpectrumInjection(spectrum)))
@@ -220,7 +225,7 @@ end
         @test isfinite(loglikelihood(likelihood(family, measurement), toy_Λ))
     end
     whole = CrossCorrelationEstimator(network, 30.0:10.0:50.0; num_segments = 2, segment_duration = 0.2)
-    @test rand(Xoshiro(1), simulation(whole, injection)).segment_counts == [0, 0]
+    @test project_background(Xoshiro(1), whole, empty_segments, TaylorF2()).segment_counts == [0, 0]
 end
 
 @testset "simulation and inference share one estimator" begin
@@ -290,8 +295,9 @@ end
     network = Network([:H1, :L1])
     grid = range(30.0; step = 10.0, length = 4)
     cbc_estimator = CrossCorrelationEstimator(network, grid; num_segments = 3, segment_duration = 4.0)
-    cbc = CBCBackgroundInjection(_likelihood_event_pool(40), TaylorF2(); observer_rate_hz = 0.5)
-    draw = rand(Xoshiro(3), simulation(cbc_estimator, cbc; detector_noise = true))
+    draw = simulate_cbc_background_data(
+        Xoshiro(3), cbc_estimator, _likelihood_population(), TaylorF2(); detector_noise = true
+    )
     cbc_family = distribution(cbc_estimator, _PowerLawToy())
     toy_Λ = (; A = 1.0e-46, α = -2 / 3)
     @test GWBackground.frequencies(draw) == cbc_family.frequencies

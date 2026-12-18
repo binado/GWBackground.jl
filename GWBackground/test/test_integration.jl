@@ -23,8 +23,7 @@ using GWBackground:
     distribution,
     select_network,
     shot_noise_components,
-    simulation,
-    CBCBackgroundInjection,
+    simulate_cbc_background_data,
     expected_cross_correlation,
     gwbackground_turing_model,
     importance_relative_ess,
@@ -179,8 +178,9 @@ end
     )
     union_estimator, sub_estimator = bands(network), bands(sub)
 
-    injection = CBCBackgroundInjection(_likelihood_event_pool(40), TaylorF2(); observer_rate_hz = 0.5)
-    drawn = rand(Xoshiro(11), simulation(union_estimator, injection; detector_noise = true))
+    drawn = simulate_cbc_background_data(
+        Xoshiro(11), union_estimator, _likelihood_population(), TaylorF2(); detector_noise = true
+    )
     @test sum(drawn.segment_counts) > 0
     @test size(drawn.cross_correlation_estimator) == (3, 6)
 
