@@ -30,29 +30,16 @@ extrinsic(redshift_distribution::RedshiftDistribution) = Population(;
     coa_phase = Uniform(0, 2π),
 )
 
-_draw(rng::AbstractRNG, pop::Population, n::Integer) = rand(rng, pop, n)
-_draw(alg::QuasiMonteCarlo.SamplingAlgorithm, pop::Population, n::Integer) =
-    QuasiMonteCarlo.sample(n, pop, alg)
-
 """
-    draw_event_pool(sampler, intrinsic::Population, redshift_distribution, n)
+    with_luminosity_distance(events::NamedTuple, pop::Population) -> NamedTuple
 
-Draw `n` events from `merge(intrinsic, extrinsic(redshift_distribution))` and return
-`(; sources, observer_rate_hz)`. `sampler` is an `AbstractRNG` for i.i.d. draws or a
-`QuasiMonteCarlo.SamplingAlgorithm`. `sources` also holds `luminosity_distance`, the
-gravitational-wave distance in Mpc. The observer-frame rate in events per second is integrated
-over the same redshift window as the draws.
+`events` with an extra `luminosity_distance` column: the gravitational-wave luminosity distance
+in Mpc of each `events.redshift` under the redshift law `pop[:redshift]`. `events` is a scalar
+row, such as `rand(rng, pop)`, or columns, such as `rand(rng, pop, n)` or
+`QuasiMonteCarlo.sample(n, pop, alg)`. The result shares the existing columns of `events`.
 """
-function draw_event_pool(
-        sampler::Union{AbstractRNG, QuasiMonteCarlo.SamplingAlgorithm},
-        intrinsic::Population,
-        redshift_distribution::RedshiftDistribution,
-        n::Integer
-    )
-    observer_rate_hz = total_merger_rate(redshift_distribution)
-    isfinite(observer_rate_hz) && observer_rate_hz > 0 ||
-        throw(ArgumentError("observer-frame merger rate must be finite and positive"))
-    drawn = _draw(sampler, merge(intrinsic, extrinsic(redshift_distribution)), n)
-    luminosity_distance = gw_luminosity_distance.(Ref(redshift_distribution), drawn.redshift)
-    return (; sources = (; drawn..., luminosity_distance), observer_rate_hz)
+function with_luminosity_distance(events::NamedTuple, pop::Population)
+    z = pop[:redshift]
+    luminosity_distance = gw_luminosity_distance.(Ref(z), events.redshift)
+    return (; events..., luminosity_distance)
 end
