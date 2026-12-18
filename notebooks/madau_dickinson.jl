@@ -50,7 +50,6 @@ begin
     using GWBackground
     using BackgroundCosmology: FlatLCDM
     using GWBackground:
-        CBCBackgroundInjection,
         CompactBinaryBackground,
         CrossCorrelationEstimator,
         Network,
@@ -64,11 +63,11 @@ begin
         frequency_bin_width,
         gwbackground_turing_model,
         likelihood,
-        simulation,
+        simulate_cbc_background_data,
         spectral_density,
         spectral_snr,
         Ωgw
-    using GWPopulations: coba, draw_event_pool, OrderedUniformSourceMassPair
+    using GWPopulations: coba, extrinsic, OrderedUniformSourceMassPair
     using GWDistributions: RedshiftDistribution, madau_dickinson_rate, year_to_second
 
     BLAS.set_num_threads(1)
@@ -103,7 +102,6 @@ begin
 
     observation = (
         simulate = true,
-        pool_size = 4096,
         num_segments = 4,
         segment_duration = 2048.0,  # seconds
         detector_noise = true,
@@ -228,7 +226,7 @@ end
 md"""
 ## Reference catalog and likelihood
 
-The model rescales a face-on reference catalog across Gauss–Legendre redshift nodes. The mock observation draws its events from the same fiducial merger history and redshift window.
+The model rescales a face-on reference catalog across Gauss–Legendre redshift nodes. The mock observation draws its events from the same fiducial merger history and redshift window: `simulate_cbc_background_data` draws Poisson counts per segment from the redshift law's total merger rate, then samples exactly that many events from the merged intrinsic and extrinsic population.
 """
 
 # ╔═╡ 1a2b3c4d-0011-4a00-8000-000000000011
@@ -288,14 +286,11 @@ begin
             params = fiducials, source_frame_distribution = merger_rate,
             minimum_redshift, maximum_redshift,
         )
-        pool = draw_event_pool(rng, _population, redshifts, observation.pool_size)
-        injection = CBCBackgroundInjection(
-            pool.sources, _generator; observer_rate_hz = pool.observer_rate_hz
+        _event_population = merge(_population, extrinsic(redshifts))
+        draw = simulate_cbc_background_data(
+            rng, estimator, _event_population, _generator;
+            detector_noise = observation.detector_noise,
         )
-        experiment = simulation(
-            estimator, injection; detector_noise = observation.detector_noise
-        )
-        draw = rand(rng, experiment)
         @info "simulated mock observation" events = sum(draw.segment_counts)
         draw
     else
