@@ -389,3 +389,78 @@ function _draw(rng::AbstractRNG, i::FixedSpectrumInjection, s::_Simulation)
     end
     return CrossCorrelationMeasurement(e, spectrum, counts)
 end
+
+# Segment counts and event segmentation. Counts are drawn once over the whole exposure and
+# a flat set of event columns is split into per-segment views without copying.
+
+"""
+    draw_num_events_per_segment(rng, observation_time, observer_rate_hz, segment_duration) -> Vector{Int}
+
+Independent Poisson event counts, one per segment in segment order, drawn from `rng`.
+
+`observation_time` is in Julian years, `observer_rate_hz` is the observer-frame merger rate
+in Hz and `segment_duration` is in seconds. The exposure `year_to_second(observation_time)`
+must divide into a whole, positive number of segments: the ratio to `segment_duration` is
+compared to its nearest integer with absolute tolerance `8eps(Float64(ratio))` and zero
+relative tolerance. Each count has mean `observer_rate_hz * segment_duration`; a zero rate
+returns every segment with a zero count.
+
+Throws an `ArgumentError` for a nonpositive or nonfinite duration, a nonfinite or negative
+rate, or a fractional or zero number of segments.
+"""
+function draw_num_events_per_segment(
+        rng::AbstractRNG, observation_time::Real, observer_rate_hz::Real,
+        segment_duration::Real,
+    )::Vector{Int}
+    isfinite(observation_time) && observation_time > 0 ||
+        throw(ArgumentError("observation_time must be positive and finite, got $observation_time"))
+    isfinite(segment_duration) && segment_duration > 0 ||
+        throw(ArgumentError("segment_duration must be positive and finite, got $segment_duration"))
+    isfinite(observer_rate_hz) && observer_rate_hz >= 0 ||
+        throw(ArgumentError("observer_rate_hz must be nonnegative and finite, got $observer_rate_hz"))
+    ratio = year_to_second(observation_time) / segment_duration
+    isfinite(ratio) ||
+        throw(ArgumentError("observation_time / segment_duration must be finite, got $ratio"))
+    num_segments = round(ratio)
+    isapprox(ratio, num_segments; atol = 8eps(Float64(ratio)), rtol = 0) || throw(
+        ArgumentError(
+            "observation_time must be a whole number of segments; got $ratio segments of " *
+                "$segment_duration s"
+        )
+    )
+    num_segments >= 1 || throw(ArgumentError("observation_time must contain at least one segment"))
+    return rand(rng, Poisson(observer_rate_hz * segment_duration), Int(num_segments))
+end
+
+"""
+    split_events_into_segments(events, counts) -> Vector{<:NamedTuple}
+
+Split the flat event columns `events` (a `NamedTuple` of equal-length vectors, rows in
+segment order) into one `NamedTuple` of column views per segment. Segment `i` holds the
+next `counts[i]` rows, so counts `[2, 0, 3]` give views of rows 1–2, an empty range and
+rows 3–5. Column data is never copied: the views alias `events`.
+
+Throws an `ArgumentError` for a negative count and a `DimensionMismatch` when the columns
+have different lengths or the counts do not sum to the number of rows.
+"""
+function split_events_into_segments(
+        events::NamedTuple, counts::AbstractVector{<:Integer},
+    )::Vector{<:NamedTuple}
+    all(>=(0), counts) || throw(ArgumentError("event counts must be nonnegative"))
+    columns = values(events)
+    num_rows = isempty(columns) ? 0 : length(first(columns))
+    all(column -> length(column) == num_rows, columns) ||
+        throw(DimensionMismatch("all event columns must have the same length"))
+    total = sum(Int, counts; init = 0)
+    total == num_rows || throw(
+        DimensionMismatch("event counts sum to $total but the event columns have $num_rows rows")
+    )
+    stops = cumsum(Int.(counts))
+    return [
+        _segment_view(events, stop - count + 1, stop) for (count, stop) in zip(counts, stops)
+    ]
+end
+
+function _segment_view(events::NamedTuple, start::Int, stop::Int)
+    return map(column -> view(column, (firstindex(column) - 1) .+ (start:stop)), events)
+end
