@@ -457,7 +457,7 @@ function split_events_into_segments(
     )
     stops = cumsum(Int.(counts))
     return [
-        _segment_view(events, stop - count + 1, stop) for (count, stop) in zip(counts, stops)
+        _segment_view(events, stop - Int(count) + 1, stop) for (count, stop) in zip(counts, stops)
     ]
 end
 
