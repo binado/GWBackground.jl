@@ -93,7 +93,9 @@ export ReferenceIntensityCatalog,
     project_background,
     CBCBackgroundInjection,
     FixedSpectrumInjection,
-    simulation
+    simulation,
+    draw_num_events_per_segment,
+    split_events_into_segments
 
 # Detector network. Detector geometry is GWDetectors.Detector and noise curves are
 # GWNoise.TabulatedPSD; the overlap comes from the response tensors, so elevation and
