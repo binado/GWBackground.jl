@@ -22,6 +22,7 @@ using GWBackground:
     total_merger_rate,
     waveform_parameters
 using GWDistributions: madau_dickinson_redshift_distribution, second_to_year, year_to_second
+using JLD2: JLD2
 using GWPopulations: OrderedUniformSourceMassPair, Population, UniformCosine, extrinsic, with_luminosity_distance
 using Random: Xoshiro
 using Statistics: mean, std
@@ -568,6 +569,115 @@ end
     @test_throws ArgumentError simulate_cbc_background_data(Xoshiro(1), estimator, pop, TaylorF2(); segment_batch_size = 0)
     @test_throws ArgumentError simulate_cbc_background_data(Xoshiro(1), estimator, pop, TaylorF2(); outside = :inf)
     @test_throws FieldError simulate_cbc_background_data(Xoshiro(1), estimator, pop[(:source_frame_mass,)], TaylorF2())
+end
+
+# Seeded multi-batch fixture: about 280 events over 150 segments of 4 s on three detectors,
+# drawn in segment order as a downstream cache would store them. Batches of 16 segments
+# leave a partial final batch of 6.
+const _FIXTURE_DETECTORS = [:H1, :L1, :V1]
+const _FIXTURE_BATCH_SIZE = 16
+
+function _fixture_estimator(; num_segments = 150, segment_duration = 4.0)
+    return CrossCorrelationEstimator(Network(_FIXTURE_DETECTORS), _FREQUENCIES; num_segments, segment_duration)
+end
+
+function _fixture_draw(rng, estimator)
+    T = estimator.segment_duration
+    pop = _cbc_population()
+    counts = draw_num_events_per_segment(rng, estimator.observation_time, total_merger_rate(pop[:redshift]), T)
+    timed = merge(pop, Population(; arrival_time = Uniform(-T / 2, T / 2)))
+    events = with_luminosity_distance(rand(rng, timed, sum(counts)), timed)
+    return counts, events
+end
+
+@testset "cached counts and event columns replay the noisy measurement" begin
+    estimator = _fixture_estimator()
+    T = estimator.segment_duration
+    rng = Xoshiro(31)
+    counts, events = _fixture_draw(rng, estimator)
+    @test estimator.num_segments % _FIXTURE_BATCH_SIZE != 0
+    projection_state = copy(rng)
+    noisy = project_background(
+        rng, estimator, split_events_into_segments(events, counts), TaylorF2();
+        detector_noise = true, segment_batch_size = _FIXTURE_BATCH_SIZE,
+    )
+
+    mktempdir() do dir
+        path = joinpath(dir, "draw.jld2")
+        JLD2.jldsave(path; counts, events, segment_duration = T)
+        cached = JLD2.load(path)
+        @test cached["counts"] == counts
+        @test cached["events"] == events
+        @test keys(cached["events"]) == keys(events)
+        @test cached["segment_duration"] == T
+        segments = split_events_into_segments(cached["events"], cached["counts"])
+        @test all(segment -> all(column -> column isa SubArray, segment), segments)
+        replay = project_background(
+            copy(projection_state), estimator, segments, TaylorF2();
+            detector_noise = true, segment_batch_size = _FIXTURE_BATCH_SIZE,
+        )
+        @test replay.segment_counts == counts
+        @test replay.cross_correlation_estimator == noisy.cross_correlation_estimator
+        # Another projection seed draws other noise on the same events.
+        other = project_background(
+            Xoshiro(32), estimator, segments, TaylorF2();
+            detector_noise = true, segment_batch_size = _FIXTURE_BATCH_SIZE,
+        )
+        @test other.segment_counts == counts
+        @test other.cross_correlation_estimator != noisy.cross_correlation_estimator
+    end
+end
+
+@testset "projection is bitwise independent of the thread count" begin
+    estimator = _fixture_estimator()
+    counts, events = _fixture_draw(Xoshiro(33), estimator)
+    seed = 34
+    script = joinpath(@__DIR__, "simulation_thread_fixture.jl")
+    mktempdir() do dir
+        input = joinpath(dir, "fixture.jld2")
+        JLD2.jldsave(
+            input;
+            counts, events, segment_duration = estimator.segment_duration,
+            detectors = _FIXTURE_DETECTORS, frequencies = collect(_FREQUENCIES), seed,
+            segment_batch_size = _FIXTURE_BATCH_SIZE,
+        )
+        outputs = map((1, 4)) do threads
+            output = joinpath(dir, "threads_$threads.jld2")
+            command = `$(Base.julia_cmd()) --project=$(Base.active_project()) --threads=$threads $script $input $output`
+            run(command)
+            return JLD2.load(output)
+        end
+        one, four = outputs
+        @test one["nthreads"] == 1
+        @test four["nthreads"] == 4
+        segments = split_events_into_segments(events, counts)
+        options = (; segment_batch_size = _FIXTURE_BATCH_SIZE)
+        quiet = project_background(Xoshiro(seed), estimator, segments, TaylorF2(); options...)
+        noisy = project_background(Xoshiro(seed), estimator, segments, TaylorF2(); detector_noise = true, options...)
+        @test noisy.cross_correlation_estimator != quiet.cross_correlation_estimator
+        for result in outputs
+            @test result["segment_counts"] == counts
+            @test reinterpret(UInt64, result["quiet"]) == reinterpret(UInt64, quiet.cross_correlation_estimator)
+            @test reinterpret(UInt64, result["noisy"]) == reinterpret(UInt64, noisy.cross_correlation_estimator)
+        end
+    end
+end
+
+@testset "batch size changes only summation roundoff" begin
+    estimator = _fixture_estimator()
+    counts, events = _fixture_draw(Xoshiro(35), estimator)
+    segments = split_events_into_segments(events, counts)
+    sizes = (1, 100, estimator.num_segments + 1)
+    for detector_noise in (false, true)
+        measurements = map(sizes) do segment_batch_size
+            project_background(Xoshiro(36), estimator, segments, TaylorF2(); detector_noise, segment_batch_size)
+        end
+        reference = first(measurements)
+        for measurement in measurements
+            @test measurement.segment_counts == counts
+            @test measurement.cross_correlation_estimator ≈ reference.cross_correlation_estimator rtol = 1.0e-12
+        end
+    end
 end
 
 @testset "fixed spectra on composed bands" begin
