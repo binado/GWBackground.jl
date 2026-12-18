@@ -7,7 +7,8 @@ optional Turing inference.
 
 Production catalogs are [`ReferenceIntensityCatalog`](@ref)s built from `FrequencyDomainWaveforms`
 and scored through [`CompactBinaryBackground`](@ref). A [`CrossCorrelationEstimator`](@ref)
-defines the observing setup shared by [`simulation`](@ref) and [`distribution`](@ref).
+defines the observing setup shared by [`project_background`](@ref) (segmented compact-binary
+events), [`simulation`](@ref) (fixed spectra) and [`distribution`](@ref).
 Inference state is a flat hyperparameter `NamedTuple`.
 """
 module GWBackground
@@ -62,9 +63,9 @@ sites `total_merger_rate` and `importance_relative_ess` when available.
 
 The normalized log likelihood is accumulated directly via `Turing.@addlogprob!` without an
 explicit `data ~ ...` observed site. For predictive workflows, sample the counted pair-major
-vector from `family(Λ)` for a family from [`distribution`](@ref), or draw a full
-[`CrossCorrelationMeasurement`](@ref) with `rand(rng, experiment)` from a
-[`simulation`](@ref) bound to the same [`CrossCorrelationEstimator`](@ref).
+vector from `family(Λ)` for a family from [`distribution`](@ref), or obtain a full
+[`CrossCorrelationMeasurement`](@ref) on the same [`CrossCorrelationEstimator`](@ref) with
+[`project_background`](@ref) or `rand(rng, experiment)` from a [`simulation`](@ref).
 
 Load `Turing` to activate this extension.
 """ function gwbackground_turing_model end
@@ -91,7 +92,6 @@ export ReferenceIntensityCatalog,
     uniform_prior_mass_moments,
     CrossCorrelationMeasurement,
     project_background,
-    CBCBackgroundInjection,
     FixedSpectrumInjection,
     simulation
 
