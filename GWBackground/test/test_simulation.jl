@@ -265,6 +265,9 @@ end
 @testset "splitting events into segment views" begin
     events = (; x = collect(1.0:5.0), label = collect(11:15))
     segments = split_events_into_segments(events, [2, 0, 3])
+    for counts in (UInt64[2, 0, 3], Int128[2, 0, 3], BigInt[2, 0, 3])
+        @test split_events_into_segments(events, counts) == segments
+    end
     @test length(segments) == 3
     @test all(segment -> keys(segment) == (:x, :label), segments)
     @test segments[1].x == [1.0, 2.0] && segments[1].label == [11, 12]
