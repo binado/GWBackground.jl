@@ -97,8 +97,19 @@ function _projection_pairs(network::Network)
     return [(index[a], index[b]) for (a, b) in pairs]
 end
 
-function _project_event!(strain, source, generator, network, frequencies)
-    polarizations = hphc_fd(frequencies, waveform_parameters(source, generator), generator)
+function _project_event!(strain, polarizations, source, generator, network, frequencies)
+    params = waveform_parameters(source, generator)
+    # Wider waveform types must keep their precision until the strain is stored.
+    if all(p -> promote_type(Float64, typeof(p)) === Float64, values(params)) &&
+            applicable(hphc_fd!, polarizations, frequencies, params, generator)
+        hphc_fd!(polarizations, frequencies, params, generator)
+    else
+        polarizations = hphc_fd(frequencies, params, generator)
+    end
+    return _project_polarizations!(strain, polarizations, source, network, frequencies)
+end
+
+function _project_polarizations!(strain, polarizations, source, network, frequencies)
     right_ascension, declination, polarization_angle = _event_sky(source)
     for (d, detector) in enumerate(network.detectors)
         plus, cross = antenna_pattern(
@@ -186,6 +197,7 @@ end
 function _projection_buffers(band, num_detectors::Integer, num_pairs::Integer)
     num_frequencies = length(band.grid)
     return (;
+        polarizations = Matrix{ComplexF64}(undef, num_frequencies, 2),
         event_strain = Matrix{ComplexF64}(undef, num_frequencies, num_detectors),
         segment_strain = Matrix{ComplexF64}(undef, num_frequencies, num_detectors),
         incoherent = zeros(Float64, num_frequencies, num_pairs),
@@ -210,7 +222,7 @@ function _project_segment!(buffers, bands, segment, noise_rng, pairs, generator,
     for row in _segment_rows(segment)
         source = map(Base.Fix2(getindex, row), segment)
         for (band, buffer) in zip(bands, buffers)
-            _project_event!(buffer.event_strain, source, generator, network, band.grid)
+            _project_event!(buffer.event_strain, buffer.polarizations, source, generator, network, band.grid)
             _add_pair_power!(buffer.incoherent, buffer.event_strain, pairs)
             _add_arrival_strain!(buffer.segment_strain, buffer.event_strain, band.grid, source.arrival_time)
         end

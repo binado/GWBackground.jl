@@ -1,5 +1,6 @@
 using Distributions: Poisson, Uniform
-using FrequencyDomainWaveforms: TaylorF2, hphc_fd
+using FrequencyDomainWaveforms: AbstractWaveformGenerator, IMRPhenomXAS_NRTidalv3, TaylorF2
+import FrequencyDomainWaveforms: hphc_fd
 using GWBackground:
     GWBackground,
     detector_pairs,
@@ -88,6 +89,10 @@ function _reference_strains(event, network, grid)
     end
     return strains
 end
+
+struct _AllocatingTaylorF2 <: AbstractWaveformGenerator end
+hphc_fd(grid::AbstractRange{Float64}, params::NamedTuple, ::_AllocatingTaylorF2) =
+    hphc_fd(grid, params, TaylorF2())
 
 _pair_power(strain, a, b) = real.(conj.(strain[:, a]) .* strain[:, b])
 
@@ -336,6 +341,13 @@ end
     segments = [_segment(first_event, second_event), _segment()]
     measurement = project_background(Xoshiro(1), estimator, segments, TaylorF2())
     @test measurement.segment_counts == [2, 0]
+    allocating = project_background(Xoshiro(1), estimator, segments, _AllocatingTaylorF2())
+    @test allocating.cross_correlation_estimator == measurement.cross_correlation_estimator
+
+    wider = map(segment -> merge(segment, (; mass_1 = BigFloat.(segment.mass_1))), segments)
+    wide_measurement = project_background(Xoshiro(1), estimator, wider, TaylorF2())
+    wide_reference = project_background(Xoshiro(1), estimator, wider, _AllocatingTaylorF2())
+    @test wide_measurement.cross_correlation_estimator == wide_reference.cross_correlation_estimator
 
     first_strain = _reference_strains(first_event, network, _FREQUENCIES)
     second_strain = _reference_strains(second_event, network, _FREQUENCIES)
@@ -348,6 +360,19 @@ end
     @test maximum(abs, coherent .- incoherent) > 1.0e-2 * maximum(abs, incoherent)
     apart = project_background(Xoshiro(1), estimator, [_segment(first_event), _segment(second_event)], TaylorF2())
     @test vec(apart.cross_correlation_estimator) ≈ 2 * NORMALIZED_ORF_SCALE .* incoherent ./ (2 * T) rtol = 1.0e-10
+end
+
+@testset "tidal projection replaces reused polarizations" begin
+    network = Network([:H1, :L1, :V1])
+    grid = 20.0:10.0:200.0
+    generator = IMRPhenomXAS_NRTidalv3(; minimum_frequency = 30.0)
+    polarizations = fill(complex(NaN, NaN), length(grid), 2)
+    strain = Matrix{ComplexF64}(undef, length(grid), length(network))
+    for distance in (400.0, 650.0)
+        event = _event(; mass_1 = 1.5, mass_2 = 1.2, luminosity_distance = distance, lambda_1 = 250.0, lambda_2 = 650.0)
+        GWBackground._project_event!(strain, polarizations, event, generator, network, grid)
+        @test polarizations == hphc_fd(grid, waveform_parameters(event, generator), generator)
+    end
 end
 
 @testset "projection owns its output and keeps quiet RNGs untouched" begin
