@@ -3,8 +3,8 @@
 
 Gravitational-wave source populations as products of named laws (`Population`), columnar
 i.i.d. and quasi-Monte Carlo sampling (`rand`, `QuasiMonteCarlo.sample`), column log densities
-(`logpdf`), physical event pools (`draw_event_pool`), and CSV/HDF5 catalogue I/O
-(`read_population_file`).
+(`logpdf`), event orientation and distances (`extrinsic`, `with_luminosity_distance`), and
+CSV/HDF5 catalogue I/O (`read_population_file`).
 """
 module GWPopulations
 
@@ -17,7 +17,7 @@ using Random
 include("population.jl")
 include("transforms.jl")
 include("coba.jl")
-include("event_pool.jl")
+include("events.jl")
 include("io.jl")
 
 export Population,
@@ -26,7 +26,7 @@ export Population,
     coba,
     extrinsic,
     IsotropicDeclination,
-    draw_event_pool,
+    with_luminosity_distance,
     read_population_file,
     OrderedUniformSourceMassPair,
     OrderedGaussianMassPair,

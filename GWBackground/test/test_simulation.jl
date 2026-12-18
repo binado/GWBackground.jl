@@ -1,4 +1,5 @@
-using FrequencyDomainWaveforms: TaylorF2
+using Distributions: Poisson, Uniform
+using FrequencyDomainWaveforms: TaylorF2, hphc_fd
 using GWBackground:
     GWBackground,
     detector_pairs,
@@ -7,23 +8,30 @@ using GWBackground:
     CrossCorrelationMeasurement,
     Detector,
     Network,
+    NORMALIZED_ORF_SCALE,
     overlap_reduction_function,
     cross_correlation_standard_deviation,
+    draw_num_events_per_segment,
     project_background,
     psd,
+    simulate_cbc_background_data,
+    split_events_into_segments,
     CrossCorrelationEstimator,
-    CBCBackgroundInjection,
     FixedSpectrumInjection,
-    simulation
-using GWDistributions: second_to_year, year_to_second
+    simulation,
+    total_merger_rate,
+    waveform_parameters
+using GWDistributions: madau_dickinson_redshift_distribution, second_to_year, year_to_second
+using JLD2: JLD2
+using GWPopulations: OrderedUniformSourceMassPair, Population, UniformCosine, extrinsic, with_luminosity_distance
 using Random: Xoshiro
 using Statistics: mean, std
 using Test
 
 const _FREQUENCIES = range(30.0; step = 10.0, length = 4)
 
-function _event()
-    return (;
+function _event(; kwargs...)
+    defaults = (;
         mass_1 = 36.0,
         mass_2 = 29.0,
         luminosity_distance = 400.0,
@@ -34,31 +42,64 @@ function _event()
         a_2 = 0.0,
         tilt_1 = 0.0,
         tilt_2 = 0.0,
+        arrival_time = 0.0,
     )
+    return merge(defaults, NamedTuple(kwargs))
 end
 
-@testset "project_background is deterministic" begin
-    detectors = Network([:H1, :L1])
-    events = (_event(),)
-    first = project_background(
-        events, TaylorF2(), detectors, _FREQUENCIES; observation_time = second_to_year(1000.0)
+# Event columns of the given rows; without rows, zero-length columns of `_event()`.
+_segment(rows::NamedTuple...) = map((values...) -> collect(Float64, values), rows...)
+_segment() = map(_ -> Float64[], _event())
+
+# Population with an observer rate of about 0.47 Hz, so that 4 s segments hold about two
+# events. Detector-frame masses come from the source-frame pair and the redshift; no tides,
+# so TaylorF2 applies.
+function _cbc_population(; local_merger_rate = 4.0e7)
+    params = (;
+        H₀ = 67.66, Ωₘ = 0.3096, γ = 2.35, κ = 4.4, z_peak = 2.14, local_merger_rate,
+        xi_0 = 1.0, xi_n = 1.91,
     )
-    second = project_background(
-        events, TaylorF2(), detectors, _FREQUENCIES; observation_time = second_to_year(1000.0)
+    redshifts = madau_dickinson_redshift_distribution(;
+        params, minimum_redshift = 0.01, maximum_redshift = 0.1
     )
-    half = project_background(
-        events, TaylorF2(), detectors, _FREQUENCIES; observation_time = second_to_year(500.0)
+    intrinsic = Population(;
+        source_frame_mass = OrderedUniformSourceMassPair(; low = 20.0, high = 40.0),
+        inclination = UniformCosine(),
     )
-    empty = project_background(
-        (), TaylorF2(), detectors, _FREQUENCIES; observation_time = second_to_year(1000.0)
-    )
-    @test first isa CrossCorrelationMeasurement
-    @test first.cross_correlation_estimator == second.cross_correlation_estimator
-    @test first.segment_counts == [1]
-    @test half.cross_correlation_estimator ≈ 2 .* first.cross_correlation_estimator
-    @test all(isfinite, first.cross_correlation_estimator)
-    @test empty.cross_correlation_estimator == zeros(1, length(_FREQUENCIES))
-    @test empty.segment_counts == [0]
+    return merge(intrinsic, extrinsic(redshifts))
+end
+
+# Independent serial detector strains of one event: plus and cross polarizations through
+# the antenna patterns at GMST zero, delayed from the geocenter, shifted to `arrival_time`.
+function _reference_strains(event, network, grid)
+    polarizations = hphc_fd(grid, waveform_parameters(event, TaylorF2()), TaylorF2())
+    strains = Matrix{ComplexF64}(undef, length(grid), length(network))
+    for (d, detector) in enumerate(network.detectors)
+        plus, cross = GWBackground.antenna_pattern(
+            event.right_ascension, event.declination, event.polarization_angle, 0.0, detector
+        )
+        delay = GWBackground.time_delay_from_geocenter(
+            event.right_ascension, event.declination, 0.0, detector
+        )
+        for (i, f) in enumerate(grid)
+            strains[i, d] = (plus * polarizations[i, 1] + cross * polarizations[i, 2]) *
+                cis(-2π * f * (delay + event.arrival_time))
+        end
+    end
+    return strains
+end
+
+_pair_power(strain, a, b) = real.(conj.(strain[:, a]) .* strain[:, b])
+
+# Exception raised inside a projection worker, unwrapped from Julia's threaded exception
+# handling.
+function _worker_exception(f)
+    try
+        f()
+    catch err
+        return err isa CompositeException ? only(err.exceptions).task.exception : err
+    end
+    return nothing
 end
 
 const _ONE_YEAR = (; num_segments = 1, segment_duration = year_to_second(1.0))
@@ -183,134 +224,213 @@ end
     @test_throws ArgumentError GWBackground._event_sky(source)
 end
 
-@testset "CBC injection and binding validation" begin
-    network = Network([:L1, :H1])
-    event = _event()
-    pool = map(value -> fill(value, 8), event)
-    @test_throws ArgumentError CBCBackgroundInjection(pool, TaylorF2(); observer_rate_hz = -1.0)
-    @test_throws ArgumentError CBCBackgroundInjection(pool, TaylorF2(); observer_rate_hz = Inf)
-    @test_throws ArgumentError CBCBackgroundInjection(pool, TaylorF2(); observer_rate_hz = NaN)
-    @test_throws DimensionMismatch CBCBackgroundInjection(
-        merge(pool, (; mass_1 = fill(36.0, 7))), TaylorF2(); observer_rate_hz = 0.5
-    )
-    injection = CBCBackgroundInjection(pool, TaylorF2(); observer_rate_hz = 0.5)
-    estimator = CrossCorrelationEstimator(network, _FREQUENCIES; num_segments = 2, segment_duration = 4.0)
-    experiment = simulation(estimator, injection)
-    @test !experiment.detector_noise
-    @test_throws ArgumentError simulation(estimator, injection; outside = :inf)
-    fractional = CrossCorrelationEstimator(network, _FREQUENCIES; num_segments = 2, segment_duration = 0.15)
-    @test_throws ArgumentError simulation(fractional, injection)
-    vector_grid = CrossCorrelationEstimator(network, collect(_FREQUENCIES); num_segments = 2, segment_duration = 4.0)
-    @test simulation(vector_grid, injection) isa Any
-    @test_throws ArgumentError CrossCorrelationEstimator(
-        network, 30.0:10.0:30.0; num_segments = 2, segment_duration = 4.0
-    )
-    # Every band needs whole segment modes, including bands after the first.
-    ragged = vcat(estimator, CrossCorrelationEstimator(network, 80.0:0.15:81.0; num_segments = 2, segment_duration = 4.0))
-    @test_throws ArgumentError simulation(ragged, injection)
-end
 
-@testset "segmented event-pool simulation" begin
-    network = Network([:L1, :H1])
-    frequencies = _FREQUENCIES
-    event = _event()
-    pool = map(value -> fill(value, 32), event)
-    segment_duration = 4.0
-    num_segments = 4
-    observer_rate_hz = 0.5
-    estimator = CrossCorrelationEstimator(network, frequencies; num_segments, segment_duration)
-    injection = CBCBackgroundInjection(pool, TaylorF2(); observer_rate_hz)
-    quiet = simulation(estimator, injection)
-    noisy = simulation(estimator, injection; detector_noise = true)
+@testset "Poisson counts per segment" begin
+    T = 4.0
+    observation_time = second_to_year(5 * T)
+    counts = draw_num_events_per_segment(Xoshiro(1), observation_time, 0.5, T)
+    @test counts isa Vector{Int}
+    @test counts == rand(Xoshiro(1), Poisson(0.5 * T), 5)
+    @test draw_num_events_per_segment(Xoshiro(1), observation_time, 0.5, T) == counts
+    @test draw_num_events_per_segment(Xoshiro(2), observation_time, 0.5, T) != counts
 
-    first = rand(Xoshiro(42), quiet)
-    @test first isa CrossCorrelationMeasurement
-    @test length(first.segment_counts) == num_segments
-    @test sum(first.segment_counts) > 0
-    @test maximum(first.segment_counts) > 1
-    @test first.segment_counts == rand(Xoshiro(42), noisy).segment_counts
-    @test first.cross_correlation_estimator == rand(Xoshiro(42), quiet).cross_correlation_estimator
-    @test GWBackground.frequencies(first) == collect(frequencies)
+    many = draw_num_events_per_segment(Xoshiro(3), second_to_year(20_000 * T), 0.75, T)
+    @test length(many) == 20_000
+    @test mean(many) ≈ 0.75 * T rtol = 0.02
+    @test std(many) ≈ sqrt(0.75 * T) rtol = 0.02
 
-    # Fresh draws from one RNG are independent realizations with their own buffers.
-    rng = Xoshiro(42)
-    a, b = rand(rng, quiet), rand(rng, quiet)
-    @test a.cross_correlation_estimator != b.cross_correlation_estimator
-    @test a.cross_correlation_estimator !== b.cross_correlation_estimator
-    a.cross_correlation_estimator .= 0
-    a.segment_counts .= 0
-    @test rand(Xoshiro(42), quiet).cross_correlation_estimator == first.cross_correlation_estimator
-    @test rand(quiet) isa CrossCorrelationMeasurement
+    # A zero rate keeps every segment, each empty, and draws no other value.
+    @test draw_num_events_per_segment(Xoshiro(1), observation_time, 0.0, T) == zeros(Int, 5)
+    @test draw_num_events_per_segment(Xoshiro(1), observation_time, 0, T) == zeros(Int, 5)
 
-    many_estimator = CrossCorrelationEstimator(network, frequencies; num_segments = 1000, segment_duration)
-    many_injection = CBCBackgroundInjection(map(value -> fill(value, 4096), event), TaylorF2(); observer_rate_hz)
-    many = rand(Xoshiro(42), simulation(many_estimator, many_injection))
-    @test mean(many.segment_counts) ≈ observer_rate_hz * segment_duration rtol = 0.1
+    # Year conversions round off; the segment count is still exact.
+    year_scale = draw_num_events_per_segment(Xoshiro(1), second_to_year(15_409 * 2048), 1.0e-3, 2048)
+    @test length(year_scale) == 15_409
+    estimator = CrossCorrelationEstimator(Network([:H1, :L1]), _FREQUENCIES; num_segments = 777, segment_duration = 4.0)
+    @test length(draw_num_events_per_segment(Xoshiro(1), estimator.observation_time, 0.5, 4.0)) == 777
+    # One Julian year is not a whole number of 2048 s segments.
+    @test_throws ArgumentError draw_num_events_per_segment(Xoshiro(1), 1.0, 1.0e-3, 2048)
+    @test_throws ArgumentError draw_num_events_per_segment(Xoshiro(1), second_to_year(10.5 * T), 0.5, T)
+    @test_throws ArgumentError draw_num_events_per_segment(Xoshiro(1), second_to_year(T / 2), 0.5, T)
 
-    # Every row describes the same merger, so only within-segment interference
-    # can make this draw differ from the sum of its realized individual powers.
-    projected = project_background(
-        fill(event, sum(first.segment_counts)), TaylorF2(), network, frequencies;
-        observation_time = second_to_year(num_segments * segment_duration)
-    )
-    @test maximum(abs, first.cross_correlation_estimator - projected.cross_correlation_estimator) >
-        1.0e-3 * maximum(abs, projected.cross_correlation_estimator)
-
-    small = CBCBackgroundInjection(map(value -> [value], event), TaylorF2(); observer_rate_hz)
-    err = try
-        rand(Xoshiro(42), simulation(estimator, small))
-    catch e
-        e
+    for bad in (0.0, -1.0, Inf, NaN)
+        @test_throws ArgumentError draw_num_events_per_segment(Xoshiro(1), bad, 0.5, T)
+        @test_throws ArgumentError draw_num_events_per_segment(Xoshiro(1), observation_time, 0.5, bad)
     end
-    @test err isa ArgumentError
-    @test occursin("1 rows", err.msg) && occursin("requires", err.msg)
-
-    # With at most one event per segment the common arrival phase cancels from
-    # each pair power, even though the waveform moves within the segment.
-    one_segment = CrossCorrelationEstimator(network, frequencies; num_segments = 1, segment_duration)
-    single = rand(
-        Xoshiro(1),
-        simulation(one_segment, CBCBackgroundInjection(pool, TaylorF2(); observer_rate_hz = 0.25))
-    )
-    @test single.segment_counts == [1]
-    expected = project_background(
-        (event,), TaylorF2(), network, frequencies;
-        observation_time = second_to_year(segment_duration)
-    )
-    @test single.cross_correlation_estimator ≈ expected.cross_correlation_estimator rtol = 1.0e-12 atol = 0
+    for bad in (-1.0, Inf, NaN)
+        @test_throws ArgumentError draw_num_events_per_segment(Xoshiro(1), observation_time, bad, T)
+    end
 end
 
-@testset "CBC draws borrow the event pool" begin
+@testset "splitting events into segment views" begin
+    events = (; x = collect(1.0:5.0), label = collect(11:15))
+    segments = split_events_into_segments(events, [2, 0, 3])
+    for counts in (UInt64[2, 0, 3], Int128[2, 0, 3], BigInt[2, 0, 3])
+        @test split_events_into_segments(events, counts) == segments
+    end
+    @test length(segments) == 3
+    @test all(segment -> keys(segment) == (:x, :label), segments)
+    @test segments[1].x == [1.0, 2.0] && segments[1].label == [11, 12]
+    @test isempty(segments[2].x) && isempty(segments[2].label)
+    @test segments[3].x == [3.0, 4.0, 5.0] && segments[3].label == [13, 14, 15]
+    # Views alias the flat columns: nothing is copied.
+    @test all(segment -> parent(segment.x) === events.x, segments)
+    @test parentindices(segments[3].x) == (3:5,)
+    events.x[4] = -4.0
+    @test segments[3].x[2] == -4.0
+    segments[1].label[1] = 0
+    @test events.label[1] == 0
+
+    whole = split_events_into_segments(events, Int[0, 5, 0])
+    @test whole[2].x == events.x && isempty(whole[1].x) && isempty(whole[3].x)
+    empty = split_events_into_segments((; x = Float64[]), [0, 0])
+    @test length(empty) == 2 && all(segment -> isempty(segment.x), empty)
+    @test split_events_into_segments((;), [0, 0]) == [(;), (;)]
+    @test isempty(split_events_into_segments((; x = Float64[]), Int[]))
+
+    @test_throws ArgumentError split_events_into_segments(events, [3, -1, 3])
+    @test_throws DimensionMismatch split_events_into_segments(events, [2, 2])
+    @test_throws DimensionMismatch split_events_into_segments(events, [2, 4])
+    @test_throws DimensionMismatch split_events_into_segments((; x = [1.0, 2.0], y = [1.0]), [2])
+    @test_throws DimensionMismatch split_events_into_segments((;), [1])
+end
+
+@testset "one event per segment: normalization against a serial calculation" begin
+    network = Network([:H1, :L1, :V1])
+    T = 4.0
+    estimator = CrossCorrelationEstimator(network, _FREQUENCIES; num_segments = 3, segment_duration = T)
+    event = _event(; arrival_time = 1.3)
+    segments = [_segment(event), _segment(), _segment()]
+    measurement = project_background(Xoshiro(1), estimator, segments, TaylorF2())
+    @test measurement isa CrossCorrelationMeasurement
+    @test measurement.segment_counts == [1, 0, 0]
+    @test frequencies(measurement) == collect(_FREQUENCIES)
+    @test detector_pairs(measurement) == detector_pairs(network)
+
+    # A lone event's arrival phase cancels from each pair power: incoherent = coherent.
+    strains = _reference_strains(event, network, _FREQUENCIES)
+    index = Dict(name => i for (i, name) in enumerate(network.names))
+    for (row, (a, b)) in enumerate(detector_pairs(network))
+        expected = 2 * NORMALIZED_ORF_SCALE .* _pair_power(strains, index[a], index[b]) ./ (3 * T)
+        @test measurement.cross_correlation_estimator[row, :] ≈ expected rtol = 1.0e-12
+    end
+    @test all(!iszero, measurement.cross_correlation_estimator)
+    at_center = project_background(Xoshiro(1), estimator, [_segment(_event()), _segment(), _segment()], TaylorF2())
+    @test at_center.cross_correlation_estimator ≈ measurement.cross_correlation_estimator rtol = 1.0e-12
+
+    # Doubling every distance quarters the power; segment order does not matter.
+    far = [_segment(), _segment(_event(; luminosity_distance = 800.0, arrival_time = 1.3)), _segment()]
+    @test project_background(Xoshiro(1), estimator, far, TaylorF2()).cross_correlation_estimator ≈
+        measurement.cross_correlation_estimator ./ 4 rtol = 1.0e-12
+end
+
+@testset "two events interfere within a segment" begin
+    network = Network([:H1, :L1])
+    T = 4.0
+    estimator = CrossCorrelationEstimator(network, _FREQUENCIES; num_segments = 2, segment_duration = T)
+    first_event = _event(; arrival_time = -0.7)
+    second_event = _event(;
+        mass_1 = 30.0, mass_2 = 22.0, luminosity_distance = 550.0, right_ascension = 2.1,
+        declination = 0.5, polarization_angle = 1.1, arrival_time = 1.25,
+    )
+    segments = [_segment(first_event, second_event), _segment()]
+    measurement = project_background(Xoshiro(1), estimator, segments, TaylorF2())
+    @test measurement.segment_counts == [2, 0]
+
+    first_strain = _reference_strains(first_event, network, _FREQUENCIES)
+    second_strain = _reference_strains(second_event, network, _FREQUENCIES)
+    incoherent = _pair_power(first_strain, 1, 2) .+ _pair_power(second_strain, 1, 2)
+    coherent = _pair_power(first_strain .+ second_strain, 1, 2)
+    r = 1 / sqrt(T * step(_FREQUENCIES))
+    expected = 2 * NORMALIZED_ORF_SCALE .* ((1 - r) .* incoherent .+ r .* coherent) ./ (2 * T)
+    @test vec(measurement.cross_correlation_estimator) ≈ expected rtol = 1.0e-10
+    # The cross term is material, and separate segments do not interfere.
+    @test maximum(abs, coherent .- incoherent) > 1.0e-2 * maximum(abs, incoherent)
+    apart = project_background(Xoshiro(1), estimator, [_segment(first_event), _segment(second_event)], TaylorF2())
+    @test vec(apart.cross_correlation_estimator) ≈ 2 * NORMALIZED_ORF_SCALE .* incoherent ./ (2 * T) rtol = 1.0e-10
+end
+
+@testset "projection owns its output and keeps quiet RNGs untouched" begin
+    network = Network([:H1, :L1])
+    estimator = CrossCorrelationEstimator(network, _FREQUENCIES; num_segments = 3, segment_duration = 4.0)
+    events = _segment(_event(), _event(; arrival_time = 0.5), _event(; arrival_time = -1.0))
+    segments = split_events_into_segments(events, [1, 0, 2])
+    rng = Xoshiro(9)
+    before = copy(rng)
+    quiet = project_background(rng, estimator, segments, TaylorF2())
+    @test rng == before
+    @test quiet.segment_counts == [1, 0, 2]
+    again = project_background(Xoshiro(10), estimator, segments, TaylorF2())
+    @test again.cross_correlation_estimator == quiet.cross_correlation_estimator
+    @test again.cross_correlation_estimator !== quiet.cross_correlation_estimator
+    @test again.segment_counts !== quiet.segment_counts
+    quiet.cross_correlation_estimator .= 0
+    quiet.segment_counts .= -1
+    @test project_background(rng, estimator, segments, TaylorF2()).cross_correlation_estimator ==
+        again.cross_correlation_estimator
+
+    # Noisy projection draws one seed per segment and replays from an equal state.
+    noisy = project_background(rng, estimator, segments, TaylorF2(); detector_noise = true)
+    replay = project_background(copy(before), estimator, segments, TaylorF2(); detector_noise = true)
+    @test noisy.cross_correlation_estimator == replay.cross_correlation_estimator
+    @test noisy.cross_correlation_estimator != again.cross_correlation_estimator
+    advanced = copy(before)
+    foreach(_ -> rand(advanced, UInt64), 1:3)
+    @test rng == advanced
+
+    # Segments are borrowed views: changing the flat columns changes the next projection.
+    events.luminosity_distance .*= 2
+    @test project_background(rng, estimator, segments, TaylorF2()).cross_correlation_estimator ≈
+        again.cross_correlation_estimator ./ 4 rtol = 1.0e-12
+end
+
+@testset "projection input validation" begin
     network = Network([:L1, :H1])
-    event = _event()
-    pool = map(value -> fill(value, 16), event)
-    estimator = CrossCorrelationEstimator(network, _FREQUENCIES; num_segments = 1, segment_duration = 4.0)
-    experiment = simulation(estimator, CBCBackgroundInjection(pool, TaylorF2(); observer_rate_hz = 0.25))
-    before = rand(Xoshiro(1), experiment)
-    @test before.segment_counts == [1]
-    # Doubling every luminosity distance quarters the projected power.
-    pool.luminosity_distance .*= 2
-    after = rand(Xoshiro(1), experiment)
-    @test after.segment_counts == before.segment_counts
-    @test after.cross_correlation_estimator ≈ before.cross_correlation_estimator ./ 4 rtol = 1.0e-10
-    # Inconsistent column lengths are caught again at draw time.
-    push!(pool.mass_1, 30.0)
-    @test_throws DimensionMismatch rand(Xoshiro(1), experiment)
+    estimator = CrossCorrelationEstimator(network, _FREQUENCIES; num_segments = 2, segment_duration = 4.0)
+    segments = [_segment(_event()), _segment()]
+    project(e, s; kwargs...) = project_background(Xoshiro(1), e, s, TaylorF2(); kwargs...)
+    @test project(estimator, segments) isa CrossCorrelationMeasurement
+    @test project(estimator, [(;), (;)]).segment_counts == [0, 0]
+    @test_throws DimensionMismatch project(estimator, segments[1:1])
+    @test_throws DimensionMismatch project(estimator, [segments; segments])
+    ragged_columns = merge(_segment(_event(), _event()), (; mass_1 = [36.0]))
+    @test_throws DimensionMismatch project(estimator, [ragged_columns, _segment()])
+    @test_throws ArgumentError project(estimator, segments; segment_batch_size = 0)
+    @test_throws ArgumentError project(estimator, segments; segment_batch_size = -1)
+    @test_throws ArgumentError project(estimator, segments; outside = :inf)
+    # Sky columns are required; other missing fields use Julia's normal lookup errors.
+    # Worker failures propagate through threaded exception handling.
+    unsky = Base.structdiff(_segment(_event()), (; declination = nothing))
+    @test _worker_exception(() -> project(estimator, [unsky, _segment()])) isa ArgumentError
+    untimed = Base.structdiff(_segment(_event()), (; arrival_time = nothing))
+    @test _worker_exception(() -> project(estimator, [untimed, _segment()])) isa FieldError
+
+    # Every band needs a positive whole number of segment Fourier modes.
+    fractional = CrossCorrelationEstimator(network, _FREQUENCIES; num_segments = 2, segment_duration = 0.15)
+    @test_throws ArgumentError project(fractional, segments)
+    vector_grid = CrossCorrelationEstimator(network, collect(_FREQUENCIES); num_segments = 2, segment_duration = 4.0)
+    @test project(vector_grid, segments).cross_correlation_estimator ≈
+        project(estimator, segments).cross_correlation_estimator rtol = 1.0e-12
+    ragged = vcat(estimator, CrossCorrelationEstimator(network, 80.0:0.15:81.0; num_segments = 2, segment_duration = 4.0))
+    @test_throws ArgumentError project(ragged, segments)
 end
 
 @testset "empty segments contribute the expected detector noise" begin
     network = Network([:H1, :L1])
-    frequencies = _FREQUENCIES
     num_segments, segment_duration = 20, 4.0
-    estimator = CrossCorrelationEstimator(network, frequencies; num_segments, segment_duration)
-    empty_pool = CBCBackgroundInjection((;), TaylorF2(); observer_rate_hz = 0.0)
+    estimator = CrossCorrelationEstimator(network, _FREQUENCIES; num_segments, segment_duration)
+    segments = split_events_into_segments(_segment(), zeros(Int, num_segments))
     rng = Xoshiro(195)
-    quiet = rand(rng, simulation(estimator, empty_pool))
+    quiet = project_background(rng, estimator, segments, TaylorF2())
     @test quiet.segment_counts == zeros(Int, num_segments)
     @test iszero(quiet.cross_correlation_estimator)
 
-    noisy = simulation(estimator, empty_pool; detector_noise = true)
-    trials = reduce(vcat, [rand(rng, noisy).cross_correlation_estimator for _ in 1:1000])
+    trials = reduce(
+        vcat, [
+            project_background(rng, estimator, segments, TaylorF2(); detector_noise = true).cross_correlation_estimator
+                for _ in 1:1000
+        ]
+    )
     expected = cross_correlation_standard_deviation(estimator)
     @test all(abs.(mean(trials; dims = 1)) .< 0.12 .* expected)
     @test std(trials; dims = 1) ≈ expected rtol = 0.1 atol = 0
@@ -318,62 +438,253 @@ end
 
 @testset "detector noise outside PSD coverage" begin
     network = Network([:H1, :L1])
-    frequencies = range(1.0; step = 1.0, length = 12)
-    estimator = CrossCorrelationEstimator(network, frequencies; num_segments = 2, segment_duration = 4.0)
-    injection = CBCBackgroundInjection((;), TaylorF2(); observer_rate_hz = 0.0)
-    # Binding evaluates no PSD; coverage errors surface on the draw.
-    experiment = simulation(estimator, injection; detector_noise = true)
-    @test_throws DomainError rand(Xoshiro(7), experiment)
-    spectrum = rand(Xoshiro(7), simulation(estimator, injection; detector_noise = true, outside = :zero)).cross_correlation_estimator
-    covered = [all(curve -> isfinite(psd(f, curve; outside = :inf)), network.psds) for f in frequencies]
+    grid = range(1.0; step = 1.0, length = 12)
+    estimator = CrossCorrelationEstimator(network, grid; num_segments = 2, segment_duration = 4.0)
+    segments = [_segment(), _segment()]
+    # Quiet projection evaluates no PSD.
+    @test iszero(project_background(Xoshiro(7), estimator, segments, TaylorF2()).cross_correlation_estimator)
+    rng = Xoshiro(7)
+    @test_throws DomainError project_background(rng, estimator, segments, TaylorF2(); detector_noise = true)
+    # Coverage is checked before any seed is drawn.
+    @test rng == Xoshiro(7)
+    spectrum = project_background(
+        rng, estimator, segments, TaylorF2(); detector_noise = true, outside = :zero
+    ).cross_correlation_estimator
+    covered = [all(curve -> isfinite(psd(f, curve; outside = :inf)), network.psds) for f in grid]
     @test any(covered) && !all(covered)
     @test all(iszero, spectrum[:, .!covered])
     @test all(!iszero, spectrum[:, covered])
 end
 
-@testset "bands share one event realization" begin
+@testset "bands and networks share one event realization" begin
     network = Network([:H1, :L1, :V1])
-    event = _event()
-    pool = map(value -> fill(value, 64), event)
     kwargs = (; num_segments = 4, segment_duration = 4.0)
-    injection = CBCBackgroundInjection(pool, TaylorF2(); observer_rate_hz = 0.5)
+    pop = _cbc_population()
+    counts = draw_num_events_per_segment(Xoshiro(5), second_to_year(16.0), total_merger_rate(pop[:redshift]), 4.0)
+    timed = merge(pop, Population(; arrival_time = Uniform(-2.0, 2.0)))
+    events = with_luminosity_distance(rand(Xoshiro(6), timed, sum(counts)), timed)
+    segments = split_events_into_segments(events, counts)
+    @test sum(counts) > 0
+    project(e; options...) = project_background(Xoshiro(7), e, segments, TaylorF2(); options...)
+
     whole = CrossCorrelationEstimator(network, 30.0:10.0:70.0; kwargs...)
     split = vcat(
         CrossCorrelationEstimator(network, 30.0:10.0:50.0; kwargs...),
         CrossCorrelationEstimator(network, 60.0:10.0:70.0; kwargs...)
     )
-    a = rand(Xoshiro(5), simulation(whole, injection))
-    b = rand(Xoshiro(5), simulation(split, injection))
-    @test sum(a.segment_counts) > 0
-    @test b.segment_counts == a.segment_counts
+    a, b = project(whole), project(split)
+    @test a.segment_counts == b.segment_counts == counts
     @test b.cross_correlation_estimator ≈ a.cross_correlation_estimator rtol = 1.0e-12
     @test frequencies(b) == frequencies(a)
 
-    # Unequal widths: every band keeps the shared counts and gets its own mode count.
+    # Unequal widths: every band keeps the shared events and gets its own mode count.
     unequal = vcat(
         CrossCorrelationEstimator(network, 30.0:10.0:50.0; kwargs...),
         CrossCorrelationEstimator(network, 80.0:20.0:120.0; kwargs...)
     )
-    single_band = CrossCorrelationEstimator(network, 80.0:20.0:120.0; kwargs...)
-    c = rand(Xoshiro(5), simulation(unequal, injection))
-    d = rand(Xoshiro(5), simulation(single_band, injection))
+    c = project(unequal)
+    d = project(CrossCorrelationEstimator(network, 80.0:20.0:120.0; kwargs...))
     @test size(c.cross_correlation_estimator) == (3, 6)
-    @test c.segment_counts == d.segment_counts
+    @test c.cross_correlation_estimator[:, 1:3] ≈ a.cross_correlation_estimator[:, 1:3] rtol = 1.0e-12
     @test c.cross_correlation_estimator[:, 4:6] ≈ d.cross_correlation_estimator rtol = 1.0e-12
 
-    # Noise-free sub-networks equal separate seeded draws.
+    # Quiet sub-networks equal separate projections of the same events.
     sub = Network([:H1, :V1])
     sub_estimator = vcat(
         CrossCorrelationEstimator(sub, 30.0:10.0:50.0; kwargs...),
         CrossCorrelationEstimator(sub, 80.0:20.0:120.0; kwargs...)
     )
     selected = select_network(c, sub)
-    separate = rand(Xoshiro(5), simulation(sub_estimator, injection))
+    separate = project(sub_estimator)
     @test selected.cross_correlation_estimator ≈ separate.cross_correlation_estimator rtol = 1.0e-12
     @test selected.segment_counts == separate.segment_counts
     @test selected.bands == separate.bands
 
-    # Fixed spectrum on the flat union grid, with per-band detector scales.
+    # A noisy union draw keeps its realized noise under selection, and the same events
+    # are projected with detector noise on or off.
+    noisy = project(unequal; detector_noise = true)
+    @test noisy.segment_counts == c.segment_counts
+    @test noisy.cross_correlation_estimator != c.cross_correlation_estimator
+    noisy_selected = select_network(noisy, sub)
+    @test noisy_selected.cross_correlation_estimator == noisy.cross_correlation_estimator[[2], :]
+    @test noisy_selected.cross_correlation_estimator != selected.cross_correlation_estimator
+end
+
+@testset "simulate_cbc_background_data matches the staged calls" begin
+    network = Network([:H1, :L1])
+    T = 4.0
+    estimator = CrossCorrelationEstimator(network, _FREQUENCIES; num_segments = 6, segment_duration = T)
+    pop = _cbc_population()
+    rate = total_merger_rate(pop[:redshift])
+    @test 0.3 < rate < 0.7
+
+    function staged(rng, timed; options...)
+        counts = draw_num_events_per_segment(rng, estimator.observation_time, rate, T)
+        events = with_luminosity_distance(rand(rng, timed, sum(counts)), timed)
+        segments = split_events_into_segments(events, counts)
+        return project_background(rng, estimator, segments, TaylorF2(); options...), events
+    end
+
+    # Default arrival law: uniform over the segment, added after the population's entries.
+    uniform = merge(pop, Population(; arrival_time = Uniform(-T / 2, T / 2)))
+    for options in (
+            (;), (; detector_noise = true), (; detector_noise = true, outside = :zero, segment_batch_size = 2),
+        )
+        direct_rng, staged_rng = Xoshiro(21), Xoshiro(21)
+        direct = simulate_cbc_background_data(direct_rng, estimator, pop, TaylorF2(); options...)
+        expected, events = staged(staged_rng, uniform; options...)
+        @test direct isa CrossCorrelationMeasurement
+        @test direct.segment_counts == expected.segment_counts
+        @test direct.cross_correlation_estimator == expected.cross_correlation_estimator
+        @test direct_rng == staged_rng
+        @test sum(direct.segment_counts) == length(events.arrival_time) > 0
+        @test all(t -> -T / 2 <= t <= T / 2, events.arrival_time)
+    end
+    quiet = simulate_cbc_background_data(Xoshiro(21), estimator, pop, TaylorF2())
+    noisy = simulate_cbc_background_data(Xoshiro(21), estimator, pop, TaylorF2(); detector_noise = true)
+    @test noisy.segment_counts == quiet.segment_counts
+    @test noisy.cross_correlation_estimator != quiet.cross_correlation_estimator
+
+    # A supplied arrival law is used unchanged.
+    early = merge(pop, Population(; arrival_time = Uniform(-T / 2, -T / 4)))
+    direct = simulate_cbc_background_data(Xoshiro(22), estimator, early, TaylorF2())
+    expected, events = staged(Xoshiro(22), early)
+    @test direct.cross_correlation_estimator == expected.cross_correlation_estimator
+    @test all(t -> -T / 2 <= t <= -T / 4, events.arrival_time)
+    @test direct.cross_correlation_estimator !=
+        simulate_cbc_background_data(Xoshiro(22), estimator, pop, TaylorF2()).cross_correlation_estimator
+
+    # Counts follow the derived exposure and the population rate.
+    long = CrossCorrelationEstimator(network, _FREQUENCIES; num_segments = 400, segment_duration = T)
+    many = simulate_cbc_background_data(Xoshiro(23), long, pop, TaylorF2())
+    @test many.segment_counts == draw_num_events_per_segment(Xoshiro(23), long.observation_time, rate, T)
+    @test mean(many.segment_counts) ≈ rate * T rtol = 0.1
+
+    # A zero rate gives a full observation of empty segments.
+    silent = _cbc_population(; local_merger_rate = 0.0)
+    none = simulate_cbc_background_data(Xoshiro(24), estimator, silent, TaylorF2())
+    @test none.segment_counts == zeros(Int, estimator.num_segments)
+    @test iszero(none.cross_correlation_estimator)
+    noise_only = simulate_cbc_background_data(Xoshiro(24), estimator, silent, TaylorF2(); detector_noise = true)
+    @test all(!iszero, noise_only.cross_correlation_estimator)
+
+    # Options are forwarded to the projection.
+    @test_throws ArgumentError simulate_cbc_background_data(Xoshiro(1), estimator, pop, TaylorF2(); segment_batch_size = 0)
+    @test_throws ArgumentError simulate_cbc_background_data(Xoshiro(1), estimator, pop, TaylorF2(); outside = :inf)
+    @test_throws FieldError simulate_cbc_background_data(Xoshiro(1), estimator, pop[(:source_frame_mass,)], TaylorF2())
+end
+
+# Seeded multi-batch fixture: about 280 events over 150 segments of 4 s on three detectors,
+# drawn in segment order as a downstream cache would store them. Batches of 16 segments
+# leave a partial final batch of 6.
+const _FIXTURE_DETECTORS = [:H1, :L1, :V1]
+const _FIXTURE_BATCH_SIZE = 16
+
+function _fixture_estimator(; num_segments = 150, segment_duration = 4.0)
+    return CrossCorrelationEstimator(Network(_FIXTURE_DETECTORS), _FREQUENCIES; num_segments, segment_duration)
+end
+
+function _fixture_draw(rng, estimator)
+    T = estimator.segment_duration
+    pop = _cbc_population()
+    counts = draw_num_events_per_segment(rng, estimator.observation_time, total_merger_rate(pop[:redshift]), T)
+    timed = merge(pop, Population(; arrival_time = Uniform(-T / 2, T / 2)))
+    events = with_luminosity_distance(rand(rng, timed, sum(counts)), timed)
+    return counts, events
+end
+
+@testset "cached counts and event columns replay the noisy measurement" begin
+    estimator = _fixture_estimator()
+    T = estimator.segment_duration
+    rng = Xoshiro(31)
+    counts, events = _fixture_draw(rng, estimator)
+    @test estimator.num_segments % _FIXTURE_BATCH_SIZE != 0
+    projection_state = copy(rng)
+    noisy = project_background(
+        rng, estimator, split_events_into_segments(events, counts), TaylorF2();
+        detector_noise = true, segment_batch_size = _FIXTURE_BATCH_SIZE,
+    )
+
+    mktempdir() do dir
+        path = joinpath(dir, "draw.jld2")
+        JLD2.jldsave(path; counts, events, segment_duration = T)
+        cached = JLD2.load(path)
+        @test cached["counts"] == counts
+        @test cached["events"] == events
+        @test keys(cached["events"]) == keys(events)
+        @test cached["segment_duration"] == T
+        segments = split_events_into_segments(cached["events"], cached["counts"])
+        @test all(segment -> all(column -> column isa SubArray, segment), segments)
+        replay = project_background(
+            copy(projection_state), estimator, segments, TaylorF2();
+            detector_noise = true, segment_batch_size = _FIXTURE_BATCH_SIZE,
+        )
+        @test replay.segment_counts == counts
+        @test replay.cross_correlation_estimator == noisy.cross_correlation_estimator
+        # Another projection seed draws other noise on the same events.
+        other = project_background(
+            Xoshiro(32), estimator, segments, TaylorF2();
+            detector_noise = true, segment_batch_size = _FIXTURE_BATCH_SIZE,
+        )
+        @test other.segment_counts == counts
+        @test other.cross_correlation_estimator != noisy.cross_correlation_estimator
+    end
+end
+
+@testset "projection is bitwise independent of the thread count" begin
+    estimator = _fixture_estimator()
+    counts, events = _fixture_draw(Xoshiro(33), estimator)
+    seed = 34
+    script = joinpath(@__DIR__, "simulation_thread_fixture.jl")
+    mktempdir() do dir
+        input = joinpath(dir, "fixture.jld2")
+        JLD2.jldsave(
+            input;
+            counts, events, segment_duration = estimator.segment_duration,
+            detectors = _FIXTURE_DETECTORS, frequencies = collect(_FREQUENCIES), seed,
+            segment_batch_size = _FIXTURE_BATCH_SIZE,
+        )
+        outputs = map((1, 4)) do threads
+            output = joinpath(dir, "threads_$threads.jld2")
+            command = `$(Base.julia_cmd()) --project=$(Base.active_project()) --threads=$threads $script $input $output`
+            run(command)
+            return JLD2.load(output)
+        end
+        one, four = outputs
+        @test one["nthreads"] == 1
+        @test four["nthreads"] == 4
+        segments = split_events_into_segments(events, counts)
+        options = (; segment_batch_size = _FIXTURE_BATCH_SIZE)
+        quiet = project_background(Xoshiro(seed), estimator, segments, TaylorF2(); options...)
+        noisy = project_background(Xoshiro(seed), estimator, segments, TaylorF2(); detector_noise = true, options...)
+        @test noisy.cross_correlation_estimator != quiet.cross_correlation_estimator
+        for result in outputs
+            @test result["segment_counts"] == counts
+            @test reinterpret(UInt64, result["quiet"]) == reinterpret(UInt64, quiet.cross_correlation_estimator)
+            @test reinterpret(UInt64, result["noisy"]) == reinterpret(UInt64, noisy.cross_correlation_estimator)
+        end
+    end
+end
+
+@testset "batch size changes only summation roundoff" begin
+    estimator = _fixture_estimator()
+    counts, events = _fixture_draw(Xoshiro(35), estimator)
+    segments = split_events_into_segments(events, counts)
+    sizes = (1, 100, estimator.num_segments + 1)
+    for detector_noise in (false, true)
+        measurements = map(sizes) do segment_batch_size
+            project_background(Xoshiro(36), estimator, segments, TaylorF2(); detector_noise, segment_batch_size)
+        end
+        reference = first(measurements)
+        for measurement in measurements
+            @test measurement.segment_counts == counts
+            @test measurement.cross_correlation_estimator ≈ reference.cross_correlation_estimator rtol = 1.0e-12
+        end
+    end
+end
+
+@testset "fixed spectra on composed bands" begin
+    network = Network([:H1, :L1])
     spectrum = fill(1.0e-47, 6)
     long = (; num_segments = 50, segment_duration = 100.0)
     fixed = vcat(

@@ -7,7 +7,8 @@ optional Turing inference.
 
 Production catalogs are [`ReferenceIntensityCatalog`](@ref)s built from `FrequencyDomainWaveforms`
 and scored through [`CompactBinaryBackground`](@ref). A [`CrossCorrelationEstimator`](@ref)
-defines the observing setup shared by [`simulation`](@ref) and [`distribution`](@ref).
+defines the observing setup shared by [`project_background`](@ref) (segmented compact-binary
+events), [`simulation`](@ref) (fixed spectra) and [`distribution`](@ref).
 Inference state is a flat hyperparameter `NamedTuple`.
 """
 module GWBackground
@@ -62,12 +63,34 @@ sites `total_merger_rate` and `importance_relative_ess` when available.
 
 The normalized log likelihood is accumulated directly via `Turing.@addlogprob!` without an
 explicit `data ~ ...` observed site. For predictive workflows, sample the counted pair-major
-vector from `family(Λ)` for a family from [`distribution`](@ref), or draw a full
-[`CrossCorrelationMeasurement`](@ref) with `rand(rng, experiment)` from a
-[`simulation`](@ref) bound to the same [`CrossCorrelationEstimator`](@ref).
+vector from `family(Λ)` for a family from [`distribution`](@ref), or obtain a full
+[`CrossCorrelationMeasurement`](@ref) on the same [`CrossCorrelationEstimator`](@ref) with
+[`project_background`](@ref) or `rand(rng, experiment)` from a [`simulation`](@ref).
 
 Load `Turing` to activate this extension.
 """ function gwbackground_turing_model end
+
+"""
+    simulate_cbc_background_data(rng, estimator, pop, generator;
+                                 detector_noise=false, outside=:error, segment_batch_size=100)
+        -> CrossCorrelationMeasurement
+
+Simulate a compact-binary background measurement on `estimator` from the GWPopulations
+`Population` `pop`, such as `merge(intrinsic, extrinsic(redshifts))`, with the
+`FrequencyDomainWaveforms` waveform `generator`. Equivalent to the staged call:
+
+1. [`draw_num_events_per_segment`](@ref) with the estimator's `observation_time`, its
+   `segment_duration` `T` and the observer-frame rate `total_merger_rate(pop[:redshift])`;
+2. `rand(rng, timed, sum(counts))` with `timed = pop` when `pop` has an `arrival_time` entry
+   and otherwise `pop` merged with `arrival_time = Uniform(-T / 2, T / 2)`, followed by
+   `with_luminosity_distance`;
+3. [`split_events_into_segments`](@ref) and [`project_background`](@ref) with the same `rng`
+   and keywords.
+
+Every stage draws from `rng` in that order, so the same calls from an equal RNG state
+reproduce the measurement exactly. Load GWPopulations to activate this method.
+"""
+function simulate_cbc_background_data end
 
 # Catalog I/O
 export ReferenceIntensityCatalog,
@@ -91,9 +114,11 @@ export ReferenceIntensityCatalog,
     uniform_prior_mass_moments,
     CrossCorrelationMeasurement,
     project_background,
-    CBCBackgroundInjection,
     FixedSpectrumInjection,
-    simulation
+    simulation,
+    draw_num_events_per_segment,
+    split_events_into_segments,
+    simulate_cbc_background_data
 
 # Detector network. Detector geometry is GWDetectors.Detector and noise curves are
 # GWNoise.TabulatedPSD; the overlap comes from the response tensors, so elevation and

@@ -10,8 +10,8 @@ The root repository is organized as a monorepo comprised of different small pack
 
 | Path | Role |
 |------|------|
-| [`GWBackground/`](GWBackground/) | Core library: redshift and spectral-density evaluation, detector PSDs/ORFs, `ReferenceIntensityCatalog` and `CompactBinaryBackground`, `InspiralBackground`, a shared observing setup (`CrossCorrelationEstimator`) for background simulation (`simulation`, `CBCBackgroundInjection`, `FixedSpectrumInjection`) and Gaussian pair likelihoods (`distribution`, `ShotNoise`, `likelihood`), a `ForwardDiff` AD hook via package extension, and Turing model construction |
-| [`GWPopulations/`](GWPopulations/) | Intrinsic populations, event-pool draws, and population catalog I/O |
+| [`GWBackground/`](GWBackground/) | Core library: redshift and spectral-density evaluation, detector PSDs/ORFs, `ReferenceIntensityCatalog` and `CompactBinaryBackground`, `InspiralBackground`, a shared observing setup (`CrossCorrelationEstimator`) for background simulation (`simulate_cbc_background_data` or its stages `draw_num_events_per_segment`, `split_events_into_segments`, `project_background`; `simulation` with `FixedSpectrumInjection`) and Gaussian pair likelihoods (`distribution`, `ShotNoise`, `likelihood`), a `ForwardDiff` AD hook via package extension, and Turing model construction |
+| [`GWPopulations/`](GWPopulations/) | Source populations, i.i.d. and QMC sampling, luminosity-distance conversion, and population catalog I/O |
 | [GWDistributions](https://github.com/binado/GravitationalWaves.jl/tree/main/packages/GWDistributions) | Population distributions from `packages/GWDistributions` in GravitationalWaves.jl, pinned at [GravitationalWaves.jl#115](https://github.com/binado/GravitationalWaves.jl/pull/115) (BackgroundCosmology v0.5). Not a workspace member. |
 | [BackgroundCosmology.jl](https://github.com/binado/BackgroundCosmology.jl) | FLRW cosmology (`FlatLCDM`, `FlatWCDM`, `FlatW0WaCDM`, `solve`). Not a workspace member; declared as a git source at v0.5.0. |
 | [`notebooks/`](notebooks/) | **Canonical MCMC workflows** (Pluto / Jupytext): model configuration, NUTS sampling, diagnostics. |
@@ -80,21 +80,41 @@ and version aliases when releases are published.
 4. Prepare the Gaussian family with `family = distribution(estimator, bg; mask = nothing, shot_noise = ShotNoise.None(), sky = nothing)`. Set `shot_noise` to `ShotNoise.None()`, `ShotNoise.Full()`, `ShotNoise.Fixed(Λ₀)` for a fiducial covariance, or `ShotNoise.Projected(Λ₀; rank = 40)` for a varying covariance in a fixed subspace with uniform catalog weights. Spectrum-only models such as `InspiralBackground` support `ShotNoise.None()`.
 5. Bind a full `CrossCorrelationMeasurement` or a `(P, F)` cross-correlation matrix `X` with `ℒ = likelihood(family, measurement)` or `likelihood(family, X)` (supporting `loglikelihood(ℒ, Λ)`).
 6. The prior `@model` declares every hyperparameter and returns them as a `NamedTuple`. Fixing one is conditioning, `model | (; R₀ = fiducials.R₀)`.
-7. Build `gwbackground_turing_model(ℒ, prior)` with the bound likelihood `ℒ`. Each catalog evaluation records `total_merger_rate` (observer-frame Hz) and `importance_relative_ess`. There is no explicit `data` site: for predictive workflows draw a counted pair-major vector from `family(Λ)`, or a full measurement from `rand(rng, simulation(estimator, injection))`.
+7. Build `gwbackground_turing_model(ℒ, prior)` with the bound likelihood `ℒ`. Each catalog evaluation records `total_merger_rate` (observer-frame Hz) and `importance_relative_ess`. There is no explicit `data` site: for predictive workflows draw a counted pair-major vector from `family(Λ)`, or a full measurement with `simulate_cbc_background_data` (see below).
 8. Sample with Turing NUTS and save chains to netCDF via `InferenceObjects.convert_to_inference_data(chain)` + `InferenceObjects.to_netcdf`.
 
 ### Simulated BNS observations
 
-`GWPopulations.draw_event_pool` draws physical events and their observer-frame
-rate from a shared redshift distribution. Wrap the columns, a waveform generator
-and the rate in `CBCBackgroundInjection(sources, generator; observer_rate_hz)`
-and bind it to the estimator with `experiment = simulation(estimator, injection;
-detector_noise = true)`. Each `rand(rng, experiment)` draws mergers into the
-estimator's segments, projects their coherent strain, optionally adds detector
-noise, and returns a full `CrossCorrelationMeasurement`: the `(P, F)` matrix over
-every pair and frequency plus one count per segment. A draw from `family(Λ)` is
-instead the counted pair-major vector the Gaussian likelihood models. Segment
-duration is in seconds and the derived `observation_time` is in Julian years.
+A population merges intrinsic and extrinsic laws, `pop = merge(coba(mass),
+extrinsic(redshifts))`. With `using GWPopulations` loaded,
+`simulate_cbc_background_data(rng, estimator, pop, generator; detector_noise)`
+draws one Poisson count per segment from `total_merger_rate(pop[:redshift])`,
+samples exactly that many events, and projects them onto the estimator's network
+and bands. It returns a full `CrossCorrelationMeasurement`: the `(P, F)` matrix
+over every pair and frequency plus one count per segment. A draw from `family(Λ)`
+is instead the counted pair-major vector the Gaussian likelihood models. The same
+call written as cacheable stages, with plain data between them:
+
+```julia
+using GWDistributions: total_merger_rate
+using Distributions: Uniform
+using GWPopulations: Population, with_luminosity_distance
+
+T = estimator.segment_duration                     # seconds
+counts = draw_num_events_per_segment(rng, estimator.observation_time,
+    total_merger_rate(pop[:redshift]), T)
+timed = :arrival_time in keys(pop) ? pop :
+    merge(pop, Population(; arrival_time = Uniform(-T / 2, T / 2)))
+events = with_luminosity_distance(rand(rng, timed, sum(counts)), timed)
+# Cache `counts`, the flat `events` columns and `T`; rebuild views later.
+segments = split_events_into_segments(events, counts)
+measurement = project_background(rng, estimator, segments, generator;
+    detector_noise = true)
+```
+
+From equal RNG states the stages and the direct call give the same draw. See the
+[inference guide](docs/src/inference.md#simulating-cbc-observations) for event
+reuse across bands, networks and noise settings.
 
 [`notebooks/madau_dickinson.jl`](notebooks/madau_dickinson.jl) fits a seeded
 segmented mock observation using one estimator and the same COBA population and
