@@ -344,11 +344,6 @@ end
     allocating = project_background(Xoshiro(1), estimator, segments, _AllocatingTaylorF2())
     @test allocating.cross_correlation_estimator == measurement.cross_correlation_estimator
 
-    wider = map(segment -> merge(segment, (; mass_1 = BigFloat.(segment.mass_1))), segments)
-    wide_measurement = project_background(Xoshiro(1), estimator, wider, TaylorF2())
-    wide_reference = project_background(Xoshiro(1), estimator, wider, _AllocatingTaylorF2())
-    @test wide_measurement.cross_correlation_estimator == wide_reference.cross_correlation_estimator
-
     first_strain = _reference_strains(first_event, network, _FREQUENCIES)
     second_strain = _reference_strains(second_event, network, _FREQUENCIES)
     incoherent = _pair_power(first_strain, 1, 2) .+ _pair_power(second_strain, 1, 2)

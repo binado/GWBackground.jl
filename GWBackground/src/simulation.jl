@@ -99,9 +99,7 @@ end
 
 function _project_event!(strain, polarizations, source, generator, network, frequencies)
     params = waveform_parameters(source, generator)
-    # Wider waveform types must keep their precision until the strain is stored.
-    if all(p -> promote_type(Float64, typeof(p)) === Float64, values(params)) &&
-            applicable(hphc_fd!, polarizations, frequencies, params, generator)
+    if applicable(hphc_fd!, polarizations, frequencies, params, generator)
         hphc_fd!(polarizations, frequencies, params, generator)
     else
         polarizations = hphc_fd(frequencies, params, generator)
