@@ -20,6 +20,7 @@ Samples are flat `NamedTuple`s of columns: a univariate entry `k` gives column `
 `d`-dimensional entry `k` gives columns `k_1, …, k_d` ([`colnames`](@ref)); the column names
 must be unique. Entry order is column order and quasi-Monte Carlo coordinate order.
 
+- `rand([rng], pop)` draws one sample as a row of scalars.
 - `rand([rng], pop, n)` and `QuasiMonteCarlo.sample(n, pop, alg)` draw columns.
 - `logpdf(pop, columns)` scores them.
 - `pop[name]` is the law of an entry, `pop[names]` the population of those entries, and
@@ -89,6 +90,16 @@ function Random.rand(rng::AbstractRNG, pop::Population, n::Integer)
 end
 
 Random.rand(pop::Population, n::Integer) = rand(Random.default_rng(), pop, n)
+
+"""
+    rand([rng], pop::Population) -> NamedTuple
+
+One sample of `pop` as a row of scalars named by [`colnames`](@ref): the single row of
+`rand(rng, pop, 1)`, with the same random stream.
+"""
+Random.rand(rng::AbstractRNG, pop::Population) = map(only, rand(rng, pop, 1))
+
+Random.rand(pop::Population) = rand(Random.default_rng(), pop)
 
 _check_sample_count(::QuasiMonteCarlo.SamplingAlgorithm, n::Integer) =
     n > 0 || throw(ArgumentError("n must be positive, got $n"))
