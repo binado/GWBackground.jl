@@ -105,12 +105,15 @@ estimator.observation_time == second_to_year(15_409 * 2048)  # about one year
 
 rate = total_merger_rate(pop[:redshift])       # observer-frame Hz
 counts = draw_num_events_per_segment(rng, estimator.observation_time, rate, T)
-timed = merge(pop, Population(; arrival_time = Uniform(-T / 2, T / 2)))
+timed = :arrival_time in keys(pop) ? pop :
+    merge(pop, Population(; arrival_time = Uniform(-T / 2, T / 2)))
 events = with_luminosity_distance(rand(rng, timed, sum(counts)), timed)
 segments = split_events_into_segments(events, counts)
-measurement = project_background(rng, estimator, segments, generator; detector_noise = true)
+measurement = project_background(rng, estimator, segments, generator;
+    detector_noise = true, outside = :zero)
 ```
 
+- The 2–200 Hz grid extends below the noise tables for C1 and C2. With `outside = :zero`, those detectors contribute signal but no noise in uncovered bins. The default `outside = :error` rejects uncovered frequencies.
 - The observation time must be a whole number of segments: one Julian year (`year_to_second(1.0)`) is not a multiple of 2048 s, so use `second_to_year(15_409 * 2048)` or set `num_segments` directly.
 - Counts are drawn once over the whole exposure and exactly `sum(counts)` events are sampled, so no pool size is guessed. A population with its own `arrival_time` law (seconds from the segment center) is used unchanged; otherwise the direct call adds the uniform law above.
 - Cache `counts`, the flat `events` columns and `T` together (for example with JLD2). `split_events_into_segments(events, counts)` rebuilds the per-segment views without copying, and [`project_background`](@ref) derives the counts from their lengths.

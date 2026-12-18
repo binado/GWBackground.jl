@@ -103,7 +103,8 @@ using GWPopulations: Population, with_luminosity_distance
 T = estimator.segment_duration                     # seconds
 counts = draw_num_events_per_segment(rng, estimator.observation_time,
     total_merger_rate(pop[:redshift]), T)
-timed = merge(pop, Population(; arrival_time = Uniform(-T / 2, T / 2)))
+timed = :arrival_time in keys(pop) ? pop :
+    merge(pop, Population(; arrival_time = Uniform(-T / 2, T / 2)))
 events = with_luminosity_distance(rand(rng, timed, sum(counts)), timed)
 # Cache `counts`, the flat `events` columns and `T`; rebuild views later.
 segments = split_events_into_segments(events, counts)
