@@ -1,4 +1,4 @@
-using FrequencyDomainWaveforms: IMRPhenomD, IMRPhenomXAS, IMRPhenomXAS_NRTidalv3, TaylorF2, hphc_fd
+using FrequencyDomainWaveforms: IMRPhenomD, IMRPhenomXAS, IMRPhenomXAS_NRTidalv3, TaylorF2, FrequencyDomain, hphc
 using BackgroundCosmology: FlatLCDM
 using GWBackground:
     ReferenceIntensityCatalog, polarization_power, supports_tidal_parameters, waveform_parameters
@@ -72,8 +72,9 @@ end
         source.spin_1z, source.spin_2z, source.lambda_1, source.lambda_2,
     )
     @test waveform_parameters(detector_frame, generator) == expected
-    tidal = hphc_fd(frequencies, waveform_parameters(source, generator), generator)
-    untidal = hphc_fd(
+    tidal = hphc(FrequencyDomain, frequencies, waveform_parameters(source, generator), generator)
+    untidal = hphc(
+        FrequencyDomain,
         frequencies,
         waveform_parameters(merge(source, (; lambda_1 = 0.0, lambda_2 = 0.0)), generator),
         generator

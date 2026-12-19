@@ -1,6 +1,7 @@
 using Distributions: Poisson, Uniform
-using FrequencyDomainWaveforms: AbstractWaveformGenerator, IMRPhenomXAS_NRTidalv3, TaylorF2
-import FrequencyDomainWaveforms: hphc_fd
+using FrequencyDomainWaveforms:
+    AbstractWaveformGenerator, FrequencyDomain, IMRPhenomXAS_NRTidalv3, TaylorF2
+import FrequencyDomainWaveforms: hphc
 using GWBackground:
     GWBackground,
     detector_pairs,
@@ -73,7 +74,7 @@ end
 # Independent serial detector strains of one event: plus and cross polarizations through
 # the antenna patterns at GMST zero, delayed from the geocenter, shifted to `arrival_time`.
 function _reference_strains(event, network, grid)
-    polarizations = hphc_fd(grid, waveform_parameters(event, TaylorF2()), TaylorF2())
+    polarizations = hphc(FrequencyDomain, grid, waveform_parameters(event, TaylorF2()), TaylorF2())
     strains = Matrix{ComplexF64}(undef, length(grid), length(network))
     for (d, detector) in enumerate(network.detectors)
         plus, cross = GWBackground.antenna_pattern(
@@ -91,8 +92,8 @@ function _reference_strains(event, network, grid)
 end
 
 struct _AllocatingTaylorF2 <: AbstractWaveformGenerator end
-hphc_fd(grid::AbstractRange{Float64}, params::NamedTuple, ::_AllocatingTaylorF2) =
-    hphc_fd(grid, params, TaylorF2())
+hphc(::Type{FrequencyDomain}, grid::AbstractRange{Float64}, params::NamedTuple, ::_AllocatingTaylorF2) =
+    hphc(FrequencyDomain, grid, params, TaylorF2())
 
 _pair_power(strain, a, b) = real.(conj.(strain[:, a]) .* strain[:, b])
 
@@ -366,7 +367,7 @@ end
     for distance in (400.0, 650.0)
         event = _event(; mass_1 = 1.5, mass_2 = 1.2, luminosity_distance = distance, lambda_1 = 250.0, lambda_2 = 650.0)
         GWBackground._project_event!(strain, polarizations, event, generator, network, grid)
-        @test polarizations == hphc_fd(grid, waveform_parameters(event, generator), generator)
+        @test polarizations == hphc(FrequencyDomain, grid, waveform_parameters(event, generator), generator)
     end
 end
 

@@ -3,7 +3,7 @@ using FrequencyDomainWaveforms: IMRPhenomXAS_NRTidalv3
 """
     supports_tidal_parameters(generator) -> Bool
 
-Whether `hphc_fd` accepts `lambda_1` and `lambda_2` for the generator.
+Whether `hphc` accepts `lambda_1` and `lambda_2` for the generator.
 """
 supports_tidal_parameters(::AbstractWaveformGenerator) = false
 supports_tidal_parameters(::IMRPhenomXAS_NRTidalv3) = true
@@ -68,7 +68,7 @@ end
     polarization_power(frequencies, sources, generator) -> Matrix{Float64}
 
 `|h₊|² + |hₓ|²` for each source, shape `(nfreq, nsource)`. `frequencies` is a
-uniform `AbstractRange`. One `hphc_fd` evaluation per source.
+uniform `AbstractRange`. One `hphc` evaluation per source.
 """
 function polarization_power(
         frequencies::AbstractRange{<:Real},
@@ -83,7 +83,7 @@ function polarization_power(
     nfreq = length(freq_range)
     out = Matrix{Float64}(undef, nfreq, length(sources))
     for (j, source) in enumerate(sources)
-        polarizations = hphc_fd(freq_range, waveform_parameters(source, generator), generator)
+        polarizations = hphc(FrequencyDomain, freq_range, waveform_parameters(source, generator), generator)
         @inbounds for i in 1:nfreq
             out[i, j] = abs2(polarizations[i, 1]) + abs2(polarizations[i, 2])
         end

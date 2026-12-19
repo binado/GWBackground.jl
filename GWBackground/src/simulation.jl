@@ -99,11 +99,7 @@ end
 
 function _project_event!(strain, polarizations, source, generator, network, frequencies)
     params = waveform_parameters(source, generator)
-    if applicable(hphc_fd!, polarizations, frequencies, params, generator)
-        hphc_fd!(polarizations, frequencies, params, generator)
-    else
-        polarizations = hphc_fd(frequencies, params, generator)
-    end
+    hphc!(polarizations, FrequencyDomain, frequencies, params, generator)
     return _project_polarizations!(strain, polarizations, source, network, frequencies)
 end
 
