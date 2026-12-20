@@ -103,6 +103,8 @@ function _project_event!(strain, polarizations, source, generator, network, freq
     return _project_polarizations!(strain, polarizations, source, network, frequencies)
 end
 
+# Detector strains of one event at its arrival time: the geocenter delay and the arrival
+# time are both pure time shifts, so they share a single phase factor.
 function _project_polarizations!(strain, polarizations, source, network, frequencies)
     right_ascension, declination, polarization_angle = _event_sky(source)
     for (d, detector) in enumerate(network.detectors)
@@ -110,9 +112,10 @@ function _project_polarizations!(strain, polarizations, source, network, frequen
             right_ascension, declination, polarization_angle, 0.0, detector
         )
         delay = time_delay_from_geocenter(right_ascension, declination, 0.0, detector)
+        arrival = delay + source.arrival_time
         @inbounds for f in eachindex(frequencies)
             strain[f, d] = (plus * polarizations[f, 1] + cross * polarizations[f, 2]) *
-                cis(-2π * frequencies[f] * delay)
+                cis(-2π * frequencies[f] * arrival)
         end
     end
     return strain
@@ -199,16 +202,6 @@ function _projection_buffers(band, num_detectors::Integer, num_pairs::Integer)
     )
 end
 
-function _add_arrival_strain!(segment_strain, event_strain, grid, arrival_time)
-    for f in eachindex(grid)
-        phase = cis(-2π * grid[f] * arrival_time)
-        for d in axes(event_strain, 2)
-            segment_strain[f, d] += phase * event_strain[f, d]
-        end
-    end
-    return segment_strain
-end
-
 function _project_segment!(buffers, bands, segment, noise_rng, pairs, generator, network)
     for buffer in buffers
         fill!(buffer.segment_strain, 0)
@@ -218,7 +211,7 @@ function _project_segment!(buffers, bands, segment, noise_rng, pairs, generator,
         for (band, buffer) in zip(bands, buffers)
             _project_event!(buffer.event_strain, buffer.polarizations, source, generator, network, band.grid)
             _add_pair_power!(buffer.incoherent, buffer.event_strain, pairs)
-            _add_arrival_strain!(buffer.segment_strain, buffer.event_strain, band.grid, source.arrival_time)
+            buffer.segment_strain .+= buffer.event_strain
         end
     end
     for (band, buffer) in zip(bands, buffers)
@@ -257,10 +250,10 @@ are the segment lengths.
 Every band of a composed estimator evaluates the same events, each band with its own
 whole-mode check and coherent weight `r = 1 / sqrt(round(segment_duration * Δf))`.
 Detector geometry is fixed at GMST zero and each waveform is projected entirely into its
-segment with arrival phase `cis(-2π f arrival_time)`. Per segment and band the summed
-detector strains form the coherent pair power, after detector noise is added when
-`detector_noise` is set; individual events form the incoherent pair power. The returned
-[`CrossCorrelationMeasurement`](@ref) holds
+segment, delayed at each detector by its geocenter delay plus `arrival_time`. Per segment
+and band the summed detector strains form the coherent pair power, after detector noise is
+added when `detector_noise` is set; individual events form the incoherent pair power. The
+returned [`CrossCorrelationMeasurement`](@ref) holds
 `2 * NORMALIZED_ORF_SCALE * ((1 - r) * incoherent + r * coherent) / (num_segments * segment_duration)`
 per pair, rows in [`detector_pairs`](@ref) order and columns in band order, so that
 ``\\mathbb{E}[X_{ab}(f)\\mid\\Lambda] = \\Gamma_{ab}(f) S_h(f\\mid\\Lambda)``.
