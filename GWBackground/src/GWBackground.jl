@@ -19,7 +19,8 @@ using FastGaussQuadrature: gausslegendre
 using LinearAlgebra
 using PDMats: PDMat
 using Random
-using FrequencyDomainWaveforms: AbstractWaveformGenerator, FrequencyDomain, approximant, hphc, hphc!
+using AbstractWaveforms: polarizations, polarizations!
+using FrequencyDomainWaveforms: AbstractWaveformGenerator, FrequencyDomain, approximant
 using GWDetectors: Detector, detector_tensor, antenna_pattern, time_delay_from_geocenter
 import GWDetectors
 using GWNoise: TabulatedPSD, psd

@@ -9,13 +9,13 @@ using GWBackground:
     split_events_into_segments
 using GWPopulations: Population, with_luminosity_distance
 using Distributions: Uniform
-using FrequencyDomainWaveforms: AbstractWaveformGenerator
+using FrequencyDomainWaveforms: AbstractWaveformGenerator, FrequencyDomain
 using GWDistributions: total_merger_rate
 using Random: AbstractRNG
 
 function GWBackground.simulate_cbc_background_data(
         rng::AbstractRNG, estimator::CrossCorrelationEstimator,
-        pop::Population, generator::AbstractWaveformGenerator;
+        pop::Population, generator::AbstractWaveformGenerator{FrequencyDomain};
         detector_noise::Bool = false, outside::Symbol = :error,
         segment_batch_size::Integer = 100,
     )::CrossCorrelationMeasurement

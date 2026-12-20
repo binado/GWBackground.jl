@@ -1,4 +1,5 @@
-using FrequencyDomainWaveforms: IMRPhenomD, IMRPhenomXAS, IMRPhenomXAS_NRTidalv3, TaylorF2, FrequencyDomain, hphc
+using AbstractWaveforms: AbstractWaveformGenerator, TimeDomain, polarizations
+using FrequencyDomainWaveforms: IMRPhenomD, IMRPhenomXAS, IMRPhenomXAS_NRTidalv3, TaylorF2
 using BackgroundCosmology: FlatLCDM
 using GWBackground:
     ReferenceIntensityCatalog, polarization_power, supports_tidal_parameters, waveform_parameters
@@ -72,9 +73,8 @@ end
         source.spin_1z, source.spin_2z, source.lambda_1, source.lambda_2,
     )
     @test waveform_parameters(detector_frame, generator) == expected
-    tidal = hphc(FrequencyDomain, frequencies, waveform_parameters(source, generator), generator)
-    untidal = hphc(
-        FrequencyDomain,
+    tidal = polarizations(frequencies, waveform_parameters(source, generator), generator)
+    untidal = polarizations(
         frequencies,
         waveform_parameters(merge(source, (; lambda_1 = 0.0, lambda_2 = 0.0)), generator),
         generator
@@ -105,4 +105,12 @@ end
     @test catalog.intensity ≈ polarization_power(_FREQUENCIES, (source,), generator)
     @test catalog.intrinsic == samples
     @test catalog.proposal_log_prob == proposal_log_prob
+end
+
+struct _TimeDomainGenerator <: AbstractWaveformGenerator{TimeDomain} end
+
+@testset "time-domain generators are rejected on frequency grids" begin
+    # Without sources no waveform is evaluated, so only the signature can reject the generator.
+    @test_throws MethodError polarization_power(_FREQUENCIES, (), _TimeDomainGenerator())
+    @test size(polarization_power(_FREQUENCIES, (), TaylorF2())) == (length(_FREQUENCIES), 0)
 end

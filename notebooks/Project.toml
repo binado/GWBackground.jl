@@ -22,9 +22,9 @@ Turing = "fce5fe82-541a-59a6-adf8-730c64b5f9a0"
 
 [sources]
 # Workspace members are sourced from the repo-root Project.toml.
-# GravitationalWaves.jl#115: BackgroundCosmology v0.5 (`H₀`, `solve`).
-GWDistributions = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWDistributions", rev = "ef0f9d73983b6a862ec5abbe30079361a7e254b8"}
-FrequencyDomainWaveforms = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/FrequencyDomainWaveforms", rev = "ef0f9d73983b6a862ec5abbe30079361a7e254b8"}
+# GravitationalWaves.jl#179: BackgroundCosmology v0.5 (`H₀`, `solve`).
+GWDistributions = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWDistributions", rev = "383d8b49a46adac689411eb33340bf05730900b9"}
+FrequencyDomainWaveforms = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/FrequencyDomainWaveforms", rev = "383d8b49a46adac689411eb33340bf05730900b9"}
 BackgroundCosmology = {url = "https://github.com/binado/BackgroundCosmology.jl", rev = "84f671b521a7301cc8122ba33e3efca1b4bbbb8c"}
 
 [compat]
@@ -34,7 +34,7 @@ CairoMakie = "0.15"
 Distributions = "0.25.123"
 Enzyme = "0.13"
 FlexiChains = "0.6"
-FrequencyDomainWaveforms = "0.5"
+FrequencyDomainWaveforms = "0.6"
 GWDistributions = "0.4"
 LaTeXStrings = "1"
 PairPlots = "3"
