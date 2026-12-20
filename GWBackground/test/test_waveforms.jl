@@ -2,7 +2,7 @@ using AbstractWaveforms: AbstractWaveformGenerator, TimeDomain, polarizations
 using FrequencyDomainWaveforms: IMRPhenomD, IMRPhenomXAS, IMRPhenomXAS_NRTidalv3, TaylorF2
 using BackgroundCosmology: FlatLCDM
 using GWBackground:
-    ReferenceIntensityCatalog, polarization_power, supports_tidal_parameters, waveform_parameters
+    ReferenceIntensityCatalog, intensity, supports_tidal_parameters, waveform_parameters
 using Test
 
 const _FREQUENCIES = range(20.0; step = 4.0, length = 16)
@@ -26,15 +26,15 @@ end
 @testset "face-on intensity from native IMR waveforms" begin
     for generator in (TaylorF2(), IMRPhenomD(), IMRPhenomXAS())
         @test supports_tidal_parameters(generator) == false
-        power = polarization_power(_FREQUENCIES, (_source(),), generator)
-        @test size(power) == (length(_FREQUENCIES), 1)
-        @test all(isfinite, power)
-        @test any(power .> 0)
-        near = polarization_power(_FREQUENCIES, (_source(; distance = 100.0),), generator)
-        far = polarization_power(_FREQUENCIES, (_source(; distance = 200.0),), generator)
+        stokes_i = intensity(_FREQUENCIES, (_source(),), generator)
+        @test size(stokes_i) == (length(_FREQUENCIES), 1)
+        @test all(isfinite, stokes_i)
+        @test any(stokes_i .> 0)
+        near = intensity(_FREQUENCIES, (_source(; distance = 100.0),), generator)
+        far = intensity(_FREQUENCIES, (_source(; distance = 200.0),), generator)
         positive = near[:, 1] .> 0
         @test far[positive, 1] ≈ near[positive, 1] ./ 4 rtol = 1.0e-8
-        @test_throws ArgumentError polarization_power(
+        @test_throws ArgumentError intensity(
             _FREQUENCIES, (_source(; lambda_1 = 400.0),), generator
         )
     end
@@ -46,8 +46,8 @@ end
     with_zeros = merge(bare, (; lambda_1 = 0.0, lambda_2 = 0.0))
     @test waveform_parameters(bare, generator) == waveform_parameters(with_zeros, generator)
     @test waveform_parameters(bare, generator).theta_jn == 0.0
-    face = polarization_power(_FREQUENCIES, (bare,), generator)
-    edge = polarization_power(_FREQUENCIES, ((; bare..., theta_jn = π / 2),), generator)
+    face = intensity(_FREQUENCIES, (bare,), generator)
+    edge = intensity(_FREQUENCIES, ((; bare..., theta_jn = π / 2),), generator)
     @test sum(face) > sum(edge)
 end
 
@@ -81,7 +81,7 @@ end
     )
     @test all(isfinite, tidal)
     @test tidal ≉ untidal
-    @test polarization_power(frequencies, (source,), generator) ≈ sum(abs2, tidal; dims = 2)
+    @test intensity(frequencies, (source,), generator) ≈ sum(abs2, tidal; dims = 2)
 end
 
 @testset "face-on reference catalog keeps source-frame draws" begin
@@ -102,7 +102,7 @@ end
         theta_jn = 0.0, a_1 = 0.08, tilt_1 = Float64(π), a_2 = 0.05, tilt_2 = 0.0,
         lambda_1 = 250.0, lambda_2 = 650.0,
     )
-    @test catalog.intensity ≈ polarization_power(_FREQUENCIES, (source,), generator)
+    @test catalog.intensity ≈ intensity(_FREQUENCIES, (source,), generator)
     @test catalog.intrinsic == samples
     @test catalog.proposal_log_prob == proposal_log_prob
 end
@@ -111,6 +111,6 @@ struct _TimeDomainGenerator <: AbstractWaveformGenerator{TimeDomain} end
 
 @testset "time-domain generators are rejected on frequency grids" begin
     # Without sources no waveform is evaluated, so only the signature can reject the generator.
-    @test_throws MethodError polarization_power(_FREQUENCIES, (), _TimeDomainGenerator())
-    @test size(polarization_power(_FREQUENCIES, (), TaylorF2())) == (length(_FREQUENCIES), 0)
+    @test_throws MethodError intensity(_FREQUENCIES, (), _TimeDomainGenerator())
+    @test size(intensity(_FREQUENCIES, (), TaylorF2())) == (length(_FREQUENCIES), 0)
 end

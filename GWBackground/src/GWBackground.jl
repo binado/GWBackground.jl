@@ -156,7 +156,7 @@ export spectral_density,
 
 # Waveforms. The generators live in FrequencyDomainWaveforms; this package stores
 # the face-on intensity and the tidal-parameter hook.
-export polarization_power,
+export intensity,
     supports_tidal_parameters,
     waveform_parameters
 

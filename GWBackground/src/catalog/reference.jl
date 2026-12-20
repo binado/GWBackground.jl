@@ -107,7 +107,7 @@ end
 """
     ReferenceIntensityCatalog(frequencies, generator, samples; kwargs...)
 
-Generate face-on intensities with `polarization_power`. The waveform uses
+Generate face-on intensities with `intensity`. The waveform uses
 `reference_redshift` to convert `source_frame_mass_1` and `source_frame_mass_2` to
 detector-frame masses. If `samples` supplies `detector_frame_mass_1/2` or `mass_1/2`
 instead, those masses must already be in the detector frame at `reference_redshift`.
@@ -136,7 +136,7 @@ function ReferenceIntensityCatalog(
     end
     return ReferenceIntensityCatalog(;
         frequencies = Float64.(collect(frequencies)),
-        intensity = polarization_power(frequencies, sources, generator),
+        intensity = intensity(frequencies, sources, generator),
         intrinsic = samples,
         proposal_log_prob,
         reference_redshift,

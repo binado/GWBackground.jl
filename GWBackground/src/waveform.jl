@@ -65,12 +65,13 @@ function waveform_parameters(source::NamedTuple, generator::AbstractWaveformGene
 end
 
 """
-    polarization_power(frequencies, sources, generator) -> Matrix{Float64}
+    intensity(frequencies, sources, generator) -> Matrix{Float64}
 
-`|h₊|² + |hₓ|²` for each source, shape `(nfreq, nsource)`. `frequencies` is a
+Stokes intensity `I = |h₊|² + |hₓ|²` for each source,
+shape `(nfreq, nsource)`. `frequencies` is a
 uniform `AbstractRange`. One `polarizations` evaluation per source.
 """
-function polarization_power(
+function intensity(
         frequencies::AbstractRange{<:Real},
         sources,
         generator::AbstractWaveformGenerator{FrequencyDomain}
