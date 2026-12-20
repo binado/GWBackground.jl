@@ -99,7 +99,7 @@ end
 
 function _project_event!(strain, polarizations, source, generator, network, frequencies)
     params = waveform_parameters(source, generator)
-    hphc!(polarizations, FrequencyDomain, frequencies, params, generator)
+    polarizations!(polarizations, frequencies, params, generator)
     return _project_polarizations!(strain, polarizations, source, network, frequencies)
 end
 
@@ -285,7 +285,7 @@ function project_background(
         rng::AbstractRNG,
         e::CrossCorrelationEstimator,
         segments::AbstractVector{<:NamedTuple},
-        generator::AbstractWaveformGenerator;
+        generator::AbstractWaveformGenerator{FrequencyDomain};
         detector_noise::Bool = false,
         outside::Symbol = :error,
         segment_batch_size::Integer = 100

@@ -116,7 +116,7 @@ distance `Ξ(z) d_L(z)`. The catalog stores the original sample columns.
 """
 function ReferenceIntensityCatalog(
         frequencies::AbstractRange{<:Real},
-        generator::AbstractWaveformGenerator,
+        generator::AbstractWaveformGenerator{FrequencyDomain},
         samples::NamedTuple;
         proposal_log_prob,
         reference_redshift::Real,

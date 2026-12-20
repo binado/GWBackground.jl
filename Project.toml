@@ -31,13 +31,13 @@ BackgroundCosmology = "2d447719-857e-46c1-9a42-11db63d1a3c6"
 GWBackground = {path = "GWBackground"}
 GWPopulations = {path = "GWPopulations"}
 # packages/GWDistributions inside GravitationalWaves.jl (same UUID as the removed copy).
-# GravitationalWaves.jl#115: BackgroundCosmology v0.5 (`H₀`, `solve`).
-GWDistributions = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWDistributions", rev = "ef0f9d73983b6a862ec5abbe30079361a7e254b8"}
-FrequencyDomainWaveforms = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/FrequencyDomainWaveforms", rev = "ef0f9d73983b6a862ec5abbe30079361a7e254b8"}
-AbstractWaveforms = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/AbstractWaveforms", rev = "ef0f9d73983b6a862ec5abbe30079361a7e254b8"}
-GWParameterConversion = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWParameterConversion", rev = "ef0f9d73983b6a862ec5abbe30079361a7e254b8"}
-GWSeries = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWSeries", rev = "ef0f9d73983b6a862ec5abbe30079361a7e254b8"}
-GWDetectors = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWDetectors", rev = "ef0f9d73983b6a862ec5abbe30079361a7e254b8"}
-GWNoise = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWNoise", rev = "ef0f9d73983b6a862ec5abbe30079361a7e254b8"}
+# GravitationalWaves.jl#179: BackgroundCosmology v0.5 (`H₀`, `solve`).
+GWDistributions = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWDistributions", rev = "383d8b49a46adac689411eb33340bf05730900b9"}
+FrequencyDomainWaveforms = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/FrequencyDomainWaveforms", rev = "383d8b49a46adac689411eb33340bf05730900b9"}
+AbstractWaveforms = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/AbstractWaveforms", rev = "383d8b49a46adac689411eb33340bf05730900b9"}
+GWParameterConversion = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWParameterConversion", rev = "383d8b49a46adac689411eb33340bf05730900b9"}
+GWSeries = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWSeries", rev = "383d8b49a46adac689411eb33340bf05730900b9"}
+GWDetectors = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWDetectors", rev = "383d8b49a46adac689411eb33340bf05730900b9"}
+GWNoise = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWNoise", rev = "383d8b49a46adac689411eb33340bf05730900b9"}
 # Same UUID as the removed in-repo copy. Tracks the upstream default branch.
 BackgroundCosmology = {url = "https://github.com/binado/BackgroundCosmology.jl", rev = "84f671b521a7301cc8122ba33e3efca1b4bbbb8c"}
