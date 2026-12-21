@@ -272,14 +272,9 @@ local `Xoshiro`; replaying from the same `rng` state reproduces the noise. `outs
 passed to `psd` at frequencies a PSD table does not cover: `:error` throws a `DomainError`
 before any projection and `:zero` leaves that detector noiseless there.
 
-Segments are split into at most `Threads.nthreads()` contiguous chunks that run with
-`Threads.@threads`. Each chunk allocates its scratch buffers and accumulators once and
-reuses them for every segment in the chunk, so peak memory is bounded by the thread count
-rather than the number of segments. Chunk sums are folded in chunk order, so events and
-noise are independent of the thread count and only summation roundoff differs. Each chunk
-holds two `num_frequencies × num_pairs` accumulators and its scratch strains per band, so
-memory grows with the thread count: for example about 28 MB per thread for 8 detectors on a
-1/192 Hz grid from 2 to 200 Hz. Calls nested inside another threaded loop are supported.
+Segments run in at most `Threads.nthreads()` contiguous chunks, so memory grows with the
+thread count, not the number of segments. Results differ across thread counts only by
+summation roundoff.
 
 Throws a `DimensionMismatch` when the number of segments differs from
 `estimator.num_segments` or a segment's columns differ in length, and an `ArgumentError`
