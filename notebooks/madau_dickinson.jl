@@ -40,6 +40,7 @@ begin
     using FlexiChains: Parameter, VNChain
     using InferenceObjects: InferenceObjects
     using LaTeXStrings
+    # fatou-ignore unused-import: side-effect import that activates InferenceObjects' NCDatasets extension for `to_netcdf`
     using NCDatasets: NCDatasets
     using PairPlots
     import QuasiMonteCarlo
@@ -67,7 +68,7 @@ begin
         spectral_density,
         spectral_snr,
         Ωgw
-    using GWPopulations: coba, extrinsic, OrderedUniformSourceMassPair
+    using GWPopulations: OrderedUniformSourceMassPair, coba, extrinsic
     using GWDistributions: RedshiftDistribution, madau_dickinson_rate, year_to_second
 
     BLAS.set_num_threads(1)
@@ -103,14 +104,15 @@ begin
     observation = (
         simulate = true,
         num_segments = 4,
-        segment_duration = 2048.0,  # seconds
+        segment_duration = 2048.0, # seconds
         detector_noise = true,
     )
     source_mass_range = (low = 1.0, high = 2.5) # solar masses
     num_sources = 16_384
-    catalog_sampler = QuasiMonteCarlo.SobolSample(;
-        R = QuasiMonteCarlo.OwenScramble(; base = 2, rng = MersenneTwister(seed))
-    )
+    catalog_sampler = QuasiMonteCarlo.SobolSample(; R = QuasiMonteCarlo.OwenScramble(;
+        base = 2,
+        rng = MersenneTwister(seed),
+    ))
     catalog_frequencies = range(5.0, 4000.0; step = 1.0)
     reference_frequency = 20.0
     # Start strictly above C1's tabulated PSD lower bound (5.000000000000001 Hz).
@@ -120,13 +122,17 @@ begin
     # The fiducial-mean branch keeps a one-year exposure as one effective segment.
     estimator = if observation.simulate
         CrossCorrelationEstimator(
-            network, frequencies;
+            network,
+            frequencies;
             num_segments = observation.num_segments,
             segment_duration = observation.segment_duration,
         )
     else
         CrossCorrelationEstimator(
-            network, frequencies; num_segments = 1, segment_duration = year_to_second(1.0)
+            network,
+            frequencies;
+            num_segments = 1,
+            segment_duration = year_to_second(1.0),
         )
     end
 
@@ -135,14 +141,7 @@ begin
     maximum_redshift = 20.0
     num_redshift_nodes = 32
 
-    fiducials = (;
-        H₀ = 67.66,
-        Ωₘ = 0.3096,
-        R₀ = 240.0,
-        zpeak = 2.14,
-        γ = 2.35,
-        κ = 4.4,
-    )
+    fiducials = (; H₀ = 67.66, Ωₘ = 0.3096, R₀ = 240.0, zpeak = 2.14, γ = 2.35, κ = 4.4)
 
     hyperprior = (
         H₀ = Uniform(20.0, 140.0),
@@ -161,7 +160,7 @@ begin
         nchains = 0,
     )
 
-    _repo_root = normpath(joinpath(@__DIR__, ".."))
+    _repo_root = normpath(joinpath((@__DIR__), ".."))
     output_dir = joinpath(_repo_root, "chains")
     output_prefix = "madau-dickinson"
     write_outputs = true
@@ -191,15 +190,11 @@ function resolve_adtype(name::AbstractString)
     if name == "ForwardDiff"
         return ADTypes.AutoForwardDiff()
     elseif name == "Enzyme"
-        return ADTypes.AutoEnzyme(;
-            mode = Enzyme.set_runtime_activity(Enzyme.Reverse)
-        )
+        return ADTypes.AutoEnzyme(; mode = Enzyme.set_runtime_activity(Enzyme.Reverse))
     else
-        throw(
-            ArgumentError(
-                "unsupported ad_backend $(repr(name)); supported: \"ForwardDiff\", \"Enzyme\"",
-            )
-        )
+        throw(ArgumentError(
+            "unsupported ad_backend $(repr(name)); supported: \"ForwardDiff\", \"Enzyme\"",
+        ))
     end
 end
 
@@ -283,12 +278,17 @@ begin
     signal = if observation.simulate
         rng = MersenneTwister(seed)
         redshifts = RedshiftDistribution(;
-            params = fiducials, source_frame_distribution = merger_rate,
-            minimum_redshift, maximum_redshift,
+            params = fiducials,
+            source_frame_distribution = merger_rate,
+            minimum_redshift,
+            maximum_redshift,
         )
         _event_population = merge(_population, extrinsic(redshifts))
         draw = simulate_cbc_background_data(
-            rng, estimator, _event_population, _generator;
+            rng,
+            estimator,
+            _event_population,
+            _generator;
             detector_noise = observation.detector_noise,
         )
         @info "simulated mock observation" events = sum(draw.segment_counts)

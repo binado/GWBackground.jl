@@ -1,5 +1,5 @@
-_mean_spectrum_nodes(prepared::_PreparedCompactBinaryBackground) =
-    INCLINATION_MEAN .* prepared.node_intensity
+_mean_spectrum_nodes(prepared::_PreparedCompactBinaryBackground) = INCLINATION_MEAN .*
+    prepared.node_intensity
 
 function _reduced_shot_covariance(shot, weights)
     r = size(shot.basis, 2)
@@ -12,7 +12,8 @@ function _dense_projected_shot(basis, std, reduced)
 end
 
 # Only the methods the package uses are defined: logpdf, rand and the first two moments.
-struct _ProjectedNormal{M <: AbstractVector, B <: Symmetric, F <: Cholesky} <: ContinuousMultivariateDistribution
+struct _ProjectedNormal{M <: AbstractVector, B <: Symmetric, F <: Cholesky} <:
+    ContinuousMultivariateDistribution
     μ::M
     reduced::B
     factor::F

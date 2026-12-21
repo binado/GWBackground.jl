@@ -3,9 +3,7 @@ module GWBackgroundTuringExt
 using GWBackground: GWBackground, _AbstractLikelihood, _evaluate_likelihood
 using Turing
 
-function GWBackground.gwbackground_turing_model(
-        ℒ::_AbstractLikelihood, prior_model
-    )
+function GWBackground.gwbackground_turing_model(ℒ::_AbstractLikelihood, prior_model)
     return _gwbackground_turing_model(ℒ, prior_model)
 end
 

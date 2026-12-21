@@ -1,6 +1,8 @@
 _colnames(name::Symbol, ::UnivariateDistribution) = (name,)
-_colnames(name::Symbol, dist::MultivariateDistribution) =
-    ntuple(i -> Symbol(name, :_, i), length(dist))
+_colnames(name::Symbol, dist::MultivariateDistribution) = ntuple(
+    i -> Symbol(name, :_, i),
+    length(dist),
+)
 
 function _colnames(dist::Distributions.ProductNamedTupleDistribution)
     return foldl(pairs(dist.dists); init = ()) do acc, (name, law)
@@ -30,7 +32,8 @@ struct Population{D <: Distributions.ProductNamedTupleDistribution}
     dist::D
     function Population(dist::D) where {D <: Distributions.ProductNamedTupleDistribution}
         names = _colnames(dist)
-        allunique(names) || throw(ArgumentError("entry names give duplicate columns: $names"))
+        allunique(names) ||
+            throw(ArgumentError("entry names give duplicate columns: $names"))
         return new{D}(dist)
     end
 end
@@ -53,7 +56,8 @@ end
 
 function Base.merge(a::Population, b::Population)
     shared = intersect(keys(a), keys(b))
-    isempty(shared) || throw(ArgumentError("populations share entries: $(join(shared, ", "))"))
+    isempty(shared) ||
+        throw(ArgumentError("populations share entries: $(join(shared, ", "))"))
     return Population(merge(_laws(a), _laws(b)))
 end
 
@@ -101,11 +105,10 @@ Random.rand(rng::AbstractRNG, pop::Population) = map(only, rand(rng, pop, 1))
 
 Random.rand(pop::Population) = rand(Random.default_rng(), pop)
 
-_check_sample_count(::QuasiMonteCarlo.SamplingAlgorithm, n::Integer) =
-    n > 0 || throw(ArgumentError("n must be positive, got $n"))
+_check_sample_count(::QuasiMonteCarlo.SamplingAlgorithm, n::Integer) = n > 0 ||
+    throw(ArgumentError("n must be positive, got $n"))
 
-_check_sample_count(::QuasiMonteCarlo.SobolSample, n::Integer) =
-    n > 0 && ispow2(n) ||
+_check_sample_count(::QuasiMonteCarlo.SobolSample, n::Integer) = n > 0 && ispow2(n) ||
     throw(ArgumentError("n must be a positive power of two for SobolSample, got $n"))
 
 """
@@ -118,8 +121,10 @@ onto each entry by [`unit_transform`](@ref), the leading entries taking the lead
 coordinates. `SobolSample` needs `n` to be a positive power of two.
 """
 function QuasiMonteCarlo.sample(
-        n::Integer, pop::Population, alg::QuasiMonteCarlo.SamplingAlgorithm
-    )
+    n::Integer,
+    pop::Population,
+    alg::QuasiMonteCarlo.SamplingAlgorithm,
+)
     _check_sample_count(alg, n)
     laws = values(_laws(pop))
     dims = map(length, laws)
@@ -127,19 +132,24 @@ function QuasiMonteCarlo.sample(
     offsets = Base.front(cumsum((0, dims...)))
     blocks = map(laws, offsets, dims) do law, offset, d
         X = unit_transform(law, view(U, (offset + 1):(offset + d), :))
-        size(X) == (d, n) || throw(
-            DimensionMismatch("unit_transform for $(typeof(law)) returned $(size(X)), expected $((d, n))")
-        )
+        size(X) == (d, n) ||
+            throw(DimensionMismatch(
+                "unit_transform for $(typeof(law)) returned $(size(X)), expected $((d, n))",
+            ))
         X
     end
     return _columns(pop, blocks)
 end
 
-_entry_logpdf(law::UnivariateDistribution, name::Symbol, columns::NamedTuple) =
-    logpdf.(Ref(law), columns[name])
+_entry_logpdf(law::UnivariateDistribution, name::Symbol, columns::NamedTuple) = logpdf.(
+    Ref(law),
+    columns[name],
+)
 
-_entry_logpdf(law::MultivariateDistribution, name::Symbol, columns::NamedTuple) =
-    logpdf(law, stack((columns[c] for c in _colnames(name, law)); dims = 1))
+_entry_logpdf(law::MultivariateDistribution, name::Symbol, columns::NamedTuple) = logpdf(
+    law,
+    stack((columns[c] for c in _colnames(name, law)); dims = 1),
+)
 
 """
     logpdf(pop::Population, columns::NamedTuple) -> Vector

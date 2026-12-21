@@ -8,8 +8,9 @@ struct IsotropicDeclination <: ContinuousUnivariateDistribution end
 Base.minimum(::IsotropicDeclination) = -π / 2
 Base.maximum(::IsotropicDeclination) = π / 2
 Distributions.insupport(::IsotropicDeclination, x::Real) = -π / 2 <= x <= π / 2
-Distributions.logpdf(d::IsotropicDeclination, x::Real) =
-    insupport(d, x) ? log(cos(x) / 2) : -Inf
+Distributions.logpdf(d::IsotropicDeclination, x::Real) = insupport(d, x) ?
+    log(cos(x) / 2) :
+    -Inf
 Distributions.pdf(d::IsotropicDeclination, x::Real) = exp(logpdf(d, x))
 Distributions.cdf(::IsotropicDeclination, x::Real) = (sin(clamp(x, -π / 2, π / 2)) + 1) / 2
 Distributions.quantile(::IsotropicDeclination, p::Real) = asin(2p - 1)

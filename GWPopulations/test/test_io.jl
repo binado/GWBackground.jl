@@ -18,7 +18,7 @@ end
         "declination" => [-0.3, 0.4],
         "polarization_angle" => [0.0, 0.5],
         "source_frame_mass_1" => [30.0, 12.0],
-        "source_frame_mass_2" => [20.0, 11.0]
+        "source_frame_mass_2" => [20.0, 11.0],
     )
     csv_path = tempname() * ".csv"
     header = collect(keys(columns))
@@ -43,7 +43,7 @@ end
     open(dup_csv, "w") do io
         println(
             io,
-            "distance,distance,right_ascension,declination,polarization_angle,source_frame_mass_1,source_frame_mass_2"
+            "distance,distance,right_ascension,declination,polarization_angle,source_frame_mass_1,source_frame_mass_2",
         )
         println(io, "100,200,0.1,0.2,0.3,1.4,1.2")
     end
@@ -56,8 +56,12 @@ end
 @testset "population catalogue rejects incomplete files" begin
     header(columns) = join(columns, ",")
     full = [
-        "distance", "right_ascension", "declination", "polarization_angle",
-        "source_frame_mass_1", "source_frame_mass_2",
+        "distance",
+        "right_ascension",
+        "declination",
+        "polarization_angle",
+        "source_frame_mass_1",
+        "source_frame_mass_2",
     ]
     function write_csv(columns)
         path = tempname() * ".csv"

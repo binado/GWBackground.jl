@@ -57,9 +57,9 @@ function waveform_parameters(source::NamedTuple, generator::AbstractWaveformGene
     if supports_tidal_parameters(generator)
         return merge(params, (; lambda_1, lambda_2))
     elseif !iszero(lambda_1) || !iszero(lambda_2)
-        throw(
-            ArgumentError("$(approximant(generator)) requires zero tidal deformabilities")
-        )
+        throw(ArgumentError(
+            "$(approximant(generator)) requires zero tidal deformabilities",
+        ))
     end
     return params
 end
@@ -72,19 +72,23 @@ shape `(nfreq, nsource)`. `frequencies` is a
 uniform `AbstractRange`. One `polarizations` evaluation per source.
 """
 function intensity(
-        frequencies::AbstractRange{<:Real},
-        sources,
-        generator::AbstractWaveformGenerator{FrequencyDomain}
-    )
+    frequencies::AbstractRange{<:Real},
+    sources,
+    generator::AbstractWaveformGenerator{FrequencyDomain},
+)
     freq_range = range(
         Float64(first(frequencies));
         step = Float64(step(frequencies)),
-        length = length(frequencies)
+        length = length(frequencies),
     )
     nfreq = length(freq_range)
     out = Matrix{Float64}(undef, nfreq, length(sources))
     for (j, source) in enumerate(sources)
-        strain = polarizations(freq_range, waveform_parameters(source, generator), generator)
+        strain = polarizations(
+            freq_range,
+            waveform_parameters(source, generator),
+            generator,
+        )
         @inbounds for i in 1:nfreq
             out[i, j] = abs2(strain[i, 1]) + abs2(strain[i, 2])
         end

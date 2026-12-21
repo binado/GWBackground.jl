@@ -23,23 +23,42 @@ const SEED = 41
 const NUM_DRAWS = 3
 
 const ESTIMATOR = CrossCorrelationEstimator(
-    Network([:E1, :E2, :E3, :C1, :S1, :R1, :S2, :R2]), 2.0:1.0:200.0;
-    num_segments = NUM_SEGMENTS, segment_duration = SEGMENT_DURATION,
+    Network([:E1, :E2, :E3, :C1, :S1, :R1, :S2, :R2]),
+    2.0:1.0:200.0;
+    num_segments = NUM_SEGMENTS,
+    segment_duration = SEGMENT_DURATION,
 )
 const REDSHIFTS = madau_dickinson_redshift_distribution(;
     params = (;
-        H₀ = 67.66, Ωₘ = 0.3096, γ = 2.35, κ = 4.4, z_peak = 2.14, local_merger_rate = 240.0,
-        xi_0 = 1.0, xi_n = 1.91,
+        H₀ = 67.66,
+        Ωₘ = 0.3096,
+        γ = 2.35,
+        κ = 4.4,
+        z_peak = 2.14,
+        local_merger_rate = 240.0,
+        xi_0 = 1.0,
+        xi_n = 1.91,
     ),
-    minimum_redshift = 0.35, maximum_redshift = 20.0,
+    minimum_redshift = 0.35,
+    maximum_redshift = 20.0,
 )
-const POPULATION = merge(coba(OrderedUniformSourceMassPair(; low = 1.0, high = 2.5)), extrinsic(REDSHIFTS))
-const GENERATOR = IMRPhenomXAS_NRTidalv3(; minimum_frequency = 2.0, reference_frequency = 20.0)
+const POPULATION = merge(
+    coba(OrderedUniformSourceMassPair(; low = 1.0, high = 2.5)),
+    extrinsic(REDSHIFTS),
+)
+const GENERATOR = IMRPhenomXAS_NRTidalv3(;
+    minimum_frequency = 2.0,
+    reference_frequency = 20.0,
+)
 
 function draw()
     return simulate_cbc_background_data(
-        Xoshiro(SEED), ESTIMATOR, POPULATION, GENERATOR;
-        detector_noise = true, outside = :zero,
+        Xoshiro(SEED),
+        ESTIMATOR,
+        POPULATION,
+        GENERATOR;
+        detector_noise = true,
+        outside = :zero,
     )
 end
 
@@ -63,7 +82,8 @@ function main()
     measurements = map(timing -> timing.value, timings)
     identical = all(
         m -> m.segment_counts == first(measurements).segment_counts &&
-            m.cross_correlation_estimator == first(measurements).cross_correlation_estimator,
+            m.cross_correlation_estimator ==
+                first(measurements).cross_correlation_estimator,
         measurements,
     )
     identical || error("timed draws from Xoshiro($SEED) differ")
@@ -71,14 +91,24 @@ function main()
     seconds = middle(timing.time for timing in timings)
     bytes = middle(timing.bytes for timing in timings)
     events = sum(first(measurements).segment_counts)
-    println("Draw seconds: ", join(round.([timing.time for timing in timings]; digits = 2), ", "))
+    println(
+        "Draw seconds: ",
+        join(round.([timing.time for timing in timings]; digits = 2), ", "),
+    )
     println("Median seconds: ", round(seconds; digits = 2))
-    println("Median allocated: ", bytes, " bytes (", round(bytes / 2^30; digits = 2), " GiB)")
+    println(
+        "Median allocated: ",
+        bytes,
+        " bytes (",
+        round(bytes / 2^30; digits = 2),
+        " GiB)",
+    )
     println("Events: ", events)
     println("Bytes per event: ", round(Int, bytes / events))
     println(
         "Extrapolated to $SEGMENTS_PER_YEAR segments: ",
-        round(seconds * SEGMENTS_PER_YEAR / NUM_SEGMENTS; digits = 1), " s",
+        round(seconds * SEGMENTS_PER_YEAR / NUM_SEGMENTS; digits = 1),
+        " s",
     )
     return nothing
 end

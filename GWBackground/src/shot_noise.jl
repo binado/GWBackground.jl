@@ -1,23 +1,23 @@
 """Preparation strategies for catalog shot noise in a Gaussian family from [`distribution`](@ref GWBackground.distribution)."""
 module ShotNoise
 
-    """Ignore catalog shot noise; include detector noise only."""
+"""Ignore catalog shot noise; include detector noise only."""
     struct None end
 
-    """Evaluate the full population-dependent shot covariance at every proposal."""
+"""Evaluate the full population-dependent shot covariance at every proposal."""
     struct Full end
 
-    """
+"""
         Fixed(Λ₀::NamedTuple)
 
     Evaluate and factorize the detector-plus-shot covariance at `Λ₀`.
     The mean continues to vary with the population.
     """
     struct Fixed{P <: NamedTuple}
-        fiducials::P
-    end
+    fiducials::P
+end
 
-    """
+"""
         Projected(Λ₀::NamedTuple; rank = 40)
 
     Project the population-dependent covariance onto the leading `rank` modes of
@@ -25,14 +25,14 @@ module ShotNoise
     `CompactBinaryBackground` and `1 <= rank <= N`.
     """
     struct Projected{P <: NamedTuple}
-        fiducials::P
-        rank::Int
-    end
+    fiducials::P
+    rank::Int
+end
 
-    function Projected(fiducials::NamedTuple; rank = 40)
-        rank isa Integer || throw(ArgumentError("projection rank must be an integer"))
-        return Projected(fiducials, Int(rank))
-    end
+function Projected(fiducials::NamedTuple; rank = 40)
+    rank isa Integer || throw(ArgumentError("projection rank must be an integer"))
+    return Projected(fiducials, Int(rank))
+end
 
 end
 
@@ -59,20 +59,24 @@ end
 _validate_shot_noise(::ShotNoise.None, ::AbstractBackground, ::Any, ::Int) = nothing
 
 function _validate_shot_noise(
-        strategy::Union{ShotNoise.Full, ShotNoise.Fixed, ShotNoise.Projected},
-        background::AbstractBackground, sky, n::Int
-    )
+    strategy::Union{ShotNoise.Full, ShotNoise.Fixed, ShotNoise.Projected},
+    background::AbstractBackground,
+    sky,
+    n::Int,
+)
     sky isa SkySample || throw(ArgumentError("shot noise requires a SkySample via `sky`"))
-    background isa CompactBinaryBackground || throw(
-        ArgumentError(
-            "shot noise requires a background supporting intensity_second_moment (CompactBinaryBackground)"
-        )
-    )
+    background isa CompactBinaryBackground ||
+        throw(ArgumentError(
+            "shot noise requires a background supporting intensity_second_moment (CompactBinaryBackground)",
+        ))
     if strategy isa ShotNoise.Projected
         background.weighting isa _UniformContraction ||
-            throw(ArgumentError("ShotNoise.Projected requires a CompactBinaryBackground with UniformWeights()"))
+            throw(ArgumentError(
+                "ShotNoise.Projected requires a CompactBinaryBackground with UniformWeights()",
+            ))
         r = strategy.rank
-        1 <= r <= n || throw(ArgumentError("projection rank must be between 1 and $n, got $r"))
+        1 <= r <= n ||
+            throw(ArgumentError("projection rank must be between 1 and $n, got $r"))
     end
     return nothing
 end
@@ -90,7 +94,9 @@ function _catalog_covariance!(cov, index, nfreq, duration, overlap, moment)
         other, other_bin = fldmod1(flat_column, nfreq)
         for (row, flat_row) in enumerate(index)
             pair, bin = fldmod1(flat_row, nfreq)
-            cov[row, column] = scale * overlap[pair, bin, other, other_bin] * moment[bin, other_bin]
+            cov[row, column] = scale *
+                overlap[pair, bin, other, other_bin] *
+                moment[bin, other_bin]
         end
     end
     return cov
@@ -136,11 +142,17 @@ function _prepare_shot_noise(strategy::ShotNoise.Projected, prepared, observatio
     gram = _gram(prepared, nothing)
     cosmo, _, ratio, kernel = _kernel_state(background, strategy.fiducials)
     distances = _redshift_distances(cosmo, background.redshift)
-    weights = _second_moment_weights(background, distances.luminosity_distance, kernel, ratio)
+    weights = _second_moment_weights(
+        background,
+        distances.luminosity_distance,
+        kernel,
+        ratio,
+    )
     moment = _second_moment_from_gram(prepared, gram, weights)
     scratch = _catalog_covariance(index, nfreq, duration, overlap, moment)
     scratch .*= whitening .* transpose(whitening)
-    all(isfinite, scratch) || throw(ArgumentError("fiducial whitened shot covariance must be finite"))
+    all(isfinite, scratch) ||
+        throw(ArgumentError("fiducial whitened shot covariance must be finite"))
     modes = eigen!(Symmetric(scratch), (n - r + 1):n)
     basis = reverse(modes.vectors; dims = 2)
 
@@ -148,7 +160,13 @@ function _prepare_shot_noise(strategy::ShotNoise.Projected, prepared, observatio
     applied = similar(basis)
     for node in eachindex(weights)
         fill!(moment, 0)
-        _add_node_second_moment!(moment, prepared, gram, node, INCLINATION_RAW_SECOND_MOMENT)
+        _add_node_second_moment!(
+            moment,
+            prepared,
+            gram,
+            node,
+            INCLINATION_RAW_SECOND_MOMENT,
+        )
         _catalog_covariance!(scratch, index, nfreq, duration, overlap, moment)
         scratch .*= whitening .* transpose(whitening)
         mul!(applied, scratch, basis)
@@ -156,7 +174,11 @@ function _prepare_shot_noise(strategy::ShotNoise.Projected, prepared, observatio
     end
 
     return _ProjectedShotNoise(
-        basis, nodes, _mean_spectrum_nodes(prepared), std, sum(log, variance.diag)
+        basis,
+        nodes,
+        _mean_spectrum_nodes(prepared),
+        std,
+        sum(log, variance.diag),
     )
 end
 
@@ -180,10 +202,19 @@ and does not add work to regular families or likelihood evaluations. `background
 a [`CompactBinaryBackground`](@ref) and `sky` a [`SkySample`](@ref).
 """
 function shot_noise_components(
-        e::CrossCorrelationEstimator, background::CompactBinaryBackground, Λ::NamedTuple;
-        sky, mask = nothing
+    e::CrossCorrelationEstimator,
+    background::CompactBinaryBackground,
+    Λ::NamedTuple;
+    sky,
+    mask = nothing,
+)
+    prepared, observation = _prepare_observation(
+        e,
+        background;
+        mask,
+        shot_noise = ShotNoise.Full(),
+        sky,
     )
-    prepared, observation = _prepare_observation(e, background; mask, shot_noise = ShotNoise.Full(), sky)
     (; index, duration, frequencies, overlap) = observation
     moments = first(_catalog_moments(prepared, Λ, Val(true)))
     rate = moments.total_merger_rate
@@ -191,7 +222,12 @@ function shot_noise_components(
     n = length(index)
     if iszero(rate)
         zeros_like() = Symmetric(zeros(n, n))
-        return (; count = zeros_like(), intensity = zeros_like(), linear = zeros_like(), circular = zeros_like())
+        return (;
+            count = zeros_like(),
+            intensity = zeros_like(),
+            linear = zeros_like(),
+            circular = zeros_like(),
+        )
     end
     nfreq = length(frequencies)
     stokes = stokes_overlap_reduction_functions(e.network, frequencies, sky)

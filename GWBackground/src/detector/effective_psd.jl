@@ -1,7 +1,7 @@
 function _orf_psd_pairwise_weight(
-        orf::AbstractArray{Float64, 3},
-        psds::AbstractMatrix{Float64}
-    )
+    orf::AbstractArray{Float64, 3},
+    psds::AbstractMatrix{Float64},
+)
     # orf[i,j,f], psds[f, i] matches Python stacking on axis=-1
     # Returns g(f) = 0.16 Σ_{a<b} γ_ab² / (S_a S_b), where 0.16 = (2/5)² squares the
     # 2/5 inclination-average prefactor. The network variance is V(f) = 1/g(f) and

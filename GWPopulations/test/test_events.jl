@@ -1,20 +1,29 @@
 using Test
 using GWPopulations
-using Distributions: cdf, logpdf, quantile, Uniform
-using GWDistributions: madau_dickinson_redshift_distribution, gw_luminosity_distance
+using Distributions: Uniform, cdf, logpdf, quantile
+using GWDistributions: gw_luminosity_distance, madau_dickinson_redshift_distribution
 import QuasiMonteCarlo
 using Random: Random, Xoshiro
 using Statistics: mean
 
 const _event_params = (;
-    H₀ = 67.66, Ωₘ = 0.3096, γ = 1.42, κ = 4.62, z_peak = 1.84,
-    local_merger_rate = 240.0, xi_0 = 1.2, xi_n = 2.0,
+    H₀ = 67.66,
+    Ωₘ = 0.3096,
+    γ = 1.42,
+    κ = 4.62,
+    z_peak = 1.84,
+    local_merger_rate = 240.0,
+    xi_0 = 1.2,
+    xi_n = 2.0,
 )
 const _event_redshifts = madau_dickinson_redshift_distribution(;
-    params = _event_params, minimum_redshift = 0.35, maximum_redshift = 10.0
+    params = _event_params,
+    minimum_redshift = 0.35,
+    maximum_redshift = 10.0,
 )
 const _event_population = merge(
-    coba(OrderedUniformSourceMassPair(; low = 1.0, high = 2.5)), extrinsic(_event_redshifts)
+    coba(OrderedUniformSourceMassPair(; low = 1.0, high = 2.5)),
+    extrinsic(_event_redshifts),
 )
 
 @testset "scalar population draws" begin
@@ -71,7 +80,8 @@ end
     sobol_events = with_luminosity_distance(sobol, pop)
     @test keys(sobol_events) == keys(events)
     @test all(name -> sobol_events[name] === sobol[name], keys(sobol))
-    @test sobol_events.luminosity_distance == gw_luminosity_distance.(Ref(z), sobol.redshift)
+    @test sobol_events.luminosity_distance ==
+        gw_luminosity_distance.(Ref(z), sobol.redshift)
 end
 
 @testset "extrinsic event population" begin

@@ -21,7 +21,7 @@ using PDMats: PDMat
 using Random
 using AbstractWaveforms: polarizations, polarizations!
 using FrequencyDomainWaveforms: AbstractWaveformGenerator, FrequencyDomain, approximant
-using GWDetectors: Detector, detector_tensor, antenna_pattern, time_delay_from_geocenter
+using GWDetectors: Detector, antenna_pattern, detector_tensor, time_delay_from_geocenter
 import GWDetectors
 using GWNoise: TabulatedPSD, psd
 using GWDistributions
@@ -156,9 +156,7 @@ export spectral_density,
 
 # Waveforms. The generators live in FrequencyDomainWaveforms; this package stores
 # the face-on intensity and the tidal-parameter hook.
-export intensity,
-    supports_tidal_parameters,
-    waveform_parameters
+export intensity, supports_tidal_parameters, waveform_parameters
 
 # Constants and frequency grids
 export SPEED_OF_LIGHT,

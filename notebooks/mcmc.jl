@@ -48,19 +48,15 @@ begin
         if name == "ForwardDiff"
             return ADTypes.AutoForwardDiff()
         elseif name == "Enzyme"
-            return ADTypes.AutoEnzyme(;
-                mode = Enzyme.set_runtime_activity(Enzyme.Reverse)
-            )
+            return ADTypes.AutoEnzyme(; mode = Enzyme.set_runtime_activity(Enzyme.Reverse))
         else
-            throw(
-                ArgumentError(
-                    "unsupported ad_backend $(repr(name)); supported: \"ForwardDiff\", \"Enzyme\"",
-                )
-            )
+            throw(ArgumentError(
+                "unsupported ad_backend $(repr(name)); supported: \"ForwardDiff\", \"Enzyme\"",
+            ))
         end
     end
 
-    _repo_root = normpath(joinpath(@__DIR__, ".."))
+    _repo_root = normpath(joinpath((@__DIR__), ".."))
 
     network = Network([:S1, :R1, :C1]) # default sensitivities; ET sites use ET_COBA_15km
     sample_only = (:H₀,)
@@ -73,9 +69,10 @@ begin
 
     # Reference catalog: COBA source-frame population, IMRPhenomXAS waveforms.
     num_sources = 2^19 # power of two for Sobol
-    catalog_sampler = QuasiMonteCarlo.SobolSample(;
-        R = QuasiMonteCarlo.OwenScramble(; base = 2, rng = MersenneTwister(seed))
-    )
+    catalog_sampler = QuasiMonteCarlo.SobolSample(; R = QuasiMonteCarlo.OwenScramble(;
+        base = 2,
+        rng = MersenneTwister(seed),
+    ))
     catalog_frequencies = range(5.0, 200.0; step = 0.5)
     source_mass_range = (low = 1.0, high = 2.5) # uniform ordered pair, solar masses
     reference_redshift = 0.05
@@ -89,7 +86,7 @@ begin
         nsamples = 3000,
         nadapts = 3000,
         target_acceptance = 0.9,
-        ad_backend = "ForwardDiff",  # or "Enzyme"
+        ad_backend = "ForwardDiff", # or "Enzyme"
         nchains = 0,
     )
 
@@ -123,7 +120,9 @@ begin
     fiducial_cosmology = FlatLCDM(fiducials.H₀, fiducials.Ωₘ)
     population = coba(OrderedUniformSourceMassPair(; source_mass_range...))
     draws = QuasiMonteCarlo.sample(
-        num_sources, population[(:source_frame_mass, :spin_1z, :spin_2z)], catalog_sampler
+        num_sources,
+        population[(:source_frame_mass, :spin_1z, :spin_2z)],
+        catalog_sampler,
     )
     # `ReferenceIntensityCatalog` wants detector-frame masses at `reference_redshift` and bilby
     # aligned spins. COBA tides and inclination are omitted (no tides; face-on catalog).
@@ -136,30 +135,36 @@ begin
         tilt_2 = ifelse.(draws.spin_2z .>= 0, 0.0, π),
     )
     generator = IMRPhenomXAS(;
-        minimum_frequency = first(catalog_frequencies), reference_frequency = 50.0
+        minimum_frequency = first(catalog_frequencies),
+        reference_frequency = 50.0,
     )
     reference = ReferenceIntensityCatalog(
-        catalog_frequencies, generator, samples;
+        catalog_frequencies,
+        generator,
+        samples;
         proposal_log_prob = zeros(num_sources),
         reference_redshift,
-        cosmology = fiducial_cosmology
+        cosmology = fiducial_cosmology,
     )
     model = CompactBinaryBackground(
         reference;
         num_redshift_nodes = 16,
         merger_rate = (z, Λ) -> Λ.R₀,
         minimum_redshift = reference_redshift,
-        maximum_redshift
+        maximum_redshift,
     )
     estimator = CrossCorrelationEstimator(
-        network, frequencies;
-        num_segments = 1, segment_duration = year_to_second(observation_time)
+        network,
+        frequencies;
+        num_segments = 1,
+        segment_duration = year_to_second(observation_time),
     )
     family = distribution(estimator, model; shot_noise = ShotNoise.None())
     signal = expected_cross_correlation(family, fiducials)
     eff_psd = effective_psd(network, frequencies)
     @info "reference catalog built" n_frequency_bins = length(frequencies) n_sources = size(
-        reference.intensity, 2
+        reference.intensity,
+        2,
     )
 
     mkpath(output_dir)
@@ -184,12 +189,7 @@ function plot_fiducial_omega_gw(model, fiducials, frequencies, eff_psd, observat
     Sh0 = spectral_density(model, frequencies, fiducials)
     f = frequencies
     df = frequency_bin_width(f)
-    snr = spectral_snr(
-        Sh0,
-        eff_psd,
-        observation_time,
-        df
-    )
+    snr = spectral_snr(Sh0, eff_psd, observation_time, df)
 
     Ωgw_plot = Ωgw(Sh0, f, fiducials.H₀)
     mask = Ωgw_plot .> 0.0
@@ -202,7 +202,7 @@ function plot_fiducial_omega_gw(model, fiducials, frequencies, eff_psd, observat
         ylabel = L"$\Omega_{\mathrm{GW}}(f)$",
         xscale = log10,
         yscale = log10,
-        limits = (nothing, nothing, 1.0e-15, nothing)
+        limits = (nothing, nothing, 1.0e-15, nothing),
     )
     if !isempty(Ωgw_pos)
         label = @sprintf "SNR = %.1f" snr
@@ -244,7 +244,7 @@ begin
         sampler.nadapts,
         sampler.target_acceptance;
         metricT = AdvancedHMC.DenseEuclideanMetric,
-        adtype = adtype
+        adtype = adtype,
     )
     chain = if DEBUG
         @info "MCMC skipped for debugging"
@@ -259,7 +259,7 @@ begin
             progress = true,
             save_state = false,
             chain_type = VNChain,
-            initial_params = initial_params
+            initial_params = initial_params,
         )
         @info "NUTS finished" chain_size = size(sampled_chain)
         sampled_chain
@@ -337,12 +337,13 @@ begin
         likelihood,
         spectral_density,
         Ωgw
-    using GWPopulations: coba, OrderedUniformSourceMassPair
+    using GWPopulations: OrderedUniformSourceMassPair, coba
     using GWDistributions: year_to_second
     using Distributions: Uniform
     using InferenceObjects: InferenceObjects
     # `to_netcdf` lives in InferenceObjects' NCDatasets extension, which only
     # activates when NCDatasets is loaded.
+    # fatou-ignore unused-import: side-effect import that activates the extension
     using NCDatasets: NCDatasets
     using Turing
     using AdvancedHMC
@@ -352,11 +353,11 @@ begin
     using Random
     using Logging
     using FlexiChains
-    using FlexiChains: VNChain, Parameter, @varname
+    using FlexiChains: VNChain
     using PairPlots
     using CairoMakie
     using LaTeXStrings
-    using Dates: now, format
+    using Dates: format, now
     using Printf
     using LinearAlgebra: BLAS
     BLAS.set_num_threads(1)

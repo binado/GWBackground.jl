@@ -24,28 +24,44 @@ struct CrossCorrelationMeasurement{B <: Tuple}
     cross_correlation_estimator::Matrix{Float64}
     segment_counts::Vector{Int}
     function CrossCorrelationMeasurement(
-            bands::Tuple,
-            pairs::Vector{Tuple{Symbol, Symbol}},
-            cross_correlation_estimator::Matrix{Float64},
-            segment_counts::Vector{Int}
-        )
+        bands::Tuple,
+        pairs::Vector{Tuple{Symbol, Symbol}},
+        cross_correlation_estimator::Matrix{Float64},
+        segment_counts::Vector{Int},
+    )
         checked = _normalize_bands(bands)
         allunique(pairs) || throw(ArgumentError("detector pairs must be unique"))
         all(pair -> pair[1] < pair[2], pairs) ||
-            throw(ArgumentError("detector pairs must name two distinct detectors in sorted order"))
+            throw(ArgumentError(
+                "detector pairs must name two distinct detectors in sorted order",
+            ))
         size(cross_correlation_estimator, 1) == length(pairs) ||
-            throw(DimensionMismatch("cross_correlation_estimator must have one row per detector pair"))
+            throw(DimensionMismatch(
+                "cross_correlation_estimator must have one row per detector pair",
+            ))
         size(cross_correlation_estimator, 2) == sum(length, checked) ||
-            throw(DimensionMismatch("cross_correlation_estimator must have one column per frequency center"))
-        return new{typeof(checked)}(checked, pairs, cross_correlation_estimator, segment_counts)
+            throw(DimensionMismatch(
+                "cross_correlation_estimator must have one column per frequency center",
+            ))
+        return new{typeof(checked)}(
+            checked,
+            pairs,
+            cross_correlation_estimator,
+            segment_counts,
+        )
     end
 end
 
 function CrossCorrelationMeasurement(
-        e::CrossCorrelationEstimator, X::AbstractMatrix{<:Real}, counts::AbstractVector{<:Integer}
-    )
+    e::CrossCorrelationEstimator,
+    X::AbstractMatrix{<:Real},
+    counts::AbstractVector{<:Integer},
+)
     return CrossCorrelationMeasurement(
-        e.bands, detector_pairs(e.network), Matrix{Float64}(X), Vector{Int}(counts)
+        e.bands,
+        detector_pairs(e.network),
+        Matrix{Float64}(X),
+        Vector{Int}(counts),
     )
 end
 
@@ -74,25 +90,28 @@ function select_network(m::CrossCorrelationMeasurement, network::Network)
         row
     end
     return CrossCorrelationMeasurement(
-        m.bands, targets, m.cross_correlation_estimator[rows, :], copy(m.segment_counts)
+        m.bands,
+        targets,
+        m.cross_correlation_estimator[rows, :],
+        copy(m.segment_counts),
     )
 end
 
 function _event_sky(source::NamedTuple)
     for key in (:right_ascension, :declination, :polarization_angle)
-        haskey(source, key) || throw(
-            ArgumentError(
+        haskey(source, key) ||
+            throw(ArgumentError(
                 "source is missing the `$key` column; sky position and polarization angle " *
-                    "are required (a default would silently collapse the sky distribution)"
-            )
-        )
+                    "are required (a default would silently collapse the sky distribution)",
+            ))
     end
     return (source.right_ascension, source.declination, source.polarization_angle)
 end
 
 function _projection_pairs(network::Network)
     pairs = detector_pairs(network)
-    isempty(pairs) && throw(ArgumentError("background projection needs at least two detectors"))
+    isempty(pairs) &&
+        throw(ArgumentError("background projection needs at least two detectors"))
     index = Dict(name => i for (i, name) in enumerate(network.names))
     return [(index[a], index[b]) for (a, b) in pairs]
 end
@@ -107,7 +126,11 @@ function _project_polarizations!(strain, polarizations, source, network, frequen
     right_ascension, declination, polarization_angle = _event_sky(source)
     for (d, detector) in enumerate(network.detectors)
         plus, cross = antenna_pattern(
-            right_ascension, declination, polarization_angle, 0.0, detector
+            right_ascension,
+            declination,
+            polarization_angle,
+            0.0,
+            detector,
         )
         delay = time_delay_from_geocenter(right_ascension, declination, 0.0, detector)
         @inbounds for f in eachindex(frequencies)
@@ -128,13 +151,17 @@ function _add_pair_power!(power, strain, pairs)
 end
 
 function _projection_frequencies(frequencies::AbstractRange{<:Real})
-    return range(Float64(first(frequencies)); step = Float64(step(frequencies)), length = length(frequencies))
+    return range(
+        Float64(first(frequencies));
+        step = Float64(step(frequencies)),
+        length = length(frequencies),
+    )
 end
 
 function _detector_noise_amplitudes(network, frequencies, segment_duration, outside)
     return [
         sqrt(segment_duration * psd(f, curve; outside) / 4)
-            for f in frequencies, curve in network.psds
+        for f in frequencies, curve in network.psds
     ]
 end
 
@@ -161,8 +188,11 @@ function _validate_projection(e::CrossCorrelationEstimator, outside::Symbol)
     outside in (:error, :zero) || throw(ArgumentError("outside must be :error or :zero"))
     for band in e.bands
         modes = _band_modes(e, band)
-        modes >= 1 - 1.0e-8 && isapprox(modes, round(modes); atol = 1.0e-8, rtol = 1.0e-8) ||
-            throw(ArgumentError("each bin must contain a positive whole number of segment Fourier modes"))
+        modes >= 1 - 1.0e-8 &&
+            isapprox(modes, round(modes); atol = 1.0e-8, rtol = 1.0e-8) ||
+            throw(ArgumentError(
+                "each bin must contain a positive whole number of segment Fourier modes",
+            ))
     end
     return nothing
 end
@@ -181,10 +211,16 @@ _segment_count(segment::NamedTuple) = length(_segment_rows(segment))
 
 # Per-band projection grid, coherent weight `r` and optional detector noise amplitudes.
 # Evaluating the amplitudes here checks PSD coverage before any worker starts.
-function _projection_band(e::CrossCorrelationEstimator, band, detector_noise::Bool, outside::Symbol)
+function _projection_band(
+    e::CrossCorrelationEstimator,
+    band,
+    detector_noise::Bool,
+    outside::Symbol,
+)
     grid = _projection_frequencies(band)
     amplitudes = detector_noise ?
-        _detector_noise_amplitudes(e.network, grid, e.segment_duration, outside) : nothing
+        _detector_noise_amplitudes(e.network, grid, e.segment_duration, outside) :
+        nothing
     return (; grid, ratio = inv(sqrt(round(_band_modes(e, band)))), amplitudes)
 end
 
@@ -216,9 +252,21 @@ function _project_segment!(buffers, bands, segment, noise_rng, pairs, generator,
     for row in _segment_rows(segment)
         source = map(Base.Fix2(getindex, row), segment)
         for (band, buffer) in zip(bands, buffers)
-            _project_event!(buffer.event_strain, buffer.polarizations, source, generator, network, band.grid)
+            _project_event!(
+                buffer.event_strain,
+                buffer.polarizations,
+                source,
+                generator,
+                network,
+                band.grid,
+            )
             _add_pair_power!(buffer.incoherent, buffer.event_strain, pairs)
-            _add_arrival_strain!(buffer.segment_strain, buffer.event_strain, band.grid, source.arrival_time)
+            _add_arrival_strain!(
+                buffer.segment_strain,
+                buffer.event_strain,
+                band.grid,
+                source.arrival_time,
+            )
         end
     end
     for (band, buffer) in zip(bands, buffers)
@@ -234,7 +282,15 @@ end
 function _project_chunk(segments, indices, seeds, bands, pairs, generator, network)
     buffers = _projection_buffers.(bands, length(network), length(pairs))
     for s in indices
-        _project_segment!(buffers, bands, segments[s], _segment_rng(seeds, s), pairs, generator, network)
+        _project_segment!(
+            buffers,
+            bands,
+            segments[s],
+            _segment_rng(seeds, s),
+            pairs,
+            generator,
+            network,
+        )
     end
     return collect(Tuple{Matrix{Float64}, Matrix{Float64}}, _pair_powers.(buffers))
 end
@@ -282,43 +338,66 @@ for an invalid `outside` or bins that do not hold a positive whole number of seg
 Fourier modes. Worker failures propagate.
 """
 function project_background(
-        rng::AbstractRNG,
-        e::CrossCorrelationEstimator,
-        segments::AbstractVector{<:NamedTuple},
-        generator::AbstractWaveformGenerator{FrequencyDomain};
-        detector_noise::Bool = false,
-        outside::Symbol = :error
-    )
-    length(segments) == e.num_segments || throw(
-        DimensionMismatch("expected $(e.num_segments) segments, got $(length(segments))")
-    )
+    rng::AbstractRNG,
+    e::CrossCorrelationEstimator,
+    segments::AbstractVector{<:NamedTuple},
+    generator::AbstractWaveformGenerator{FrequencyDomain};
+    detector_noise::Bool = false,
+    outside::Symbol = :error,
+)
+    length(segments) == e.num_segments ||
+        throw(DimensionMismatch(
+            "expected $(e.num_segments) segments, got $(length(segments))",
+        ))
     counts = map(_segment_count, segments)
     _validate_projection(e, outside)
     network = e.network
     pairs = _projection_pairs(network)
     bands = _projection_band.(Ref(e), e.bands, detector_noise, outside)
-    seeds = detector_noise ? UInt64[rand(rng, UInt64) for _ in eachindex(segments)] : nothing
+    seeds = detector_noise ?
+        UInt64[rand(rng, UInt64) for _ in eachindex(segments)] :
+        nothing
 
     num_chunks = min(length(segments), Threads.nthreads())
-    chunks = collect(Iterators.partition(eachindex(segments), cld(length(segments), num_chunks)))
-    partials = Vector{Vector{Tuple{Matrix{Float64}, Matrix{Float64}}}}(undef, length(chunks))
+    chunks = collect(Iterators.partition(
+        eachindex(segments),
+        cld(length(segments), num_chunks),
+    ))
+    partials = Vector{Vector{Tuple{Matrix{Float64}, Matrix{Float64}}}}(
+        undef,
+        length(chunks),
+    )
     Threads.@threads for c in eachindex(chunks)
-        partials[c] = _project_chunk(segments, chunks[c], seeds, bands, pairs, generator, network)
+        partials[c] = _project_chunk(
+            segments,
+            chunks[c],
+            seeds,
+            bands,
+            pairs,
+            generator,
+            network,
+        )
     end
 
     total = first(partials)
     for partial in Iterators.drop(partials, 1)
-        for ((incoherent, coherent), (chunk_incoherent, chunk_coherent)) in zip(total, partial)
+        for ((incoherent, coherent), (chunk_incoherent, chunk_coherent)) in zip(
+                total,
+                partial,
+            )
             incoherent .+= chunk_incoherent
             coherent .+= chunk_coherent
         end
     end
     duration = e.num_segments * e.segment_duration
     spectrum = reduce(
-        hcat, [
-            _PAIR_RESPONSE_SCALE .* permutedims(@. (1 - band.ratio) * incoherent + band.ratio * coherent) ./
-                duration for (band, (incoherent, coherent)) in zip(bands, total)
-        ]
+        hcat,
+        [
+            _PAIR_RESPONSE_SCALE .*
+                permutedims(@. (1 - band.ratio) * incoherent + band.ratio * coherent) ./
+                duration
+            for (band, (incoherent, coherent)) in zip(bands, total)
+        ],
     )
     return CrossCorrelationMeasurement(e, spectrum, counts)
 end
@@ -341,13 +420,16 @@ struct _Simulation{E, I, S}
     settings::S
 end
 
-function _validate_fixed(e::CrossCorrelationEstimator, i::FixedSpectrumInjection, expected_count::Real)
+function _validate_fixed(
+    e::CrossCorrelationEstimator,
+    i::FixedSpectrumInjection,
+    expected_count::Real,
+)
     length(i.spectrum) == length(frequencies(e)) ||
         throw(DimensionMismatch("strain spectral density must match the frequency grid"))
     expected_count >= 0 || throw(ArgumentError("expected_count must be nonnegative"))
     return nothing
 end
-
 
 """
     simulation(estimator, injection::FixedSpectrumInjection; detector_noise=false, expected_count=1.0)
@@ -375,9 +457,11 @@ With `detector_noise` set, each entry gains independent normal noise with the
 PSD coverage.
 """
 function simulation(
-        e::CrossCorrelationEstimator, i::FixedSpectrumInjection;
-        detector_noise::Bool = false, expected_count::Real = 1.0
-    )
+    e::CrossCorrelationEstimator,
+    i::FixedSpectrumInjection;
+    detector_noise::Bool = false,
+    expected_count::Real = 1.0,
+)
     _validate_fixed(e, i, expected_count)
     return _Simulation(e, i, detector_noise, (; expected_count))
 end
@@ -414,26 +498,36 @@ Throws an `ArgumentError` for a nonpositive or nonfinite duration, a nonfinite o
 rate, or a fractional or zero number of segments.
 """
 function draw_num_events_per_segment(
-        rng::AbstractRNG, observation_time::Real, observer_rate_hz::Real,
-        segment_duration::Real,
-    )::Vector{Int}
+    rng::AbstractRNG,
+    observation_time::Real,
+    observer_rate_hz::Real,
+    segment_duration::Real,
+)::Vector{Int}
     isfinite(observation_time) && observation_time > 0 ||
-        throw(ArgumentError("observation_time must be positive and finite, got $observation_time"))
+        throw(ArgumentError(
+            "observation_time must be positive and finite, got $observation_time",
+        ))
     isfinite(segment_duration) && segment_duration > 0 ||
-        throw(ArgumentError("segment_duration must be positive and finite, got $segment_duration"))
+        throw(ArgumentError(
+            "segment_duration must be positive and finite, got $segment_duration",
+        ))
     isfinite(observer_rate_hz) && observer_rate_hz >= 0 ||
-        throw(ArgumentError("observer_rate_hz must be nonnegative and finite, got $observer_rate_hz"))
+        throw(ArgumentError(
+            "observer_rate_hz must be nonnegative and finite, got $observer_rate_hz",
+        ))
     ratio = year_to_second(observation_time) / segment_duration
     isfinite(ratio) ||
-        throw(ArgumentError("observation_time / segment_duration must be finite, got $ratio"))
+        throw(ArgumentError(
+            "observation_time / segment_duration must be finite, got $ratio",
+        ))
     num_segments = round(ratio)
-    isapprox(ratio, num_segments; atol = 8eps(Float64(ratio)), rtol = 0) || throw(
-        ArgumentError(
+    isapprox(ratio, num_segments; atol = 8eps(Float64(ratio)), rtol = 0) ||
+        throw(ArgumentError(
             "observation_time must be a whole number of segments; got $ratio segments of " *
-                "$segment_duration s"
-        )
-    )
-    num_segments >= 1 || throw(ArgumentError("observation_time must contain at least one segment"))
+                "$segment_duration s",
+        ))
+    num_segments >= 1 ||
+        throw(ArgumentError("observation_time must contain at least one segment"))
     return rand(rng, Poisson(observer_rate_hz * segment_duration), Int(num_segments))
 end
 
@@ -449,20 +543,23 @@ Throws an `ArgumentError` for a negative count and a `DimensionMismatch` when th
 have different lengths or the counts do not sum to the number of rows.
 """
 function split_events_into_segments(
-        events::NamedTuple, counts::AbstractVector{<:Integer},
-    )::Vector{<:NamedTuple}
+    events::NamedTuple,
+    counts::AbstractVector{<:Integer},
+)::Vector{<:NamedTuple}
     all(>=(0), counts) || throw(ArgumentError("event counts must be nonnegative"))
     columns = values(events)
     num_rows = isempty(columns) ? 0 : length(first(columns))
     all(column -> length(column) == num_rows, columns) ||
         throw(DimensionMismatch("all event columns must have the same length"))
     total = sum(Int, counts; init = 0)
-    total == num_rows || throw(
-        DimensionMismatch("event counts sum to $total but the event columns have $num_rows rows")
-    )
+    total == num_rows ||
+        throw(DimensionMismatch(
+            "event counts sum to $total but the event columns have $num_rows rows",
+        ))
     stops = cumsum(Int.(counts))
     return [
-        _segment_view(events, stop - Int(count) + 1, stop) for (count, stop) in zip(counts, stops)
+        _segment_view(events, stop - Int(count) + 1, stop)
+        for (count, stop) in zip(counts, stops)
     ]
 end
 

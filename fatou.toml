@@ -1,0 +1,7 @@
+# Fatou resolves names across `include` chains only from entry points. Each package
+# module file is the root of its include tree, so list them here.
+[project]
+extend-entry-points = [
+  "GWBackground/src/GWBackground.jl",
+  "GWPopulations/src/GWPopulations.jl",
+]

@@ -9,7 +9,11 @@
 # estimator matrices.
 
 using FrequencyDomainWaveforms: TaylorF2
-using GWBackground: CrossCorrelationEstimator, Network, project_background, split_events_into_segments
+using GWBackground:
+    CrossCorrelationEstimator,
+    Network,
+    project_background,
+    split_events_into_segments
 using JLD2: JLD2
 using Random: Xoshiro
 
@@ -17,13 +21,19 @@ input, output = ARGS
 fixture = JLD2.load(input)
 counts = fixture["counts"]
 estimator = CrossCorrelationEstimator(
-    Network(fixture["detectors"]), fixture["frequencies"];
-    num_segments = length(counts), segment_duration = fixture["segment_duration"],
+    Network(fixture["detectors"]),
+    fixture["frequencies"];
+    num_segments = length(counts),
+    segment_duration = fixture["segment_duration"],
 )
 segments = split_events_into_segments(fixture["events"], counts)
 quiet = project_background(Xoshiro(fixture["seed"]), estimator, segments, TaylorF2())
 noisy = project_background(
-    Xoshiro(fixture["seed"]), estimator, segments, TaylorF2(); detector_noise = true,
+    Xoshiro(fixture["seed"]),
+    estimator,
+    segments,
+    TaylorF2();
+    detector_noise = true,
 )
 JLD2.jldsave(
     output;

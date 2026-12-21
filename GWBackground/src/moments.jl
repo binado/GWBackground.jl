@@ -13,7 +13,11 @@ abstract type AbstractBackground end
 Mean strain spectrum, raw intensity second moment per unit time and observer-frame
 merger rate in Hz. Unavailable or unrequested quantities are `nothing`.
 """
-struct BackgroundMoments{S <: AbstractVector, M <: Union{Nothing, AbstractMatrix}, R <: Union{Nothing, Real}}
+struct BackgroundMoments{
+    S <: AbstractVector,
+    M <: Union{Nothing, AbstractMatrix},
+    R <: Union{Nothing, Real},
+}
     spectral_density::S
     intensity_second_moment::M
     total_merger_rate::R
@@ -26,13 +30,14 @@ _cosmology_map(C::Type{<:AbstractCosmology}) = Base.Fix1(cosmology, C)
 _cosmology_map(f) = f
 
 # The assertion rejects a callable that does not return a cosmology.
-_cosmology(bg::AbstractBackground, Λ::NamedTuple) =
-    bg.cosmology(Λ)::AbstractCosmology
+_cosmology(bg::AbstractBackground, Λ::NamedTuple) = bg.cosmology(Λ)::AbstractCosmology
 
 # `merger_rate(z, Λ)` on every redshift node of a background. The rate is a scalar per node;
 # the assertion rejects a vector-valued callable here rather than as a broadcasting error later.
-_merger_rate(bg::AbstractBackground, Λ::NamedTuple) =
-    map(z -> bg.merger_rate(z, Λ)::Real, bg.redshift)
+_merger_rate(bg::AbstractBackground, Λ::NamedTuple) = map(
+    z -> bg.merger_rate(z, Λ)::Real,
+    bg.redshift,
+)
 
 """
     spectral_density(background, frequencies, Λ)
@@ -42,8 +47,10 @@ Mean one-sided strain spectral density in Hz⁻¹ on `frequencies` at hyperparam
 The two-argument form returns a reusable callable `Λ -> ...` (binding any grid-dependent
 preparation for built-in backgrounds).
 """
-spectral_density(bg::AbstractBackground, frequencies::AbstractVector{<:Real}) =
-    Λ -> spectral_density(bg, frequencies, Λ)
+spectral_density(
+    bg::AbstractBackground,
+    frequencies::AbstractVector{<:Real},
+) = Λ -> spectral_density(bg, frequencies, Λ)
 
 struct _PreparedBackground{B <: AbstractBackground}
     background::B
@@ -51,11 +58,16 @@ struct _PreparedBackground{B <: AbstractBackground}
 end
 
 _prepare_background(
-    bg::AbstractBackground, frequencies::AbstractVector{<:Real}; need_gram = Val(false)
+    bg::AbstractBackground,
+    frequencies::AbstractVector{<:Real};
+    need_gram = Val(false),
 ) = _PreparedBackground(bg, Float64.(collect(frequencies)))
 
-spectral_density(prepared::_PreparedBackground, Λ::NamedTuple) =
-    spectral_density(prepared.background, prepared.frequencies, Λ)
+spectral_density(prepared::_PreparedBackground, Λ::NamedTuple) = spectral_density(
+    prepared.background,
+    prepared.frequencies,
+    Λ,
+)
 
 """
     background_moments(background, frequencies, Λ)
@@ -66,11 +78,14 @@ fields. A spectrum-only model supplies just the mean spectral density. The two-a
 form returns a reusable callable `Λ -> ...`.
 """
 background_moments(
-    bg::AbstractBackground, frequencies::AbstractVector{<:Real}, Λ::NamedTuple
-) =
-    BackgroundMoments(spectral_density(bg, frequencies, Λ), nothing, nothing)
-background_moments(bg::AbstractBackground, frequencies::AbstractVector{<:Real}) =
-    Λ -> background_moments(bg, frequencies, Λ)
+    bg::AbstractBackground,
+    frequencies::AbstractVector{<:Real},
+    Λ::NamedTuple,
+) = BackgroundMoments(spectral_density(bg, frequencies, Λ), nothing, nothing)
+background_moments(
+    bg::AbstractBackground,
+    frequencies::AbstractVector{<:Real},
+) = Λ -> background_moments(bg, frequencies, Λ)
 
 """
     intensity_second_moment(background, frequencies, Λ)
@@ -79,8 +94,10 @@ background_moments(bg::AbstractBackground, frequencies::AbstractVector{<:Real}) 
 Intensity second moment on `frequencies`, per unit time. The two-argument form returns a
 reusable callable `Λ -> ...`.
 """
-intensity_second_moment(bg::AbstractBackground, frequencies::AbstractVector{<:Real}) =
-    Λ -> intensity_second_moment(bg, frequencies, Λ)
+intensity_second_moment(
+    bg::AbstractBackground,
+    frequencies::AbstractVector{<:Real},
+) = Λ -> intensity_second_moment(bg, frequencies, Λ)
 
 """
     total_merger_rate(background, Λ)
@@ -89,8 +106,7 @@ intensity_second_moment(bg::AbstractBackground, frequencies::AbstractVector{<:Re
 Observer-frame merger rate in events per second. The one-argument form returns a reusable
 callable `Λ -> ...`.
 """
-total_merger_rate(bg::AbstractBackground) =
-    Λ -> total_merger_rate(bg, Λ)
+total_merger_rate(bg::AbstractBackground) = Λ -> total_merger_rate(bg, Λ)
 
 """
     importance_relative_ess(background, Λ)
@@ -99,5 +115,4 @@ total_merger_rate(bg::AbstractBackground) =
 Importance-weight effective sample size as a fraction of the catalog. The one-argument
 form returns a reusable callable `Λ -> ...`.
 """
-importance_relative_ess(bg::AbstractBackground) =
-    Λ -> importance_relative_ess(bg, Λ)
+importance_relative_ess(bg::AbstractBackground) = Λ -> importance_relative_ess(bg, Λ)

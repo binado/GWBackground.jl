@@ -18,16 +18,17 @@ struct SkySample
     declination::Vector{Float64}
     weight::Vector{Float64}
     function SkySample(
-            right_ascension::AbstractVector{<:Real},
-            declination::AbstractVector{<:Real},
-            weight::AbstractVector{<:Real}
-        )
+        right_ascension::AbstractVector{<:Real},
+        declination::AbstractVector{<:Real},
+        weight::AbstractVector{<:Real},
+    )
         length(right_ascension) == length(declination) == length(weight) ||
-            throw(DimensionMismatch("sky coordinates and weights must have the same length"))
+            throw(DimensionMismatch(
+                "sky coordinates and weights must have the same length",
+            ))
         weights = Float64.(weight)
         all(>=(0), weights) || throw(ArgumentError("sky weights must be non-negative"))
-        abs(sum(weights) - 1) < 1.0e-8 ||
-            throw(ArgumentError("sky weights must sum to 1"))
+        abs(sum(weights) - 1) < 1.0e-8 || throw(ArgumentError("sky weights must sum to 1"))
         return new(Float64.(right_ascension), Float64.(declination), weights)
     end
 end
@@ -84,25 +85,28 @@ function _pair_contractions(first::Detector, second::Detector)
     direction = distance == 0 ? zero(separation) : separation / distance
     contract = sum(left .* right)
     left_arm = ntuple(
-        i -> left[i, 1] * direction[1] + left[i, 2] * direction[2] +
+        i -> left[i, 1] * direction[1] +
+            left[i, 2] * direction[2] +
             left[i, 3] * direction[3],
-        3
+        3,
     )
     right_arm = ntuple(
-        i -> right[i, 1] * direction[1] + right[i, 2] * direction[2] +
+        i -> right[i, 1] * direction[1] +
+            right[i, 2] * direction[2] +
             right[i, 3] * direction[3],
-        3
+        3,
     )
-    mixed = left_arm[1] * right_arm[1] + left_arm[2] * right_arm[2] +
+    mixed = left_arm[1] * right_arm[1] +
+        left_arm[2] * right_arm[2] +
         left_arm[3] * right_arm[3]
     quartic = (
-        direction[1] * left_arm[1] + direction[2] * left_arm[2] +
-            direction[3] * left_arm[3]
+        direction[1] * left_arm[1] + direction[2] * left_arm[2] + direction[3] * left_arm[3]
     ) *
         (
-        direction[1] * right_arm[1] + direction[2] * right_arm[2] +
-            direction[3] * right_arm[3]
-    )
+            direction[1] * right_arm[1] +
+                direction[2] * right_arm[2] +
+                direction[3] * right_arm[3]
+        )
     return contract, mixed, quartic, distance
 end
 
@@ -114,10 +118,10 @@ elevation and arm tilt enter through `detector_tensor` and the vertex position. 
 value is the Allen–Romano closed form, so it does not depend on a sky grid.
 """
 function isotropic_overlap_reduction_function(
-        first::Detector,
-        second::Detector,
-        frequencies::AbstractVector{<:Real}
-    )
+    first::Detector,
+    second::Detector,
+    frequencies::AbstractVector{<:Real},
+)
     contract, mixed, quartic, distance = _pair_contractions(first, second)
     out = Vector{Float64}(undef, length(frequencies))
     for (i, frequency) in enumerate(frequencies)
@@ -134,11 +138,11 @@ The closed form above is the production value; pass a sky sample only to
 compare a chosen quadrature.
 """
 function isotropic_overlap_reduction_function(
-        first::Detector,
-        second::Detector,
-        frequencies::AbstractVector{<:Real},
-        sky::SkySample
-    )
+    first::Detector,
+    second::Detector,
+    frequencies::AbstractVector{<:Real},
+    sky::SkySample,
+)
     plus_1, cross_1, delay_1 = _sky_antenna(first, sky)
     plus_2, cross_2, delay_2 = _sky_antenna(second, sky)
     geometric = @. plus_1 * plus_2 + cross_1 * cross_2
@@ -157,14 +161,22 @@ end
 
 # Unit-Stokes cross power carries a factor of 1/2, which cancels the factor
 # of four multiplying the product of two responses in the generalized ORF.
-_stokes_pattern(::Val{:I}, plus_a, cross_a, plus_b, cross_b) =
-    (plus_a * plus_b + cross_a * cross_b, cos)
-_stokes_pattern(::Val{:Q}, plus_a, cross_a, plus_b, cross_b) =
-    (plus_a * plus_b - cross_a * cross_b, cos)
-_stokes_pattern(::Val{:U}, plus_a, cross_a, plus_b, cross_b) =
-    (plus_a * cross_b + cross_a * plus_b, cos)
-_stokes_pattern(::Val{:V}, plus_a, cross_a, plus_b, cross_b) =
-    (cross_a * plus_b - plus_a * cross_b, sin)
+_stokes_pattern(::Val{:I}, plus_a, cross_a, plus_b, cross_b) = (
+    plus_a * plus_b + cross_a * cross_b,
+    cos,
+)
+_stokes_pattern(::Val{:Q}, plus_a, cross_a, plus_b, cross_b) = (
+    plus_a * plus_b - cross_a * cross_b,
+    cos,
+)
+_stokes_pattern(::Val{:U}, plus_a, cross_a, plus_b, cross_b) = (
+    plus_a * cross_b + cross_a * plus_b,
+    cos,
+)
+_stokes_pattern(::Val{:V}, plus_a, cross_a, plus_b, cross_b) = (
+    cross_a * plus_b - plus_a * cross_b,
+    sin,
+)
 
 function _stokes_overlap(antenna, pairs, frequencies, sqrt_weight, stokes)
     npair, nfreq = length(pairs), length(frequencies)
@@ -179,12 +191,17 @@ function _stokes_overlap(antenna, pairs, frequencies, sqrt_weight, stokes)
             plus_b, cross_b, delay_b = antenna[second]
             @inbounds for (column, k) in enumerate(directions)
                 pattern, phase = _stokes_pattern(
-                    stokes, plus_a[k], cross_a[k], plus_b[k], cross_b[k]
+                    stokes,
+                    plus_a[k],
+                    cross_a[k],
+                    plus_b[k],
+                    cross_b[k],
                 )
                 amplitude = sqrt_weight[k] * pattern
                 delay = 2π * (delay_a[k] - delay_b[k])
                 for (bin, frequency) in enumerate(frequencies)
-                    batch[pair + (bin - 1) * npair, column] = amplitude * phase(delay * frequency)
+                    batch[pair + (bin - 1) * npair, column] = amplitude *
+                        phase(delay * frequency)
                 end
             end
         end
@@ -196,7 +213,8 @@ end
 
 function _stokes_overlaps(network, frequencies, sky, components)
     antenna = Dict(
-        name => _sky_antenna(network[name].detector, sky) for name in network.names
+        name => _sky_antenna(network[name].detector, sky)
+        for name in network.names
     )
     pairs = detector_pairs(network)
     sqrt_weight = sqrt.(sky.weight)
@@ -216,17 +234,24 @@ of the relative arrival phase. The other three responses contain its cosine.
 Multiply by `NORMALIZED_ORF_SCALE^2` for pair spectra with mean `γ_ab S_h`.
 """
 function stokes_overlap_reduction_functions(
-        network::Network, frequencies::AbstractVector{<:Real}, sky::SkySample
-    )
+    network::Network,
+    frequencies::AbstractVector{<:Real},
+    sky::SkySample,
+)
     return _stokes_overlaps(
-        network, frequencies, sky, (; II = Val(:I), QQ = Val(:Q), UU = Val(:U), VV = Val(:V))
+        network,
+        frequencies,
+        sky,
+        (; II = Val(:I), QQ = Val(:Q), UU = Val(:U), VV = Val(:V)),
     )
 end
 
 """Intensity component `II` of [`stokes_overlap_reduction_functions`](@ref)."""
 function generalized_overlap_reduction_function(
-        network::Network, frequencies::AbstractVector{<:Real}, sky::SkySample
-    )
+    network::Network,
+    frequencies::AbstractVector{<:Real},
+    sky::SkySample,
+)
     return only(_stokes_overlaps(network, frequencies, sky, (Val(:I),)))
 end
 
@@ -236,10 +261,10 @@ end
 Normalized isotropic ORF of one detector pair, including elevation and tilt.
 """
 function overlap_reduction_function(
-        detector_1::Detector,
-        detector_2::Detector,
-        frequencies::AbstractVector{<:Real}
-    )
+    detector_1::Detector,
+    detector_2::Detector,
+    frequencies::AbstractVector{<:Real},
+)
     return isotropic_overlap_reduction_function(detector_1, detector_2, frequencies)
 end
 
@@ -249,9 +274,9 @@ end
 `Γ[i, j, f]` with shape `(n_detector, n_detector, nfreq)`.
 """
 function pairwise_overlap_reduction_function(
-        detectors::AbstractVector{<:Detector},
-        frequencies::AbstractVector{<:Real}
-    )
+    detectors::AbstractVector{<:Detector},
+    frequencies::AbstractVector{<:Real},
+)
     det_list = collect(detectors)
     n = length(det_list)
     nfreq = length(frequencies)

@@ -3,8 +3,16 @@ using ForwardDiff
 using GWPopulations
 using Distributions:
     ContinuousMultivariateDistribution,
-    cdf, insupport, logpdf, MvLogNormal, MvNormal, MvNormalCanon, Normal,
-    product_distribution, quantile, Uniform
+    MvLogNormal,
+    MvNormal,
+    MvNormalCanon,
+    Normal,
+    Uniform,
+    cdf,
+    insupport,
+    logpdf,
+    product_distribution,
+    quantile
 using LinearAlgebra: I
 import QuasiMonteCarlo
 using Random
@@ -42,13 +50,19 @@ using Statistics: cov, mean, var
     @test cdf(cosine, 4.0) == 1.0
 end
 
-SOBOL(seed) = QuasiMonteCarlo.SobolSample(;
-    R = QuasiMonteCarlo.OwenScramble(; base = 2, rng = MersenneTwister(seed))
-)
+SOBOL(seed) = QuasiMonteCarlo.SobolSample(; R = QuasiMonteCarlo.OwenScramble(;
+    base = 2,
+    rng = MersenneTwister(seed),
+))
 
 const COBA_COLUMNS = (
-    :source_frame_mass_1, :source_frame_mass_2, :spin_1z, :spin_2z,
-    :lambda_1, :lambda_2, :inclination,
+    :source_frame_mass_1,
+    :source_frame_mass_2,
+    :spin_1z,
+    :spin_2z,
+    :lambda_1,
+    :lambda_2,
+    :inclination,
 )
 
 @testset "population construction" begin
@@ -87,11 +101,15 @@ end
     masses = logpdf(pop[(:source_frame_mass,)], samples)
     @test all(isfinite, full)
     @test all(full .< masses)
-    @test full ≈ [
-        logpdf(pop[:source_frame_mass], [s.source_frame_mass_1, s.source_frame_mass_2]) +
-            sum(logpdf(pop[k], s[k]) for k in COBA_COLUMNS[3:end])
+    @test full ≈
+        [
+            logpdf(
+                pop[:source_frame_mass],
+                [s.source_frame_mass_1, s.source_frame_mass_2],
+            ) +
+                sum(logpdf(pop[k], s[k]) for k in COBA_COLUMNS[3:end])
             for s in (map(c -> c[i], samples) for i in 1:8)
-    ]
+        ]
     outside = merge(samples, (source_frame_mass_2 = fill(10.0, 8),))
     @test all(logpdf(pop, outside) .== -Inf)
 
@@ -107,13 +125,16 @@ end
     samples = rand(MersenneTwister(3), pop, 6)
     @test_throws ArgumentError logpdf(pop, Base.structdiff(samples, (; spin_2z = nothing)))
     @test_throws ArgumentError logpdf(
-        pop, Base.structdiff(samples, (; source_frame_mass_2 = nothing))
+        pop,
+        Base.structdiff(samples, (; source_frame_mass_2 = nothing)),
     )
     @test_throws DimensionMismatch logpdf(
-        pop, merge(samples, (; spin_1z = samples.spin_1z[1:3]))
+        pop,
+        merge(samples, (; spin_1z = samples.spin_1z[1:3])),
     )
     @test_throws DimensionMismatch logpdf(
-        pop, merge(samples, (; source_frame_mass_2 = samples.source_frame_mass_2[1:3]))
+        pop,
+        merge(samples, (; source_frame_mass_2 = samples.source_frame_mass_2[1:3])),
     )
     # Columns outside the population may be absent or ragged.
     spin = pop[(:spin_1z,)]
@@ -144,8 +165,10 @@ end
     @test mean(cos.(draws.inclination)) ≈ 0.0 atol = 5.0e-3
     @test mean(abs2, cos.(draws.inclination)) ≈ 1 / 3 atol = 5.0e-3
 
-    @test QuasiMonteCarlo.sample(16, pop, SOBOL(7)) == QuasiMonteCarlo.sample(16, pop, SOBOL(7))
-    @test QuasiMonteCarlo.sample(16, pop, SOBOL(7)) != QuasiMonteCarlo.sample(16, pop, SOBOL(8))
+    @test QuasiMonteCarlo.sample(16, pop, SOBOL(7)) ==
+        QuasiMonteCarlo.sample(16, pop, SOBOL(7))
+    @test QuasiMonteCarlo.sample(16, pop, SOBOL(7)) !=
+        QuasiMonteCarlo.sample(16, pop, SOBOL(8))
 
     # Ordered Gaussian mass pair moments: E[max/min] = μ ± σ/√π, Var = σ²(1 - 1/π).
     μ, σ = 1.4, 0.1
@@ -163,7 +186,11 @@ end
     @test all(isfinite, edge) && all(edge[1, :] .>= edge[2, :])
 
     # RandomSample takes any positive n.
-    rdraws = QuasiMonteCarlo.sample(10, pop, QuasiMonteCarlo.RandomSample(MersenneTwister(11)))
+    rdraws = QuasiMonteCarlo.sample(
+        10,
+        pop,
+        QuasiMonteCarlo.RandomSample(MersenneTwister(11)),
+    )
     @test keys(rdraws) == COBA_COLUMNS
     @test length(rdraws.source_frame_mass_1) == 10
     @test all(isfinite, logpdf(pop, rdraws))
@@ -171,28 +198,47 @@ end
     # A subpopulation keeps the full population's leading Sobol coordinates.
     full = QuasiMonteCarlo.sample(16, pop, QuasiMonteCarlo.SobolSample())
     sub = QuasiMonteCarlo.sample(
-        16, pop[(:spin_2z, :source_frame_mass, :spin_1z)], QuasiMonteCarlo.SobolSample()
+        16,
+        pop[(:spin_2z, :source_frame_mass, :spin_1z)],
+        QuasiMonteCarlo.SobolSample(),
     )
     @test keys(sub) == (:source_frame_mass_1, :source_frame_mass_2, :spin_1z, :spin_2z)
     @test all(sub[k] == full[k] for k in keys(sub))
 
     @test_throws ArgumentError QuasiMonteCarlo.sample(0, pop, QuasiMonteCarlo.SobolSample())
-    @test_throws ArgumentError QuasiMonteCarlo.sample(-4, pop, QuasiMonteCarlo.SobolSample())
-    @test_throws ArgumentError QuasiMonteCarlo.sample(10, pop, QuasiMonteCarlo.SobolSample())
-    @test_throws ArgumentError QuasiMonteCarlo.sample(0, pop, QuasiMonteCarlo.RandomSample(MersenneTwister(1)))
+    @test_throws ArgumentError QuasiMonteCarlo.sample(
+        -4,
+        pop,
+        QuasiMonteCarlo.SobolSample(),
+    )
+    @test_throws ArgumentError QuasiMonteCarlo.sample(
+        10,
+        pop,
+        QuasiMonteCarlo.SobolSample(),
+    )
+    @test_throws ArgumentError QuasiMonteCarlo.sample(
+        0,
+        pop,
+        QuasiMonteCarlo.RandomSample(MersenneTwister(1)),
+    )
 end
 
 struct _SumPair <: ContinuousMultivariateDistribution end
 Base.length(::_SumPair) = 2
-GWPopulations.unit_transform(::_SumPair, U::AbstractMatrix{<:Real}) =
-    [U[1, :]'; (U[1, :] .+ U[2, :])']
+GWPopulations.unit_transform(::_SumPair, U::AbstractMatrix{<:Real}) = [
+    U[1, :]'
+    (U[1, :] .+ U[2, :])'
+]
 
 struct _UnsupportedJoint <: ContinuousMultivariateDistribution end
 Base.length(::_UnsupportedJoint) = 2
 
 struct _BadShapeJoint <: ContinuousMultivariateDistribution end
 Base.length(::_BadShapeJoint) = 2
-GWPopulations.unit_transform(::_BadShapeJoint, U::AbstractMatrix{<:Real}) = zeros(1, size(U, 2))
+GWPopulations.unit_transform(::_BadShapeJoint, U::AbstractMatrix{<:Real}) = zeros(
+    1,
+    size(U, 2),
+)
 
 @testset "joint laws and the unit_transform hook" begin
     joint(d) = Population(; xy = d, z = Uniform(0.0, 2.0))
@@ -236,6 +282,14 @@ GWPopulations.unit_transform(::_BadShapeJoint, U::AbstractMatrix{<:Real}) = zero
     @test all(custom.xy_1 .<= custom.xy_2 .<= custom.xy_1 .+ 1.0)
     @test mean(custom.xy_2) ≈ 1.0 atol = 5.0e-3
 
-    @test_throws MethodError QuasiMonteCarlo.sample(8, joint(_UnsupportedJoint()), QuasiMonteCarlo.SobolSample())
-    @test_throws DimensionMismatch QuasiMonteCarlo.sample(8, joint(_BadShapeJoint()), QuasiMonteCarlo.SobolSample())
+    @test_throws MethodError QuasiMonteCarlo.sample(
+        8,
+        joint(_UnsupportedJoint()),
+        QuasiMonteCarlo.SobolSample(),
+    )
+    @test_throws DimensionMismatch QuasiMonteCarlo.sample(
+        8,
+        joint(_BadShapeJoint()),
+        QuasiMonteCarlo.SobolSample(),
+    )
 end

@@ -4,9 +4,9 @@ using ForwardDiff: ForwardDiff
 using GWBackground: GWBackground
 
 function GWBackground._contract_intensity(
-        A::AbstractMatrix{<:Real},
-        weights::AbstractVector{<:ForwardDiff.Dual{Tag, V, N}}
-    ) where {Tag, V, N}
+    A::AbstractMatrix{<:Real},
+    weights::AbstractVector{<:ForwardDiff.Dual{Tag, V, N}},
+) where {Tag, V, N}
     nfreq, nsamples = size(A)
     length(weights) == nsamples ||
         throw(DimensionMismatch("weight length must match intensity sample dimension"))

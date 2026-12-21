@@ -23,7 +23,12 @@ const MAKIE_CSS_PX_PER_INCH = 96
 const MAKIE_DEFAULT_PT_PER_UNIT = 0.75
 
 function default_figures_dir()
-    return joinpath(@__DIR__, "..", "..", get(ENV, "GWBackground_FIGURES_DIR", "output-test-figures"))
+    return joinpath(
+        (@__DIR__),
+        "..",
+        "..",
+        get(ENV, "GWBackground_FIGURES_DIR", "output-test-figures"),
+    )
 end
 
 function _makie_save_kwargs(dpi::Int)
@@ -36,11 +41,11 @@ function _save_plot_object!(obj, path::AbstractString; dpi::Int)
 end
 
 function save_figure(
-        fig,
-        name::AbstractString;
-        output_dir::Union{Nothing, AbstractString} = default_figures_dir(),
-        dpi::Int = FIGURE_DPI
-    )
+    fig,
+    name::AbstractString;
+    output_dir::Union{Nothing, AbstractString} = default_figures_dir(),
+    dpi::Int = FIGURE_DPI,
+)
     output_dir === nothing && return fig
     mkpath(output_dir)
     stem = joinpath(output_dir, name)
@@ -75,7 +80,7 @@ const PARAM_LABELS = Dict{Symbol, LaTeXString}(
     :Ξₙ => L"n",
     :γ => L"\gamma",
     :κ => L"\kappa",
-    :zpeak => L"z_{\mathrm{peak}}"
+    :zpeak => L"z_{\mathrm{peak}}",
 )
 
 param_label(sym::Symbol) = get(PARAM_LABELS, sym, LaTeXString(string(sym)))
@@ -102,11 +107,11 @@ end
 richtext_to_latex(x) = string(x)
 
 function margin_quantile_latex_formatter(low, mid, high)
-    return latexstring(
-        richtext_to_latex(
-            PairPlots.margin_confidence_default_formatter(low, mid, high),
-        )
-    )
+    return latexstring(richtext_to_latex(PairPlots.margin_confidence_default_formatter(
+        low,
+        mid,
+        high,
+    )))
 end
 
 function Makie.rich(prev, title::LaTeXString; kwargs...)
@@ -183,11 +188,9 @@ function load_chain(path::AbstractString)
     elseif haskey(data, "snapshot")
         return data["snapshot"]
     else
-        throw(
-            ArgumentError(
-                "JLD2 file contains neither 'chain' nor 'snapshot' key: $(repr(path))",
-            )
-        )
+        throw(ArgumentError(
+            "JLD2 file contains neither 'chain' nor 'snapshot' key: $(repr(path))",
+        ))
     end
 end
 

@@ -18,14 +18,14 @@ With ``a = b`` equal to a strain spectral density ``S_h``, ``\\langle S_h, S_h \
 matched-filter **SNR²**; see [`spectral_snr_squared`](@ref).
 """
 function inner_product(
-        a::AbstractVector{<:Real},
-        b::AbstractVector{<:Real},
-        effective_psd::AbstractVector{<:Real},
-        observation_time::Real,
-        df::Real
-    )
+    a::AbstractVector{<:Real},
+    b::AbstractVector{<:Real},
+    effective_psd::AbstractVector{<:Real},
+    observation_time::Real,
+    df::Real,
+)
     prefactor = 2 * year_to_second(observation_time) * df
-    return prefactor * sum(a .* b ./ effective_psd .^ 2)
+    return prefactor * sum(a .* b ./ effective_psd.^2)
 end
 
 """
@@ -47,13 +47,17 @@ per-bin scale matches this `σ` path when `df` is the same width used there, e.g
 Implemented as [`inner_product`](@ref) with `a = b = spectral_density`.
 """
 function spectral_snr_squared(
-        spectral_density::AbstractVector{<:Real},
-        effective_psd::AbstractVector{<:Real},
-        observation_time::Real,
-        df::Real
-    )
+    spectral_density::AbstractVector{<:Real},
+    effective_psd::AbstractVector{<:Real},
+    observation_time::Real,
+    df::Real,
+)
     return inner_product(
-        spectral_density, spectral_density, effective_psd, observation_time, df
+        spectral_density,
+        spectral_density,
+        effective_psd,
+        observation_time,
+        df,
     )
 end
 
@@ -64,19 +68,12 @@ end
 [`spectral_snr_squared`](@ref).
 """
 function spectral_snr(
-        spectral_density::AbstractVector{<:Real},
-        effective_psd::AbstractVector{<:Real},
-        observation_time::Real,
-        df::Real
-    )
-    return sqrt(
-        spectral_snr_squared(
-            spectral_density,
-            effective_psd,
-            observation_time,
-            df
-        )
-    )
+    spectral_density::AbstractVector{<:Real},
+    effective_psd::AbstractVector{<:Real},
+    observation_time::Real,
+    df::Real,
+)
+    return sqrt(spectral_snr_squared(spectral_density, effective_psd, observation_time, df))
 end
 
 """
@@ -88,11 +85,11 @@ vector from [`bin_widths`](@ref). `observation_time` is in years. Summing this o
 uniform grid reproduces [`spectral_snr_squared`](@ref).
 """
 function per_bin_snr_squared(
-        spectral_density::AbstractArray{<:Real},
-        noise::AbstractArray{<:Real},
-        observation_time::Real,
-        Δf
-    )
+    spectral_density::AbstractArray{<:Real},
+    noise::AbstractArray{<:Real},
+    observation_time::Real,
+    Δf,
+)
     T = year_to_second(observation_time)
     return @. 2 * T * Δf * spectral_density^2 / noise^2
 end
