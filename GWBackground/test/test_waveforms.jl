@@ -37,6 +37,9 @@ end
         far = intensity(_FREQUENCIES, (_source(; distance = 200.0),), generator)
         positive = near[:, 1] .> 0
         @test far[positive, 1] ≈ near[positive, 1] ./ 4 rtol = 1.0e-8
+        sources = [_source(; distance = 100.0), _source(; distance = 200.0)]
+        @test reinterpret(UInt64, intensity(_FREQUENCIES, sources, generator)) ==
+            reinterpret(UInt64, hcat(near, far))
         @test_throws ArgumentError intensity(
             _FREQUENCIES,
             (_source(; lambda_1 = 400.0),),
@@ -146,6 +149,41 @@ end
     @test catalog.intensity ≈ intensity(_FREQUENCIES, (source,), generator)
     @test catalog.intrinsic == samples
     @test catalog.proposal_log_prob == proposal_log_prob
+end
+
+@testset "reference catalog intensities are bitwise identical when threaded" begin
+    generator = IMRPhenomXAS_NRTidalv3()
+    frequencies = range(20.0; step = 20.0, length = 120)
+    samples = (;
+        source_frame_mass_1 = [1.6 + 0.001 * i for i in 1:32],
+        source_frame_mass_2 = fill(1.2, 32),
+        lambda_1 = fill(250.0, 32),
+        lambda_2 = [400.0 + i for i in 1:32],
+    )
+    options = (;
+        proposal_log_prob = zeros(32),
+        reference_redshift = 0.2,
+        cosmology = FlatLCDM(67.66, 0.3),
+    )
+    serial = ReferenceIntensityCatalog(
+        frequencies,
+        generator,
+        samples;
+        options...,
+        threaded = false,
+    )
+    threaded = ReferenceIntensityCatalog(frequencies, generator, samples; options...)
+    @test any(>(0), serial.intensity)
+    @test serial.intensity[:, 1] != serial.intensity[:, end]
+    @test reinterpret(UInt64, threaded.intensity) == reinterpret(UInt64, serial.intensity)
+
+    # Length-known non-vector iterables still use the serial path and keep column order.
+    sources = [_source(; distance = 150.0 + i) for i in 1:8]
+    iterable = (source for source in sources)
+    @test intensity(_FREQUENCIES, iterable, IMRPhenomXAS(); threaded = true) ==
+        intensity(_FREQUENCIES, sources, IMRPhenomXAS(); threaded = false)
+    @test size(intensity(_FREQUENCIES, empty(sources), IMRPhenomXAS())) ==
+        (length(_FREQUENCIES), 0)
 end
 
 struct _TimeDomainGenerator <: AbstractWaveformGenerator{TimeDomain} end

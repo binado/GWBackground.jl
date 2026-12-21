@@ -120,6 +120,7 @@ detector-frame masses. If `samples` supplies `detector_frame_mass_1/2` or `mass_
 instead, those masses must already be in the detector frame at `reference_redshift`.
 Waveforms are generated with `theta_jn = 0` at the gravitational-wave luminosity
 distance `Ξ(z) d_L(z)`. The catalog stores the original sample columns.
+The `threaded` keyword is passed to `intensity`.
 """
 function ReferenceIntensityCatalog(
     frequencies::AbstractRange{<:Real},
@@ -130,6 +131,7 @@ function ReferenceIntensityCatalog(
     cosmology::AbstractCosmology,
     Ξ₀::Real = 1.0,
     Ξₙ::Real = 0.0,
+    threaded::Bool = _threaded_intensity_default(generator),
 )
     isempty(samples) && throw(ArgumentError("samples must contain at least one column"))
     nsource = length(first(samples))
@@ -150,7 +152,7 @@ function ReferenceIntensityCatalog(
     end
     return ReferenceIntensityCatalog(;
         frequencies = Float64.(collect(frequencies)),
-        intensity = intensity(frequencies, sources, generator),
+        intensity = intensity(frequencies, sources, generator; threaded),
         intrinsic = samples,
         proposal_log_prob,
         reference_redshift,

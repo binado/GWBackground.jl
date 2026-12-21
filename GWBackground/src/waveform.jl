@@ -1,4 +1,4 @@
-using FrequencyDomainWaveforms: IMRPhenomXAS_NRTidalv3
+using FrequencyDomainWaveforms: IMRPhenomD, IMRPhenomXAS, IMRPhenomXAS_NRTidalv3, TaylorF2
 
 """
     supports_tidal_parameters(generator) -> Bool
@@ -64,33 +64,60 @@ function waveform_parameters(source::NamedTuple, generator::AbstractWaveformGene
     return params
 end
 
+# These native aligned-spin generators create their waveform state per call.
+_threaded_intensity_default(::AbstractWaveformGenerator) = false
+_threaded_intensity_default(
+    ::Union{TaylorF2, IMRPhenomD, IMRPhenomXAS, IMRPhenomXAS_NRTidalv3},
+) = true
+
+function _write_intensity_column!(out, j, frequencies, source, generator)
+    strain = polarizations(frequencies, waveform_parameters(source, generator), generator)
+    @inbounds for i in axes(out, 1)
+        out[i, j] = abs2(strain[i, 1]) + abs2(strain[i, 2])
+    end
+    return nothing
+end
+
 """
-    intensity(frequencies, sources, generator) -> Matrix{Float64}
+    intensity(frequencies, sources, generator; threaded) -> Matrix{Float64}
 
 Stokes intensity `I = |h₊|² + |hₓ|²` for each source,
 shape `(nfreq, nsource)`. `frequencies` is a
 uniform `AbstractRange`. One `polarizations` evaluation per source.
+
+With multiple Julia threads, vectors of sources are evaluated in parallel by
+default for the native aligned-spin generators. Other generators default to
+serial evaluation; pass `threaded = true` only if their `polarizations`
+calls can safely share the generator across tasks. Use `threaded = false`
+to force serial evaluation. Non-vector iterables always run serially.
 """
 function intensity(
     frequencies::AbstractRange{<:Real},
     sources,
-    generator::AbstractWaveformGenerator{FrequencyDomain},
+    generator::AbstractWaveformGenerator{FrequencyDomain};
+    threaded::Bool = _threaded_intensity_default(generator),
 )
     freq_range = range(
         Float64(first(frequencies));
         step = Float64(step(frequencies)),
         length = length(frequencies),
     )
-    nfreq = length(freq_range)
-    out = Matrix{Float64}(undef, nfreq, length(sources))
-    for (j, source) in enumerate(sources)
-        strain = polarizations(
-            freq_range,
-            waveform_parameters(source, generator),
-            generator,
-        )
-        @inbounds for i in 1:nfreq
-            out[i, j] = abs2(strain[i, 1]) + abs2(strain[i, 2])
+    nsource = length(sources)
+    out = Matrix{Float64}(undef, length(freq_range), nsource)
+    if threaded && sources isa AbstractVector && Threads.nthreads() > 1 && nsource > 1
+        start = firstindex(sources)
+        Threads.@threads :dynamic for j in 1:nsource
+            _write_intensity_column!(
+                out,
+                j,
+                freq_range,
+                sources[start + (j - 1)],
+                generator,
+            )
+        end
+    else
+        for (j, source) in enumerate(sources)
+            _write_intensity_column!(out, j, freq_range, source, generator)
         end
     end
     return out
