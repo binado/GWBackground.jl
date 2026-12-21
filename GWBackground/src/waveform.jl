@@ -64,8 +64,8 @@ function waveform_parameters(source::NamedTuple, generator::AbstractWaveformGene
     return params
 end
 
-function _write_intensity_column!(out, j, frequencies, source, generator)
-    strain = polarizations(frequencies, waveform_parameters(source, generator), generator)
+function _write_intensity_column!(out, j, frequencies, params, generator)
+    strain = polarizations(frequencies, params, generator)
     @inbounds for i in axes(out, 1)
         out[i, j] = abs2(strain[i, 1]) + abs2(strain[i, 2])
     end
@@ -73,40 +73,31 @@ function _write_intensity_column!(out, j, frequencies, source, generator)
 end
 
 """
-    intensity(frequencies, sources, generator; threaded) -> Matrix{Float64}
+    intensity(frequencies, sources, generator) -> Matrix{Float64}
 
 Stokes intensity `I = |h₊|² + |hₓ|²` for each source,
 shape `(nfreq, nsource)`. `frequencies` is a
 uniform `AbstractRange`. One `polarizations` evaluation per source.
 
-With multiple Julia threads, vectors of sources are evaluated in parallel by
-default. Pass `threaded = false` to force serial evaluation, for example if
-a generator cannot be shared across tasks. Non-vector iterables always run
-serially.
+Sources are evaluated in parallel across Julia threads, so `generator` must be safe to
+share across tasks. Source parameters are validated serially before any waveform is
+evaluated, so invalid sources raise their own error type. Errors raised inside
+`polarizations` reach the caller wrapped in a `TaskFailedException`.
 """
 function intensity(
     frequencies::AbstractRange{<:Real},
     sources,
-    generator::AbstractWaveformGenerator{FrequencyDomain};
-    threaded::Bool = true,
+    generator::AbstractWaveformGenerator{FrequencyDomain},
 )
     freq_range = range(
         Float64(first(frequencies));
         step = Float64(step(frequencies)),
         length = length(frequencies),
     )
-    nsource = length(sources)
-    out = Matrix{Float64}(undef, length(freq_range), nsource)
-    if threaded && sources isa AbstractVector && Threads.nthreads() > 1 && nsource > 1
-        start = firstindex(sources)
-        Threads.@threads :dynamic for i in eachindex(sources)
-            j = i - start + 1
-            _write_intensity_column!(out, j, freq_range, sources[i], generator)
-        end
-    else
-        for (j, source) in enumerate(sources)
-            _write_intensity_column!(out, j, freq_range, source, generator)
-        end
+    params = [waveform_parameters(source, generator) for source in sources]
+    out = Matrix{Float64}(undef, length(freq_range), length(params))
+    Threads.@threads :dynamic for j in eachindex(params)
+        _write_intensity_column!(out, j, freq_range, params[j], generator)
     end
     return out
 end
