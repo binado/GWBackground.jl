@@ -64,12 +64,25 @@ function waveform_parameters(source::NamedTuple, generator::AbstractWaveformGene
     return params
 end
 
+function _write_intensity_column!(out, j, frequencies, params, generator)
+    strain = polarizations(frequencies, params, generator)
+    @inbounds for i in axes(out, 1)
+        out[i, j] = abs2(strain[i, 1]) + abs2(strain[i, 2])
+    end
+    return nothing
+end
+
 """
     intensity(frequencies, sources, generator) -> Matrix{Float64}
 
 Stokes intensity `I = |h₊|² + |hₓ|²` for each source,
 shape `(nfreq, nsource)`. `frequencies` is a
 uniform `AbstractRange`. One `polarizations` evaluation per source.
+
+Sources are evaluated in parallel across Julia threads, so `generator` must be safe to
+share across tasks. Source parameters are validated serially before any waveform is
+evaluated, so invalid sources raise their own error type. Errors raised inside
+`polarizations` reach the caller wrapped in a `TaskFailedException`.
 """
 function intensity(
     frequencies::AbstractRange{<:Real},
@@ -81,17 +94,10 @@ function intensity(
         step = Float64(step(frequencies)),
         length = length(frequencies),
     )
-    nfreq = length(freq_range)
-    out = Matrix{Float64}(undef, nfreq, length(sources))
-    for (j, source) in enumerate(sources)
-        strain = polarizations(
-            freq_range,
-            waveform_parameters(source, generator),
-            generator,
-        )
-        @inbounds for i in 1:nfreq
-            out[i, j] = abs2(strain[i, 1]) + abs2(strain[i, 2])
-        end
+    params = [waveform_parameters(source, generator) for source in sources]
+    out = Matrix{Float64}(undef, length(freq_range), length(params))
+    Threads.@threads :dynamic for j in eachindex(params)
+        _write_intensity_column!(out, j, freq_range, params[j], generator)
     end
     return out
 end
