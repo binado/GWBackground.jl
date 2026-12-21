@@ -3,3 +3,6 @@
 
 # Mass format: switch from JuliaFormatter to Runic and reformat all Julia sources
 2d8bdd5acf8cd2aff5ec2f1463d447db414ed51a
+
+# Mass format: switch from Runic to Fatou and reformat all Julia sources
+26007d4981caf486be93a359138da2129193a8b8
