@@ -99,14 +99,9 @@ function intensity(
     out = Matrix{Float64}(undef, length(freq_range), nsource)
     if threaded && sources isa AbstractVector && Threads.nthreads() > 1 && nsource > 1
         start = firstindex(sources)
-        Threads.@threads :dynamic for j in 1:nsource
-            _write_intensity_column!(
-                out,
-                j,
-                freq_range,
-                sources[start + (j - 1)],
-                generator,
-            )
+        Threads.@threads :dynamic for i in eachindex(sources)
+            j = i - start + 1
+            _write_intensity_column!(out, j, freq_range, sources[i], generator)
         end
     else
         for (j, source) in enumerate(sources)
