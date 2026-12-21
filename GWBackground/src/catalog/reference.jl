@@ -131,7 +131,7 @@ function ReferenceIntensityCatalog(
     cosmology::AbstractCosmology,
     Ξ₀::Real = 1.0,
     Ξₙ::Real = 0.0,
-    threaded::Bool = _threaded_intensity_default(generator),
+    threaded::Bool = true,
 )
     isempty(samples) && throw(ArgumentError("samples must contain at least one column"))
     nsource = length(first(samples))

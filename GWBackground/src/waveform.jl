@@ -1,4 +1,4 @@
-using FrequencyDomainWaveforms: IMRPhenomD, IMRPhenomXAS, IMRPhenomXAS_NRTidalv3, TaylorF2
+using FrequencyDomainWaveforms: IMRPhenomXAS_NRTidalv3
 
 """
     supports_tidal_parameters(generator) -> Bool
@@ -64,12 +64,6 @@ function waveform_parameters(source::NamedTuple, generator::AbstractWaveformGene
     return params
 end
 
-# These native aligned-spin generators create their waveform state per call.
-_threaded_intensity_default(::AbstractWaveformGenerator) = false
-_threaded_intensity_default(
-    ::Union{TaylorF2, IMRPhenomD, IMRPhenomXAS, IMRPhenomXAS_NRTidalv3},
-) = true
-
 function _write_intensity_column!(out, j, frequencies, source, generator)
     strain = polarizations(frequencies, waveform_parameters(source, generator), generator)
     @inbounds for i in axes(out, 1)
@@ -86,16 +80,15 @@ shape `(nfreq, nsource)`. `frequencies` is a
 uniform `AbstractRange`. One `polarizations` evaluation per source.
 
 With multiple Julia threads, vectors of sources are evaluated in parallel by
-default for the native aligned-spin generators. Other generators default to
-serial evaluation; pass `threaded = true` only if their `polarizations`
-calls can safely share the generator across tasks. Use `threaded = false`
-to force serial evaluation. Non-vector iterables always run serially.
+default. Pass `threaded = false` to force serial evaluation, for example if
+a generator cannot be shared across tasks. Non-vector iterables always run
+serially.
 """
 function intensity(
     frequencies::AbstractRange{<:Real},
     sources,
     generator::AbstractWaveformGenerator{FrequencyDomain};
-    threaded::Bool = _threaded_intensity_default(generator),
+    threaded::Bool = true,
 )
     freq_range = range(
         Float64(first(frequencies));
