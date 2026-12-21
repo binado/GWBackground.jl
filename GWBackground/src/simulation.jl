@@ -232,7 +232,7 @@ end
 # `(incoherent, coherent)` entry per band. Scratch arrays are owned by the chunk and reused
 # for every segment in it.
 function _project_chunk(segments, indices, seeds, bands, pairs, generator, network)
-    buffers = map(band -> _projection_buffers(band, length(network), length(pairs)), bands)
+    buffers = _projection_buffers.(bands, length(network), length(pairs))
     for s in indices
         _project_segment!(buffers, bands, segments[s], _segment_rng(seeds, s), pairs, generator, network)
     end
