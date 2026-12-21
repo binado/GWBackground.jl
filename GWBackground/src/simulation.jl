@@ -273,10 +273,10 @@ passed to `psd` at frequencies a PSD table does not cover: `:error` throws a `Do
 before any projection and `:zero` leaves that detector noiseless there.
 
 Segments are split into at most `Threads.nthreads()` contiguous chunks that run with
-`Threads.@threads :static`. Each chunk allocates its scratch buffers and accumulators once
-and reuses them for every segment in the chunk, so peak memory is bounded by the thread
-count rather than the number of segments. Chunk sums are folded in chunk order, so events
-and noise are independent of the thread count and only summation roundoff differs.
+`Threads.@threads`. Each chunk allocates its scratch buffers and accumulators once and
+reuses them for every segment in the chunk, so peak memory is bounded by the thread count
+rather than the number of segments. Chunk sums are folded in chunk order, so events and
+noise are independent of the thread count and only summation roundoff differs.
 
 Throws a `DimensionMismatch` when the number of segments differs from
 `estimator.num_segments` or a segment's columns differ in length, and an `ArgumentError`
@@ -304,7 +304,7 @@ function project_background(
     num_chunks = min(length(segments), Threads.nthreads())
     chunks = collect(Iterators.partition(eachindex(segments), cld(length(segments), num_chunks)))
     partials = Vector{Vector{Tuple{Matrix{Float64}, Matrix{Float64}}}}(undef, length(chunks))
-    Threads.@threads :static for c in eachindex(chunks)
+    Threads.@threads for c in eachindex(chunks)
         partials[c] = _project_chunk(segments, chunks[c], seeds, bands, pairs, generator, network)
     end
 

@@ -679,6 +679,25 @@ end
     end
 end
 
+@testset "projection supports nested threaded callers" begin
+    estimator = _fixture_estimator(; num_segments = 8)
+    counts, events = _fixture_draw(Xoshiro(37), estimator)
+    segments = split_events_into_segments(events, counts)
+    expected = project_background(
+        Xoshiro(38), estimator, segments, TaylorF2(); detector_noise = true,
+    )
+    outputs = Vector{CrossCorrelationMeasurement}(undef, 2)
+    Threads.@threads for i in eachindex(outputs)
+        outputs[i] = project_background(
+            Xoshiro(38), estimator, segments, TaylorF2(); detector_noise = true,
+        )
+    end
+    for output in outputs
+        @test output.segment_counts == counts
+        @test output.cross_correlation_estimator ≈ expected.cross_correlation_estimator rtol = 1.0e-12
+    end
+end
+
 @testset "projection allocation does not grow with the number of segments" begin
     network = Network([:H1, :L1, :V1])
     grid = range(30.0; step = 10.0, length = 1024)
