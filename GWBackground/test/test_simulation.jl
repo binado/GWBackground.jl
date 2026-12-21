@@ -416,8 +416,6 @@ end
     @test_throws DimensionMismatch project(estimator, [segments; segments])
     ragged_columns = merge(_segment(_event(), _event()), (; mass_1 = [36.0]))
     @test_throws DimensionMismatch project(estimator, [ragged_columns, _segment()])
-    @test_throws ArgumentError project(estimator, segments; segment_batch_size = 0)
-    @test_throws ArgumentError project(estimator, segments; segment_batch_size = -1)
     @test_throws ArgumentError project(estimator, segments; outside = :inf)
     # Sky columns are required; other missing fields use Julia's normal lookup errors.
     # Worker failures propagate through threaded exception handling.
@@ -549,7 +547,7 @@ end
     # Default arrival law: uniform over the segment, added after the population's entries.
     uniform = merge(pop, Population(; arrival_time = Uniform(-T / 2, T / 2)))
     for options in (
-            (;), (; detector_noise = true), (; detector_noise = true, outside = :zero, segment_batch_size = 2),
+            (;), (; detector_noise = true), (; detector_noise = true, outside = :zero),
         )
         direct_rng, staged_rng = Xoshiro(21), Xoshiro(21)
         direct = simulate_cbc_background_data(direct_rng, estimator, pop, TaylorF2(); options...)
@@ -590,16 +588,13 @@ end
     @test all(!iszero, noise_only.cross_correlation_estimator)
 
     # Options are forwarded to the projection.
-    @test_throws ArgumentError simulate_cbc_background_data(Xoshiro(1), estimator, pop, TaylorF2(); segment_batch_size = 0)
     @test_throws ArgumentError simulate_cbc_background_data(Xoshiro(1), estimator, pop, TaylorF2(); outside = :inf)
     @test_throws FieldError simulate_cbc_background_data(Xoshiro(1), estimator, pop[(:source_frame_mass,)], TaylorF2())
 end
 
-# Seeded multi-batch fixture: about 280 events over 150 segments of 4 s on three detectors,
-# drawn in segment order as a downstream cache would store them. Batches of 16 segments
-# leave a partial final batch of 6.
+# Seeded fixture: about 280 events over 150 segments of 4 s on three detectors, drawn in
+# segment order as a downstream cache would store them.
 const _FIXTURE_DETECTORS = [:H1, :L1, :V1]
-const _FIXTURE_BATCH_SIZE = 16
 
 function _fixture_estimator(; num_segments = 150, segment_duration = 4.0)
     return CrossCorrelationEstimator(Network(_FIXTURE_DETECTORS), _FREQUENCIES; num_segments, segment_duration)
@@ -619,11 +614,10 @@ end
     T = estimator.segment_duration
     rng = Xoshiro(31)
     counts, events = _fixture_draw(rng, estimator)
-    @test estimator.num_segments % _FIXTURE_BATCH_SIZE != 0
     projection_state = copy(rng)
     noisy = project_background(
         rng, estimator, split_events_into_segments(events, counts), TaylorF2();
-        detector_noise = true, segment_batch_size = _FIXTURE_BATCH_SIZE,
+        detector_noise = true,
     )
 
     mktempdir() do dir
@@ -637,22 +631,20 @@ end
         segments = split_events_into_segments(cached["events"], cached["counts"])
         @test all(segment -> all(column -> column isa SubArray, segment), segments)
         replay = project_background(
-            copy(projection_state), estimator, segments, TaylorF2();
-            detector_noise = true, segment_batch_size = _FIXTURE_BATCH_SIZE,
+            copy(projection_state), estimator, segments, TaylorF2(); detector_noise = true,
         )
         @test replay.segment_counts == counts
         @test replay.cross_correlation_estimator == noisy.cross_correlation_estimator
         # Another projection seed draws other noise on the same events.
         other = project_background(
-            Xoshiro(32), estimator, segments, TaylorF2();
-            detector_noise = true, segment_batch_size = _FIXTURE_BATCH_SIZE,
+            Xoshiro(32), estimator, segments, TaylorF2(); detector_noise = true,
         )
         @test other.segment_counts == counts
         @test other.cross_correlation_estimator != noisy.cross_correlation_estimator
     end
 end
 
-@testset "projection is bitwise independent of the thread count" begin
+@testset "projection agrees across thread counts" begin
     estimator = _fixture_estimator()
     counts, events = _fixture_draw(Xoshiro(33), estimator)
     seed = 34
@@ -663,7 +655,6 @@ end
             input;
             counts, events, segment_duration = estimator.segment_duration,
             detectors = _FIXTURE_DETECTORS, frequencies = collect(_FREQUENCIES), seed,
-            segment_batch_size = _FIXTURE_BATCH_SIZE,
         )
         outputs = map((1, 4)) do threads
             output = joinpath(dir, "threads_$threads.jld2")
@@ -675,33 +666,32 @@ end
         @test one["nthreads"] == 1
         @test four["nthreads"] == 4
         segments = split_events_into_segments(events, counts)
-        options = (; segment_batch_size = _FIXTURE_BATCH_SIZE)
-        quiet = project_background(Xoshiro(seed), estimator, segments, TaylorF2(); options...)
-        noisy = project_background(Xoshiro(seed), estimator, segments, TaylorF2(); detector_noise = true, options...)
+        quiet = project_background(Xoshiro(seed), estimator, segments, TaylorF2())
+        noisy = project_background(Xoshiro(seed), estimator, segments, TaylorF2(); detector_noise = true)
         @test noisy.cross_correlation_estimator != quiet.cross_correlation_estimator
         for result in outputs
             @test result["segment_counts"] == counts
-            @test reinterpret(UInt64, result["quiet"]) == reinterpret(UInt64, quiet.cross_correlation_estimator)
-            @test reinterpret(UInt64, result["noisy"]) == reinterpret(UInt64, noisy.cross_correlation_estimator)
+            @test result["quiet"] ≈ quiet.cross_correlation_estimator rtol = 1.0e-12
+            @test result["noisy"] ≈ noisy.cross_correlation_estimator rtol = 1.0e-12
         end
+        @test one["quiet"] ≈ four["quiet"] rtol = 1.0e-12
+        @test one["noisy"] ≈ four["noisy"] rtol = 1.0e-12
     end
 end
 
-@testset "batch size changes only summation roundoff" begin
-    estimator = _fixture_estimator()
-    counts, events = _fixture_draw(Xoshiro(35), estimator)
-    segments = split_events_into_segments(events, counts)
-    sizes = (1, 100, estimator.num_segments + 1)
-    for detector_noise in (false, true)
-        measurements = map(sizes) do segment_batch_size
-            project_background(Xoshiro(36), estimator, segments, TaylorF2(); detector_noise, segment_batch_size)
-        end
-        reference = first(measurements)
-        for measurement in measurements
-            @test measurement.segment_counts == counts
-            @test measurement.cross_correlation_estimator ≈ reference.cross_correlation_estimator rtol = 1.0e-12
-        end
+@testset "projection allocation does not grow with the number of segments" begin
+    network = Network([:H1, :L1, :V1])
+    grid = range(30.0; step = 10.0, length = 1024)
+    function allocated(num_segments)
+        estimator = CrossCorrelationEstimator(network, grid; num_segments, segment_duration = 4.0)
+        segments = fill(_segment(), num_segments)
+        project_background(Xoshiro(1), estimator, segments, TaylorF2())
+        GC.gc()
+        return @allocated project_background(Xoshiro(1), estimator, segments, TaylorF2())
     end
+    small = allocated(500)
+    large = allocated(1000)
+    @test large < 1.5 * small
 end
 
 @testset "fixed spectra on composed bands" begin

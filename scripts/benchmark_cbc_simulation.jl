@@ -39,7 +39,7 @@ const GENERATOR = IMRPhenomXAS_NRTidalv3(; minimum_frequency = 2.0, reference_fr
 function draw()
     return simulate_cbc_background_data(
         Xoshiro(SEED), ESTIMATOR, POPULATION, GENERATOR;
-        detector_noise = true, outside = :zero, segment_batch_size = 100,
+        detector_noise = true, outside = :zero,
     )
 end
 
