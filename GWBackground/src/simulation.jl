@@ -276,7 +276,10 @@ Segments are split into at most `Threads.nthreads()` contiguous chunks that run 
 `Threads.@threads`. Each chunk allocates its scratch buffers and accumulators once and
 reuses them for every segment in the chunk, so peak memory is bounded by the thread count
 rather than the number of segments. Chunk sums are folded in chunk order, so events and
-noise are independent of the thread count and only summation roundoff differs.
+noise are independent of the thread count and only summation roundoff differs. Each chunk
+holds two `num_frequencies × num_pairs` accumulators and its scratch strains per band, so
+memory grows with the thread count: for example about 28 MB per thread for 8 detectors on a
+1/192 Hz grid from 2 to 200 Hz. Calls nested inside another threaded loop are supported.
 
 Throws a `DimensionMismatch` when the number of segments differs from
 `estimator.num_segments` or a segment's columns differ in length, and an `ArgumentError`
