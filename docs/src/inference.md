@@ -91,7 +91,7 @@ et_data = select_network(m, et)        # the ET rows of the same draw
 
 ## Simulating CBC observations
 
-[`simulate_cbc_background_data`](@ref)`(rng, estimator, pop, generator; detector_noise, outside, segment_batch_size)` is the direct call. It needs `using GWPopulations` and a population with a `redshift` law, sky angles and the waveform parameters, for example `pop = merge(coba(mass), extrinsic(redshifts))`. Its staged form passes only plain data between stages, so each stage can be cached:
+[`simulate_cbc_background_data`](@ref)`(rng, estimator, pop, generator; detector_noise, outside)` is the direct call. It needs `using GWPopulations` and a population with a `redshift` law, sky angles and the waveform parameters, for example `pop = merge(coba(mass), extrinsic(redshifts))`. Its staged form passes only plain data between stages, so each stage can be cached:
 
 ```julia
 using Distributions: Uniform
@@ -117,7 +117,7 @@ measurement = project_background(rng, estimator, segments, generator;
 - The observation time must be a whole number of segments: one Julian year (`year_to_second(1.0)`) is not a multiple of 2048 s, so use `second_to_year(15_409 * 2048)` or set `num_segments` directly.
 - Counts are drawn once over the whole exposure and exactly `sum(counts)` events are sampled, so no pool size is guessed. A population with its own `arrival_time` law (seconds from the segment center) is used unchanged; otherwise the direct call adds the uniform law above.
 - Cache `counts`, the flat `events` columns and `T` together (for example with JLD2). `split_events_into_segments(events, counts)` rebuilds the per-segment views without copying, and [`project_background`](@ref) derives the counts from their lengths.
-- Projection replays exactly from the same RNG state at its entry: keep a copy (`copy(rng)`) or a seed to redraw the same detector noise with other settings. Quiet projection draws no random numbers. Results do not depend on the thread count; changing `segment_batch_size` keeps events and noise up to summation roundoff.
+- Projection replays exactly from the same RNG state at its entry: keep a copy (`copy(rng)`) or a seed to redraw the same detector noise with other settings. Quiet projection draws no random numbers. Results do not depend on the thread count beyond summation roundoff, and peak projection memory is bounded by the thread count rather than the number of segments.
 - Events are shared across bands of a composed estimator. Projecting the same `segments` onto separate networks shares events but not detector noise; to obtain identical noisy pairs, project once onto the union network and take subnetworks with [`select_network`](@ref).
 - For a fixed number of events (for example in importance-sampling studies) sample `with_luminosity_distance(rand(rng, pop, n), pop)` directly. `QuasiMonteCarlo.sample(n, pop, alg)` remains available for importance sampling with its sample-count restrictions (`SobolSample` needs a power of two), but does not simulate physical observations, whose totals are Poisson.
 - The sampling sequence changed with this API: regenerate any cached event draws or measurements produced with the removed event pools.

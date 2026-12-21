@@ -228,21 +228,22 @@ function _project_segment!(buffers, bands, segment, noise_rng, pairs, generator,
     return buffers
 end
 
-# Accumulated incoherent and coherent pair powers of a contiguous batch of segments, one
-# `(incoherent, coherent)` entry per band. Scratch arrays are owned by the batch.
-function _project_batch(segments, indices, seeds, bands, pairs, generator, network)
-    buffers = map(band -> _projection_buffers(band, length(network), length(pairs)), bands)
+# Accumulated incoherent and coherent pair powers of a contiguous chunk of segments, one
+# `(incoherent, coherent)` entry per band. Scratch arrays are owned by the chunk and reused
+# for every segment in it.
+function _project_chunk(segments, indices, seeds, bands, pairs, generator, network)
+    buffers = _projection_buffers.(bands, length(network), length(pairs))
     for s in indices
         _project_segment!(buffers, bands, segments[s], _segment_rng(seeds, s), pairs, generator, network)
     end
-    return Tuple{Matrix{Float64}, Matrix{Float64}}[
-        (buffer.incoherent, buffer.coherent) for buffer in buffers
-    ]
+    return collect(Tuple{Matrix{Float64}, Matrix{Float64}}, _pair_powers.(buffers))
 end
+
+_pair_powers(buffer) = (buffer.incoherent, buffer.coherent)
 
 """
     project_background(rng, estimator, segments, generator;
-                       detector_noise=false, outside=:error, segment_batch_size=100)
+                       detector_noise=false, outside=:error)
         -> CrossCorrelationMeasurement
 
 Project compact-binary events, already assigned to the segments of `estimator`, onto its
@@ -271,15 +272,14 @@ local `Xoshiro`; replaying from the same `rng` state reproduces the noise. `outs
 passed to `psd` at frequencies a PSD table does not cover: `:error` throws a `DomainError`
 before any projection and `:zero` leaves that detector noiseless there.
 
-Segments are processed in contiguous batches of `segment_batch_size` with
-`Threads.@threads`, and the batch sums are folded in batch order, so the result is bitwise
-independent of the number of threads. Changing the batch size keeps events and noise and
-changes only summation roundoff.
+Segments run in at most `Threads.nthreads()` contiguous chunks, so memory grows with the
+thread count, not the number of segments. Results differ across thread counts only by
+summation roundoff.
 
 Throws a `DimensionMismatch` when the number of segments differs from
 `estimator.num_segments` or a segment's columns differ in length, and an `ArgumentError`
-for a nonpositive `segment_batch_size`, an invalid `outside` or bins that do not hold a
-positive whole number of segment Fourier modes. Worker failures propagate.
+for an invalid `outside` or bins that do not hold a positive whole number of segment
+Fourier modes. Worker failures propagate.
 """
 function project_background(
         rng::AbstractRNG,
@@ -287,10 +287,8 @@ function project_background(
         segments::AbstractVector{<:NamedTuple},
         generator::AbstractWaveformGenerator{FrequencyDomain};
         detector_noise::Bool = false,
-        outside::Symbol = :error,
-        segment_batch_size::Integer = 100
+        outside::Symbol = :error
     )
-    segment_batch_size > 0 || throw(ArgumentError("segment_batch_size must be positive"))
     length(segments) == e.num_segments || throw(
         DimensionMismatch("expected $(e.num_segments) segments, got $(length(segments))")
     )
@@ -298,20 +296,21 @@ function project_background(
     _validate_projection(e, outside)
     network = e.network
     pairs = _projection_pairs(network)
-    bands = map(band -> _projection_band(e, band, detector_noise, outside), e.bands)
+    bands = _projection_band.(Ref(e), e.bands, detector_noise, outside)
     seeds = detector_noise ? UInt64[rand(rng, UInt64) for _ in eachindex(segments)] : nothing
 
-    batches = collect(Iterators.partition(eachindex(segments), Int(segment_batch_size)))
-    results = Vector{Vector{Tuple{Matrix{Float64}, Matrix{Float64}}}}(undef, length(batches))
-    Threads.@threads for b in eachindex(batches)
-        results[b] = _project_batch(segments, batches[b], seeds, bands, pairs, generator, network)
+    num_chunks = min(length(segments), Threads.nthreads())
+    chunks = collect(Iterators.partition(eachindex(segments), cld(length(segments), num_chunks)))
+    partials = Vector{Vector{Tuple{Matrix{Float64}, Matrix{Float64}}}}(undef, length(chunks))
+    Threads.@threads for c in eachindex(chunks)
+        partials[c] = _project_chunk(segments, chunks[c], seeds, bands, pairs, generator, network)
     end
 
-    total = first(results)
-    for result in Iterators.drop(results, 1)
-        for ((incoherent, coherent), (batch_incoherent, batch_coherent)) in zip(total, result)
-            incoherent .+= batch_incoherent
-            coherent .+= batch_coherent
+    total = first(partials)
+    for partial in Iterators.drop(partials, 1)
+        for ((incoherent, coherent), (chunk_incoherent, chunk_coherent)) in zip(total, partial)
+            incoherent .+= chunk_incoherent
+            coherent .+= chunk_coherent
         end
     end
     duration = e.num_segments * e.segment_duration

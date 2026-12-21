@@ -17,7 +17,6 @@ function GWBackground.simulate_cbc_background_data(
         rng::AbstractRNG, estimator::CrossCorrelationEstimator,
         pop::Population, generator::AbstractWaveformGenerator{FrequencyDomain};
         detector_noise::Bool = false, outside::Symbol = :error,
-        segment_batch_size::Integer = 100,
     )::CrossCorrelationMeasurement
     T = estimator.segment_duration
     rate = total_merger_rate(pop[:redshift])
@@ -28,7 +27,7 @@ function GWBackground.simulate_cbc_background_data(
     segments = split_events_into_segments(events, counts)
     return project_background(
         rng, estimator, segments, generator;
-        detector_noise, outside, segment_batch_size,
+        detector_noise, outside,
     )
 end
 

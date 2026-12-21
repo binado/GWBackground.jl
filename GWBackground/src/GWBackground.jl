@@ -73,7 +73,7 @@ Load `Turing` to activate this extension.
 
 """
     simulate_cbc_background_data(rng, estimator, pop, generator;
-                                 detector_noise=false, outside=:error, segment_batch_size=100)
+                                 detector_noise=false, outside=:error)
         -> CrossCorrelationMeasurement
 
 Simulate a compact-binary background measurement on `estimator` from the GWPopulations

@@ -1,10 +1,10 @@
 # Project a cached event draw in a fresh Julia process. `test_simulation.jl` runs this
-# script with different thread counts and compares the outputs bit for bit.
+# script with different thread counts and compares the outputs up to summation roundoff.
 #
 #     julia --project=<test env> -t <threads> simulation_thread_fixture.jl input.jld2 output.jld2
 #
 # The input holds the cached `counts`, flat `events` columns and `segment_duration`, plus the
-# estimator `detectors` and `frequencies`, the projection `seed` and `segment_batch_size`.
+# estimator `detectors` and `frequencies` and the projection `seed`.
 # The output holds `nthreads`, the projected `segment_counts` and the `quiet` and `noisy`
 # estimator matrices.
 
@@ -21,10 +21,9 @@ estimator = CrossCorrelationEstimator(
     num_segments = length(counts), segment_duration = fixture["segment_duration"],
 )
 segments = split_events_into_segments(fixture["events"], counts)
-options = (; segment_batch_size = fixture["segment_batch_size"])
-quiet = project_background(Xoshiro(fixture["seed"]), estimator, segments, TaylorF2(); options...)
+quiet = project_background(Xoshiro(fixture["seed"]), estimator, segments, TaylorF2())
 noisy = project_background(
-    Xoshiro(fixture["seed"]), estimator, segments, TaylorF2(); detector_noise = true, options...
+    Xoshiro(fixture["seed"]), estimator, segments, TaylorF2(); detector_noise = true,
 )
 JLD2.jldsave(
     output;
