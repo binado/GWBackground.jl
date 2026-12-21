@@ -236,10 +236,10 @@ function _project_chunk(segments, indices, seeds, bands, pairs, generator, netwo
     for s in indices
         _project_segment!(buffers, bands, segments[s], _segment_rng(seeds, s), pairs, generator, network)
     end
-    return Tuple{Matrix{Float64}, Matrix{Float64}}[
-        (buffer.incoherent, buffer.coherent) for buffer in buffers
-    ]
+    return collect(Tuple{Matrix{Float64}, Matrix{Float64}}, _pair_powers.(buffers))
 end
+
+_pair_powers(buffer) = (buffer.incoherent, buffer.coherent)
 
 """
     project_background(rng, estimator, segments, generator;
@@ -296,7 +296,7 @@ function project_background(
     _validate_projection(e, outside)
     network = e.network
     pairs = _projection_pairs(network)
-    bands = map(band -> _projection_band(e, band, detector_noise, outside), e.bands)
+    bands = _projection_band.(Ref(e), e.bands, detector_noise, outside)
     seeds = detector_noise ? UInt64[rand(rng, UInt64) for _ in eachindex(segments)] : nothing
 
     num_chunks = min(length(segments), Threads.nthreads())
