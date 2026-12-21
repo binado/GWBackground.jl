@@ -11,34 +11,36 @@ struct LinearSpacing <: AbstractFrequencySpacing end
 `spacing` defaults to [`LinearSpacing`](@ref).
 """
 function frequency_grid(
-        minimum_frequency::Real,
-        maximum_frequency::Real,
-        n_frequencies::Integer
+    minimum_frequency::Real,
+    maximum_frequency::Real,
+    n_frequencies::Integer,
+)
+    return frequency_grid(
+        LinearSpacing(),
+        minimum_frequency,
+        maximum_frequency,
+        n_frequencies,
     )
-    return frequency_grid(LinearSpacing(), minimum_frequency, maximum_frequency, n_frequencies)
 end
 
 function frequency_grid(
-        ::LinearSpacing,
-        minimum_frequency::Real,
-        maximum_frequency::Real,
-        n_frequencies::Integer
-    )
+    ::LinearSpacing,
+    minimum_frequency::Real,
+    maximum_frequency::Real,
+    n_frequencies::Integer,
+)
     _check_frequency_grid(minimum_frequency, maximum_frequency, n_frequencies)
-    return collect(
-        range(
-            Float64(minimum_frequency), Float64(maximum_frequency); length = n_frequencies
-        )
-    )
+    return collect(range(
+        Float64(minimum_frequency),
+        Float64(maximum_frequency);
+        length = n_frequencies,
+    ))
 end
 
 function _check_frequency_grid(minimum_frequency, maximum_frequency, n_frequencies)
     n_frequencies >= 2 || throw(ArgumentError("n_frequencies must be at least 2"))
-    minimum_frequency < maximum_frequency || throw(
-        ArgumentError(
-            "minimum_frequency must be less than maximum_frequency"
-        )
-    )
+    minimum_frequency < maximum_frequency ||
+        throw(ArgumentError("minimum_frequency must be less than maximum_frequency"))
     return nothing
 end
 

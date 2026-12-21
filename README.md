@@ -1,6 +1,6 @@
 # GWBackground.jl
 
-[![code style: runic](https://img.shields.io/badge/code_style-%E1%9A%B1%E1%9A%A2%E1%9A%BE%E1%9B%81%E1%9A%B2-black)](https://github.com/fredrikekre/Runic.jl)
+[![code style: fatou](https://img.shields.io/badge/code_style-fatou-black)](https://github.com/jolars/fatou)
 
 Julia workspace for modeling and inferring the **astrophysical stochastic gravitational-wave background** (GWBackground): detector networks and responses, spectral density calculation, and MCMC with Turing / AdvancedHMC.
 

@@ -12,19 +12,25 @@ Built-in methods cover univariate laws, `AbstractMvNormal`, `MvLogNormal`, `Prod
 """
 function unit_transform end
 
-unit_transform(dist::UnivariateDistribution, U::AbstractMatrix{<:Real}) =
-    quantile.(Ref(dist), _interior.(U))
+unit_transform(dist::UnivariateDistribution, U::AbstractMatrix{<:Real}) = quantile.(
+    Ref(dist),
+    _interior.(U),
+)
 
 function unit_transform(dist::AbstractMvNormal, U::AbstractMatrix{<:Real})
     z = quantile.(Normal(), _interior.(U))
     return Distributions.unwhiten(cov(dist), z) .+ mean(dist)
 end
 
-unit_transform(dist::MvLogNormal, U::AbstractMatrix{<:Real}) =
-    exp.(unit_transform(dist.normal, U))
+unit_transform(dist::MvLogNormal, U::AbstractMatrix{<:Real}) = exp.(unit_transform(
+    dist.normal,
+    U,
+))
 
-unit_transform(dist::Product, U::AbstractMatrix{<:Real}) =
-    reduce(vcat, (unit_transform(d, view(U, j:j, :)) for (j, d) in enumerate(dist.v)))
+unit_transform(dist::Product, U::AbstractMatrix{<:Real}) = reduce(
+    vcat,
+    (unit_transform(d, view(U, j:j, :)) for (j, d) in enumerate(dist.v))
+)
 
 function unit_transform(law::OrderedUniformSourceMassPair, U::AbstractMatrix{<:Real})
     primary = GWDistributions.MaxOfTwoUniforms(law.low, law.high - law.low)

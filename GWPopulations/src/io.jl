@@ -56,28 +56,31 @@ end
 CSV and HDF5 catalogues. `distance` is renamed to `luminosity_distance`. The sky
 columns and one mass pair are required.
 """
-function read_population_file(path::AbstractString; root::AbstractString = "source_parameters")
+function read_population_file(
+    path::AbstractString;
+    root::AbstractString = "source_parameters",
+)
     suffix = lowercase(splitext(path)[2])
     if suffix == ".csv"
         catalogue = _read_csv_catalogue(path)
     elseif suffix in (".h5", ".hdf5")
         catalogue = _read_hdf5_catalogue(path, root)
     else
-        throw(ArgumentError("unsupported catalogue format for $path: supports .csv, .h5, .hdf5"))
+        throw(ArgumentError(
+            "unsupported catalogue format for $path: supports .csv, .h5, .hdf5",
+        ))
     end
     missing_columns = [
         name
-            for name in ("distance", _SKY_COLUMNS...)
-            if !haskey(catalogue, name)
+        for name in ("distance", _SKY_COLUMNS...)
+        if !haskey(catalogue, name)
     ]
     isempty(missing_columns) ||
         throw(ArgumentError("$path is missing the columns $missing_columns"))
     any(all(haskey(catalogue, name) for name in pair) for pair in _MASS_COLUMNS) ||
-        throw(
-        ArgumentError(
-            "$path needs detector_frame_mass_1/2 or source_frame_mass_1/2 columns"
-        )
-    )
+        throw(ArgumentError(
+            "$path needs detector_frame_mass_1/2 or source_frame_mass_1/2 columns",
+        ))
     catalogue["luminosity_distance"] = pop!(catalogue, "distance")
     sorted_keys = sort!(collect(keys(catalogue)))
     names = Tuple(Symbol.(sorted_keys))

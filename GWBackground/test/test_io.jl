@@ -13,7 +13,7 @@ using Test
     kwargs = (; num_segments = 3, segment_duration = 10.0)
     estimator = vcat(
         CrossCorrelationEstimator(network, [10.0, 20.0, 30.0]; kwargs...),
-        CrossCorrelationEstimator(network, 60.0:20.0:80.0; kwargs...)
+        CrossCorrelationEstimator(network, 60.0:20.0:80.0; kwargs...),
     )
     X = [1.0e-3 * pair + 1.0e-5 * bin for pair in 1:3, bin in 1:5]
     measurement = CrossCorrelationMeasurement(estimator, X, [2, 0, 5])

@@ -34,14 +34,25 @@ and a background supporting [`intensity_second_moment`](@ref)
 `N × N` covariance.
 """
 function distribution(
-        e::CrossCorrelationEstimator, background::AbstractBackground;
-        mask = nothing, shot_noise = ShotNoise.None(), sky = nothing
-    )
+    e::CrossCorrelationEstimator,
+    background::AbstractBackground;
+    mask = nothing,
+    shot_noise = ShotNoise.None(),
+    sky = nothing,
+)
     prepared, observation = _prepare_observation(e, background; mask, shot_noise, sky)
     shot = _prepare_shot_noise(shot_noise, prepared, observation)
     (; frequencies, overlap, counted, index, variance) = observation
     return _CrossCorrelationFamily(
-        prepared, frequencies, e.bands, detector_pairs(e.network), overlap, counted, index, variance, shot
+        prepared,
+        frequencies,
+        e.bands,
+        detector_pairs(e.network),
+        overlap,
+        counted,
+        index,
+        variance,
+        shot,
     )
 end
 
@@ -74,35 +85,50 @@ function _pair_mask(mask::AbstractMatrix{Bool}, npair, nfreq)
 end
 
 function _prepare_observation(
-        e::CrossCorrelationEstimator, background::AbstractBackground;
-        mask, shot_noise, sky
-    )
+    e::CrossCorrelationEstimator,
+    background::AbstractBackground;
+    mask,
+    shot_noise,
+    sky,
+)
     network = e.network
     freq_vec = frequencies(e)
     overlap = _pair_overlap_matrix(e)
     npair, nfreq = size(overlap)
     sigma = cross_correlation_standard_deviation(e)
-    any(isnan, sigma) && throw(
-        ArgumentError(
+    any(isnan, sigma) &&
+        throw(ArgumentError(
             "pair noise standard deviations must not be NaN; check the detector PSDs over " *
-                "the frequency grid"
-        )
-    )
+                "the frequency grid",
+        ))
     counted = isfinite.(sigma) .& _pair_mask(mask, npair, nfreq)
-    any(counted) || throw(ArgumentError("no pair has a finite noise level in the analysis band"))
+    any(counted) ||
+        throw(ArgumentError("no pair has a finite noise level in the analysis band"))
     all(>(0), sigma[counted]) ||
         throw(ArgumentError("pair noise standard deviations must be positive"))
 
     index = findall(vec(permutedims(counted)))
-    variance = Diagonal(vec(permutedims(sigma))[index] .^ 2)
+    variance = Diagonal(vec(permutedims(sigma))[index].^2)
 
     _validate_shot_noise(shot_noise, background, sky, length(index))
-    prepared = _prepare_background(background, freq_vec; need_gram = Val(shot_noise isa ShotNoise.Full))
+    prepared = _prepare_background(
+        background,
+        freq_vec;
+        need_gram = Val(shot_noise isa ShotNoise.Full),
+    )
     duration = e.num_segments * e.segment_duration
-    observation = (; network, frequencies = freq_vec, sky, duration, index, variance, overlap, counted)
+    observation = (;
+        network,
+        frequencies = freq_vec,
+        sky,
+        duration,
+        index,
+        variance,
+        overlap,
+        counted,
+    )
     return prepared, observation
 end
-
 
 """
     analysis_mask(family) -> BitMatrix
@@ -118,13 +144,13 @@ Extract the counted entries of a `(npair, nfreq)` cross-correlation matrix in th
 pair-major order of `family`.
 """
 function cross_correlation_vector(
-        family::_CrossCorrelationFamily, X::AbstractMatrix{<:Real}
-    )
-    size(X) == size(family.analysis_mask) || throw(
-        DimensionMismatch(
-            "cross-correlation matrix must be (npair, nfreq) = $(size(family.analysis_mask))"
-        )
-    )
+    family::_CrossCorrelationFamily,
+    X::AbstractMatrix{<:Real},
+)
+    size(X) == size(family.analysis_mask) ||
+        throw(DimensionMismatch(
+            "cross-correlation matrix must be (npair, nfreq) = $(size(family.analysis_mask))",
+        ))
     return vec(permutedims(X))[family.index]
 end
 
@@ -141,16 +167,25 @@ function expected_cross_correlation(family::_CrossCorrelationFamily, Λ::NamedTu
     return family.overlap .* transpose(spectrum)
 end
 
-expected_cross_correlation(family::_CrossCorrelationFamily) =
-    Λ -> expected_cross_correlation(family, Λ)
+expected_cross_correlation(
+    family::_CrossCorrelationFamily,
+) = Λ -> expected_cross_correlation(family, Λ)
 
-function _check_spectrum_length(family::_CrossCorrelationFamily, spectrum::AbstractVector{<:Real})
+function _check_spectrum_length(
+    family::_CrossCorrelationFamily,
+    spectrum::AbstractVector{<:Real},
+)
     length(spectrum) == length(family.frequencies) ||
-        throw(DimensionMismatch("spectral density must match the observation frequency grid"))
+        throw(DimensionMismatch(
+            "spectral density must match the observation frequency grid",
+        ))
     return nothing
 end
 
-function _mean_cross_power(family::_CrossCorrelationFamily, spectrum::AbstractVector{<:Real})
+function _mean_cross_power(
+    family::_CrossCorrelationFamily,
+    spectrum::AbstractVector{<:Real},
+)
     _check_spectrum_length(family, spectrum)
     return _mean_cross_power(family.index, family.overlap, spectrum)
 end
@@ -163,10 +198,17 @@ function _mean_cross_power(index, overlap, spectrum)
     end
 end
 
-function _full_shot_covariance(family::_CrossCorrelationFamily{<:Any, _FullShotNoise}, moment)
+function _full_shot_covariance(
+    family::_CrossCorrelationFamily{<:Any, _FullShotNoise},
+    moment,
+)
     shot = family.shot
     return _catalog_covariance(
-        family.index, length(family.frequencies), shot.duration, shot.connected, moment
+        family.index,
+        length(family.frequencies),
+        shot.duration,
+        shot.connected,
+        moment,
     )
 end
 
@@ -185,22 +227,23 @@ hyperparameters `Λ`. The one-argument form returns a reusable callable `Λ -> .
 """
 covariance(family::_CrossCorrelationFamily) = Λ -> covariance(family, Λ)
 
-covariance(family::_CrossCorrelationFamily{<:Any, _NoShotNoise}, ::NamedTuple) =
-    copy(family.variance)
+covariance(family::_CrossCorrelationFamily{<:Any, _NoShotNoise}, ::NamedTuple) = copy(
+    family.variance,
+)
 
 function covariance(family::_CrossCorrelationFamily{<:Any, _FullShotNoise}, Λ::NamedTuple)
     moment = intensity_second_moment(family.background, Λ)
     return _full_covariance(family, moment)
 end
 
-covariance(
-    family::_CrossCorrelationFamily{<:Any, <:_FixedShotNoise}, ::NamedTuple
-) = copy(family.shot.covariance.mat)
+covariance(family::_CrossCorrelationFamily{<:Any, <:_FixedShotNoise}, ::NamedTuple) = copy(
+    family.shot.covariance.mat,
+)
 
 function covariance(
-        family::_CrossCorrelationFamily{<:Any, _ProjectedShotNoise},
-        Λ::NamedTuple
-    )
+    family::_CrossCorrelationFamily{<:Any, _ProjectedShotNoise},
+    Λ::NamedTuple,
+)
     return Symmetric(_shot_component(family, Λ) + family.variance)
 end
 
@@ -214,33 +257,32 @@ function covariance_components(family::_CrossCorrelationFamily, Λ::NamedTuple)
     return (; detector = copy(family.variance), shot = _shot_component(family, Λ))
 end
 
-function _shot_component(
-        family::_CrossCorrelationFamily{<:Any, _NoShotNoise}, ::NamedTuple
-    )
+function _shot_component(family::_CrossCorrelationFamily{<:Any, _NoShotNoise}, ::NamedTuple)
     n = length(family.index)
     return Diagonal(zeros(Float64, n))
 end
 
 function _shot_component(
-        family::_CrossCorrelationFamily{<:Any, _FullShotNoise}, Λ::NamedTuple
-    )
+    family::_CrossCorrelationFamily{<:Any, _FullShotNoise},
+    Λ::NamedTuple,
+)
     moment = intensity_second_moment(family.background, Λ)
     return Symmetric(_full_shot_covariance(family, moment))
 end
 
 function _shot_component(
-        family::_CrossCorrelationFamily{<:Any, <:_FixedShotNoise},
-        ::NamedTuple
-    )
+    family::_CrossCorrelationFamily{<:Any, <:_FixedShotNoise},
+    ::NamedTuple,
+)
     shot = Matrix(family.shot.covariance)
     shot[diagind(shot)] = family.shot.shot_diagonal
     return Symmetric(shot)
 end
 
 function _shot_component(
-        family::_CrossCorrelationFamily{<:Any, _ProjectedShotNoise},
-        Λ::NamedTuple
-    )
+    family::_CrossCorrelationFamily{<:Any, _ProjectedShotNoise},
+    Λ::NamedTuple,
+)
     bg = family.background.background
     cosmo, _, ratio, kernel = _kernel_state(bg, Λ)
     distances = _redshift_distances(cosmo, bg.redshift)
@@ -262,10 +304,7 @@ function _gaussian(family::_CrossCorrelationFamily{<:Any, _FullShotNoise}, Λ::N
     return MvNormal(μ, _full_covariance(family, m.intensity_second_moment))
 end
 
-function _gaussian(
-        family::_CrossCorrelationFamily{<:Any, <:_FixedShotNoise},
-        Λ::NamedTuple
-    )
+function _gaussian(family::_CrossCorrelationFamily{<:Any, <:_FixedShotNoise}, Λ::NamedTuple)
     μ = _mean_cross_power(family, spectral_density(family.background, Λ))
     Σ = family.shot.covariance
     T = promote_type(eltype(μ), eltype(Σ))
@@ -274,9 +313,9 @@ function _gaussian(
 end
 
 function _gaussian(
-        family::_CrossCorrelationFamily{<:Any, _ProjectedShotNoise},
-        Λ::NamedTuple
-    )
+    family::_CrossCorrelationFamily{<:Any, _ProjectedShotNoise},
+    Λ::NamedTuple,
+)
     bg = family.background.background
     shot = family.shot
     cosmo, _, ratio, kernel = _kernel_state(bg, Λ)
@@ -286,5 +325,12 @@ function _gaussian(
     spectrum = _contract_intensity(shot.mean_nodes, kernel)
     μ = _mean_cross_power(family, spectrum)
     factor = cholesky(reduced + I)
-    return _ProjectedNormal(μ, reduced, factor, shot.basis, shot.detector_std, shot.detector_logdet)
+    return _ProjectedNormal(
+        μ,
+        reduced,
+        factor,
+        shot.basis,
+        shot.detector_std,
+        shot.detector_logdet,
+    )
 end

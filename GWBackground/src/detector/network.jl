@@ -20,14 +20,15 @@ struct Network
     detectors::Vector{Detector{Float64}}
     psds::Vector{TabulatedPSD}
     function Network(
-            names::AbstractVector{Symbol},
-            detectors::AbstractVector{<:Detector},
-            psds::AbstractVector{TabulatedPSD}
-        )
+        names::AbstractVector{Symbol},
+        detectors::AbstractVector{<:Detector},
+        psds::AbstractVector{TabulatedPSD},
+    )
         length(names) == length(detectors) == length(psds) ||
             throw(DimensionMismatch("names, detectors and psds must have the same length"))
         isempty(names) && throw(ArgumentError("a network needs at least one detector"))
-        allunique(names) || throw(ArgumentError("detector names must be unique; got $(names)"))
+        allunique(names) ||
+            throw(ArgumentError("detector names must be unique; got $(names)"))
         return new(collect(names), collect(Detector{Float64}, detectors), collect(psds))
     end
 end
@@ -67,5 +68,5 @@ end
 """Unordered detector pairs, as name tuples, in sorted-name order."""
 function detector_pairs(network::Network)
     names = sort(network.names)
-    return [(names[i], names[j]) for i in 1:length(names) for j in (i + 1):length(names)]
+    return [(names[i], names[j]) for i in eachindex(names) for j in (i + 1):length(names)]
 end

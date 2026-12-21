@@ -49,7 +49,7 @@ end
     h0 = hubble_constant_si(H₀)
     @test S ≈ @. Ω * 3 * h0^2 / (4 * π^2 * f^3)
 
-    @test characteristic_strain(S, f) .^ 2 ≈ @. 2 * f * S
+    @test characteristic_strain(S, f).^2 ≈ @. 2 * f * S
     T_sec = 3600.0
     T_yr = second_to_year(T_sec)
     noise = [1.0e-48, 1.0e-48, 2.0e-48]

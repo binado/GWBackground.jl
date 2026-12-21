@@ -2,7 +2,10 @@ using AbstractWaveforms: AbstractWaveformGenerator, TimeDomain, polarizations
 using FrequencyDomainWaveforms: IMRPhenomD, IMRPhenomXAS, IMRPhenomXAS_NRTidalv3, TaylorF2
 using BackgroundCosmology: FlatLCDM
 using GWBackground:
-    ReferenceIntensityCatalog, intensity, supports_tidal_parameters, waveform_parameters
+    ReferenceIntensityCatalog,
+    intensity,
+    supports_tidal_parameters,
+    waveform_parameters
 using Test
 
 const _FREQUENCIES = range(20.0; step = 4.0, length = 16)
@@ -25,7 +28,7 @@ end
 
 @testset "face-on intensity from native IMR waveforms" begin
     for generator in (TaylorF2(), IMRPhenomD(), IMRPhenomXAS())
-        @test supports_tidal_parameters(generator) == false
+        @test !supports_tidal_parameters(generator)
         stokes_i = intensity(_FREQUENCIES, (_source(),), generator)
         @test size(stokes_i) == (length(_FREQUENCIES), 1)
         @test all(isfinite, stokes_i)
@@ -35,7 +38,9 @@ end
         positive = near[:, 1] .> 0
         @test far[positive, 1] ≈ near[positive, 1] ./ 4 rtol = 1.0e-8
         @test_throws ArgumentError intensity(
-            _FREQUENCIES, (_source(; lambda_1 = 400.0),), generator
+            _FREQUENCIES,
+            (_source(; lambda_1 = 400.0),),
+            generator,
         )
     end
 end
@@ -55,29 +60,49 @@ end
     generator = IMRPhenomXAS_NRTidalv3()
     frequencies = range(20.0; step = 20.0, length = 40)
     source = (;
-        source_frame_mass_1 = 1.5, source_frame_mass_2 = 1.2, redshift = 0.3,
-        luminosity_distance = 100.0, inclination = 0.7, coa_phase = 0.4,
-        spin_1z = -0.08, spin_2z = 0.05, lambda_1 = 250.0, lambda_2 = 650.0,
+        source_frame_mass_1 = 1.5,
+        source_frame_mass_2 = 1.2,
+        redshift = 0.3,
+        luminosity_distance = 100.0,
+        inclination = 0.7,
+        coa_phase = 0.4,
+        spin_1z = -0.08,
+        spin_2z = 0.05,
+        lambda_1 = 250.0,
+        lambda_2 = 650.0,
     )
     expected = (;
-        mass_1 = 1.3 * 1.5, mass_2 = 1.3 * 1.2,
-        luminosity_distance = 100.0, theta_jn = 0.7, phase = 0.4,
-        a_1 = 0.08, tilt_1 = Float64(π), a_2 = 0.05, tilt_2 = 0.0,
-        lambda_1 = 250.0, lambda_2 = 650.0,
+        mass_1 = 1.3 * 1.5,
+        mass_2 = 1.3 * 1.2,
+        luminosity_distance = 100.0,
+        theta_jn = 0.7,
+        phase = 0.4,
+        a_1 = 0.08,
+        tilt_1 = Float64(π),
+        a_2 = 0.05,
+        tilt_2 = 0.0,
+        lambda_1 = 250.0,
+        lambda_2 = 650.0,
     )
     @test supports_tidal_parameters(generator)
     @test waveform_parameters(source, generator) == expected
     detector_frame = (;
-        detector_frame_mass_1 = expected.mass_1, detector_frame_mass_2 = expected.mass_2,
-        source.luminosity_distance, source.inclination, source.coa_phase,
-        source.spin_1z, source.spin_2z, source.lambda_1, source.lambda_2,
+        detector_frame_mass_1 = expected.mass_1,
+        detector_frame_mass_2 = expected.mass_2,
+        source.luminosity_distance,
+        source.inclination,
+        source.coa_phase,
+        source.spin_1z,
+        source.spin_2z,
+        source.lambda_1,
+        source.lambda_2,
     )
     @test waveform_parameters(detector_frame, generator) == expected
     tidal = polarizations(frequencies, waveform_parameters(source, generator), generator)
     untidal = polarizations(
         frequencies,
         waveform_parameters(merge(source, (; lambda_1 = 0.0, lambda_2 = 0.0)), generator),
-        generator
+        generator,
     )
     @test all(isfinite, tidal)
     @test tidal ≉ untidal
@@ -88,19 +113,35 @@ end
     generator = IMRPhenomXAS_NRTidalv3()
     reference_redshift = 0.2
     samples = (;
-        source_frame_mass_1 = [1.5], source_frame_mass_2 = [1.2],
-        spin_1z = [-0.08], spin_2z = [0.05], lambda_1 = [250.0], lambda_2 = [650.0],
-        inclination = [1.0], redshift = [0.8],
+        source_frame_mass_1 = [1.5],
+        source_frame_mass_2 = [1.2],
+        spin_1z = [-0.08],
+        spin_2z = [0.05],
+        lambda_1 = [250.0],
+        lambda_2 = [650.0],
+        inclination = [1.0],
+        redshift = [0.8],
     )
     proposal_log_prob = [-1.0]
     catalog = ReferenceIntensityCatalog(
-        _FREQUENCIES, generator, samples;
-        proposal_log_prob, reference_redshift, cosmology = FlatLCDM(67.66, 0.3)
+        _FREQUENCIES,
+        generator,
+        samples;
+        proposal_log_prob,
+        reference_redshift,
+        cosmology = FlatLCDM(67.66, 0.3),
     )
     source = (;
-        mass_1 = 1.2 * 1.5, mass_2 = 1.2 * 1.2, luminosity_distance = catalog.reference_distance,
-        theta_jn = 0.0, a_1 = 0.08, tilt_1 = Float64(π), a_2 = 0.05, tilt_2 = 0.0,
-        lambda_1 = 250.0, lambda_2 = 650.0,
+        mass_1 = 1.2 * 1.5,
+        mass_2 = 1.2 * 1.2,
+        luminosity_distance = catalog.reference_distance,
+        theta_jn = 0.0,
+        a_1 = 0.08,
+        tilt_1 = Float64(π),
+        a_2 = 0.05,
+        tilt_2 = 0.0,
+        lambda_1 = 250.0,
+        lambda_2 = 650.0,
     )
     @test catalog.intensity ≈ intensity(_FREQUENCIES, (source,), generator)
     @test catalog.intrinsic == samples

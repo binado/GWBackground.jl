@@ -2,10 +2,10 @@ using BackgroundCosmology: FlatLCDM, luminosity_distance
 using Distributions: logpdf, mean
 using ForwardDiff
 using GWBackground:
-    GWBackground,
     AbstractBackground,
     CompactBinaryBackground,
     CrossCorrelationEstimator,
+    GWBackground,
     InspiralBackground,
     Network,
     ReferenceIntensityCatalog,
@@ -22,10 +22,10 @@ using GWDistributions: year_to_second
 using Test
 
 function _compressed_test_catalog(;
-        frequencies = [1.0, 10.0, 30.0, 60.0, 120.0],
-        merger_rate = (z, Λ) -> Λ.R₀ * (1 + z)^Λ.γ,
-        weighting = nothing
-    )
+    frequencies = [1.0, 10.0, 30.0, 60.0, 120.0],
+    merger_rate = (z, Λ) -> Λ.R₀ * (1 + z)^Λ.γ,
+    weighting = nothing,
+)
     cosmology = FlatLCDM(67.66, 0.3)
     nfreq = length(frequencies)
     intensity = hcat(
@@ -61,8 +61,10 @@ end
 
 struct _CustomToyBackground <: AbstractBackground end
 GWBackground.spectral_density(
-    ::_CustomToyBackground, frequencies::AbstractVector{<:Real}, Λ::NamedTuple
-) = Λ.A .* (frequencies ./ 30.0) .^ Λ.α
+    ::_CustomToyBackground,
+    frequencies::AbstractVector{<:Real},
+    Λ::NamedTuple,
+) = Λ.A .* (frequencies ./ 30.0).^Λ.α
 
 const _COMP_DETECTORS = Network([:H1, :L1, :V1])
 const _COMP_SKY = SkySample([0.2, 1.4, 2.6, 4.0], [0.3, -0.4, 0.8, -0.2], fill(0.25, 4))
@@ -71,15 +73,18 @@ const _COMP_Λ₀ = (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 35.0, γ = 1.8)
 # One effective segment spanning `observation_time` Julian years.
 function _compressed_estimator(network, frequencies, observation_time)
     return CrossCorrelationEstimator(
-        network, frequencies; num_segments = 1, segment_duration = year_to_second(observation_time)
+        network,
+        frequencies;
+        num_segments = 1,
+        segment_duration = year_to_second(observation_time),
     )
 end
 
 @testset "Compressed and projected likelihood dispatch" begin
     uniform_bg = _compressed_test_catalog()
-    reweighted_bg = _compressed_test_catalog(;
-        weighting = Reweighting((intrinsic, Λ) -> [-0.5 * ((intrinsic.mass_1[i] - Λ.μ) / 2.0)^2 for i in 1:2]),
-    )
+    reweighted_bg = _compressed_test_catalog(; weighting = Reweighting(
+        (intrinsic, Λ) -> [-0.5 * ((intrinsic.mass_1[i] - Λ.μ) / 2.0)^2 for i in 1:2],
+    ))
     inspiral_bg = InspiralBackground(
         (z, Λ) -> Λ.R₀;
         minimum_redshift = 0.0,
@@ -91,18 +96,27 @@ end
     frequencies = [20.0, 40.0, 60.0]
     X = ones(3, 3)
 
-    corr_none = distribution(_compressed_estimator(_COMP_DETECTORS, frequencies, 0.5), uniform_bg)
+    corr_none = distribution(
+        _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
+        uniform_bg,
+    )
     corr_fixed = distribution(
-        _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5), uniform_bg;
-        shot_noise = ShotNoise.Fixed(_COMP_Λ₀), sky = _COMP_SKY,
+        _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
+        uniform_bg;
+        shot_noise = ShotNoise.Fixed(_COMP_Λ₀),
+        sky = _COMP_SKY,
     )
     corr_proj = distribution(
-        _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5), uniform_bg;
-        shot_noise = ShotNoise.Projected(_COMP_Λ₀; rank = 3), sky = _COMP_SKY,
+        _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
+        uniform_bg;
+        shot_noise = ShotNoise.Projected(_COMP_Λ₀; rank = 3),
+        sky = _COMP_SKY,
     )
     corr_full = distribution(
-        _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5), uniform_bg;
-        shot_noise = ShotNoise.Full(), sky = _COMP_SKY,
+        _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
+        uniform_bg;
+        shot_noise = ShotNoise.Full(),
+        sky = _COMP_SKY,
     )
 
     @test likelihood(corr_none, X) isa GWBackground._CompressedLikelihood
@@ -110,17 +124,27 @@ end
     @test likelihood(corr_proj, X) isa GWBackground._CompressedProjectedLikelihood
     @test likelihood(corr_full, X) isa GWBackground._DirectLikelihood
 
-    for shot_noise in (ShotNoise.None(), ShotNoise.Fixed(merge(_COMP_Λ₀, (; μ = 32.0))), ShotNoise.Full())
+    for shot_noise in (
+            ShotNoise.None(),
+            ShotNoise.Fixed(merge(_COMP_Λ₀, (; μ = 32.0))),
+            ShotNoise.Full(),
+        )
         corr_rew = distribution(
-            _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5), reweighted_bg;
-            shot_noise, sky = _COMP_SKY,
+            _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
+            reweighted_bg;
+            shot_noise,
+            sky = _COMP_SKY,
         )
         @test likelihood(corr_rew, X) isa GWBackground._DirectLikelihood
     end
 
-    corr_insp = distribution(_compressed_estimator(_COMP_DETECTORS, frequencies, 0.5), inspiral_bg)
+    corr_insp = distribution(
+        _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
+        inspiral_bg,
+    )
     corr_toy = distribution(
-        _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5), _CustomToyBackground(),
+        _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
+        _CustomToyBackground(),
     )
     @test likelihood(corr_insp, X) isa GWBackground._DirectLikelihood
     @test likelihood(corr_toy, X) isa GWBackground._DirectLikelihood
@@ -129,16 +153,33 @@ end
 @testset "Compressed and projected likelihoods match direct oracle and gradients" begin
     bg = _compressed_test_catalog()
     params(x) = (; H₀ = x[1], Ωₘ = x[2], R₀ = x[3], γ = x[4])
-    x_points = [
-        [67.66, 0.3, 35.0, 1.8],
-        [72.1, 0.27, 48.5, 2.4],
-    ]
+    x_points = [[67.66, 0.3, 35.0, 1.8], [72.1, 0.27, 48.5, 2.4]]
 
     configs = [
-        (; label = "unmasked", frequencies = [20.0, 40.0, 60.0, 80.0], mask = nothing, rank = 4),
-        (; label = "vector mask", frequencies = [20.0, 40.0, 60.0, 80.0], mask = [true, false, true, true], rank = 3),
-        (; label = "matrix mask", frequencies = [20.0, 40.0, 60.0], mask = Bool[1 0 1; 1 1 0; 0 1 1], rank = 2),
-        (; label = "out-of-band", frequencies = [1.0, 2.0, 3.0, 4.0, 5.0], mask = nothing, rank = 1),
+        (;
+            label = "unmasked",
+            frequencies = [20.0, 40.0, 60.0, 80.0],
+            mask = nothing,
+            rank = 4,
+        ),
+        (;
+            label = "vector mask",
+            frequencies = [20.0, 40.0, 60.0, 80.0],
+            mask = [true, false, true, true],
+            rank = 3,
+        ),
+        (;
+            label = "matrix mask",
+            frequencies = [20.0, 40.0, 60.0],
+            mask = Bool[1 0 1; 1 1 0; 0 1 1],
+            rank = 2,
+        ),
+        (;
+            label = "out-of-band",
+            frequencies = [1.0, 2.0, 3.0, 4.0, 5.0],
+            mask = nothing,
+            rank = 1,
+        ),
     ]
 
     for cfg in configs
@@ -150,8 +191,11 @@ end
             )
             for shot_noise in shot_options
                 corr = distribution(
-                    _compressed_estimator(_COMP_DETECTORS, cfg.frequencies, 0.6), bg;
-                    mask = cfg.mask, shot_noise, sky = _COMP_SKY,
+                    _compressed_estimator(_COMP_DETECTORS, cfg.frequencies, 0.6),
+                    bg;
+                    mask = cfg.mask,
+                    shot_noise,
+                    sky = _COMP_SKY,
                 )
                 μ₀ = expected_cross_correlation(corr, _COMP_Λ₀)
                 σ = reshape(sqrt.(diag(corr.variance)), 1, :)
@@ -166,10 +210,13 @@ end
                     ev_comp = GWBackground._evaluate_likelihood(ℒ_comp, Λ)
                     ev_dir = GWBackground._evaluate_likelihood(ℒ_dir, Λ)
 
-                    @test ev_comp.loglikelihood ≈ ev_dir.loglikelihood atol = 1.0e-10 rtol = 0
-                    @test ev_comp.loglikelihood ≈ logpdf(corr(Λ), x_vec) atol = 1.0e-10 rtol = 0
+                    @test ev_comp.loglikelihood ≈
+                        ev_dir.loglikelihood atol = 1.0e-10 rtol = 0
+                    @test ev_comp.loglikelihood ≈
+                        logpdf(corr(Λ), x_vec) atol = 1.0e-10 rtol = 0
                     @test loglikelihood(ℒ_comp, Λ) == ev_comp.loglikelihood
-                    @test ev_comp.total_merger_rate ≈ ev_dir.total_merger_rate atol = 1.0e-12 rtol = 0
+                    @test ev_comp.total_merger_rate ≈
+                        ev_dir.total_merger_rate atol = 1.0e-12 rtol = 0
                     @test ev_comp.importance_relative_ess == 1.0
                     @test ev_dir.importance_relative_ess == 1.0
 
@@ -192,12 +239,18 @@ end
     Λ₀ = merge(_COMP_Λ₀, (; R₀ = 200.0))
 
     corr_full = distribution(
-        _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5), bg;
-        mask, shot_noise = ShotNoise.Full(), sky = _COMP_SKY,
+        _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
+        bg;
+        mask,
+        shot_noise = ShotNoise.Full(),
+        sky = _COMP_SKY,
     )
     corr_proj = distribution(
-        _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5), bg;
-        mask, shot_noise = ShotNoise.Projected(Λ₀; rank = n_counted), sky = _COMP_SKY,
+        _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
+        bg;
+        mask,
+        shot_noise = ShotNoise.Projected(Λ₀; rank = n_counted),
+        sky = _COMP_SKY,
     )
     X = expected_cross_correlation(corr_full, Λ₀)
     ℒ_full = likelihood(corr_full, X)
@@ -210,7 +263,10 @@ end
         Λ = params(xv)
         @test loglikelihood(ℒ_proj, Λ) ≈ loglikelihood(ℒ_full, Λ) atol = 1.0e-10 rtol = 0
         @test ForwardDiff.gradient(v -> loglikelihood(ℒ_proj, params(v)), xv) ≈
-            ForwardDiff.gradient(v -> loglikelihood(ℒ_full, params(v)), xv) rtol = 1.0e-10 atol = 1.0e-12
+            ForwardDiff.gradient(
+                v -> loglikelihood(ℒ_full, params(v)),
+                xv,
+            ) rtol = 1.0e-10 atol = 1.0e-12
     end
 end
 
@@ -226,8 +282,10 @@ end
             ShotNoise.Projected(_COMP_Λ₀; rank = 2),
         )
         corr = distribution(
-            _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5), bad_rate_bg;
-            shot_noise, sky = _COMP_SKY,
+            _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
+            bad_rate_bg;
+            shot_noise,
+            sky = _COMP_SKY,
         )
         ℒ = likelihood(corr, X)
         @test loglikelihood(ℒ, merge(_COMP_Λ₀, (; R₀ = NaN))) == -Inf
@@ -237,8 +295,10 @@ end
 
     # Non-PD B + I in Projected -> -Inf without throwing PosDefException
     corr_proj = distribution(
-        _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5), _compressed_test_catalog();
-        shot_noise = ShotNoise.Projected(_COMP_Λ₀; rank = 2), sky = _COMP_SKY,
+        _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
+        _compressed_test_catalog();
+        shot_noise = ShotNoise.Projected(_COMP_Λ₀; rank = 2),
+        sky = _COMP_SKY,
     )
     ℒ_proj = likelihood(corr_proj, X)
     @test loglikelihood(ℒ_proj, merge(_COMP_Λ₀, (; R₀ = -1.0e30))) == -Inf
@@ -254,15 +314,19 @@ end
     for shot_noise in (ShotNoise.None(), ShotNoise.Projected(_COMP_Λ₀; rank = 2))
         ℒ_field = likelihood(
             distribution(
-                _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5), field_err_bg;
-                shot_noise, sky = _COMP_SKY,
+                _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
+                field_err_bg;
+                shot_noise,
+                sky = _COMP_SKY,
             ),
             X,
         )
         ℒ_bounds = likelihood(
             distribution(
-                _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5), bounds_err_bg;
-                shot_noise, sky = _COMP_SKY,
+                _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
+                bounds_err_bg;
+                shot_noise,
+                sky = _COMP_SKY,
             ),
             X,
         )
@@ -276,8 +340,10 @@ end
     bg = _compressed_test_catalog(; frequencies = collect(range(10.0, 120.0; length = 40)))
     corr_none = distribution(_compressed_estimator(_COMP_DETECTORS, frequencies, 1.0), bg)
     corr_proj = distribution(
-        _compressed_estimator(_COMP_DETECTORS, frequencies, 1.0), bg;
-        shot_noise = ShotNoise.Projected(_COMP_Λ₀; rank = 8), sky = _COMP_SKY,
+        _compressed_estimator(_COMP_DETECTORS, frequencies, 1.0),
+        bg;
+        shot_noise = ShotNoise.Projected(_COMP_Λ₀; rank = 8),
+        sky = _COMP_SKY,
     )
     X = expected_cross_correlation(corr_none, _COMP_Λ₀)
 
@@ -286,7 +352,8 @@ end
         ℒ_dir = GWBackground._direct_likelihood(corr, X)
 
         # Warm up both paths outside the timed loop
-        @test loglikelihood(ℒ_comp, _COMP_Λ₀) ≈ loglikelihood(ℒ_dir, _COMP_Λ₀) atol = 1.0e-10
+        @test loglikelihood(ℒ_comp, _COMP_Λ₀) ≈
+            loglikelihood(ℒ_dir, _COMP_Λ₀) atol = 1.0e-10
 
         n_eval = 50
         alloc_comp = @allocated for _ in 1:n_eval

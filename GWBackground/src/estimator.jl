@@ -1,5 +1,10 @@
 # A uniform, ascending band of at least two bin centers in Hz, stored as a range.
-const _Band = StepRangeLen{Float64, Base.TwicePrecision{Float64}, Base.TwicePrecision{Float64}, Int}
+const _Band = StepRangeLen{
+    Float64,
+    Base.TwicePrecision{Float64},
+    Base.TwicePrecision{Float64},
+    Int,
+}
 
 # Relative tolerance for treating a vector as uniformly spaced.
 const _BAND_RTOL = 1.0e-6
@@ -27,13 +32,20 @@ function _uniform_band(centers::AbstractVector{<:Real})
     increment = (Float64(last(centers)) - start) / (count - 1)
     _check_band_shape(count, start, increment)
     for k in 2:count
-        isapprox(Float64(centers[k]) - Float64(centers[k - 1]), increment; rtol = _BAND_RTOL) ||
+        isapprox(
+            Float64(centers[k]) - Float64(centers[k - 1]),
+            increment;
+            rtol = _BAND_RTOL,
+        ) ||
             throw(ArgumentError("a frequency band must be uniformly spaced"))
     end
     return _make_band(start, increment, count)
 end
 
-_band_edges(band::AbstractRange) = (first(band) - step(band) / 2, last(band) + step(band) / 2)
+_band_edges(band::AbstractRange) = (
+    first(band) - step(band) / 2,
+    last(band) + step(band) / 2,
+)
 
 # Adjacent bands may touch or leave a gap, but must not overlap beyond roundoff.
 function _check_band_order(bands::Tuple)
@@ -41,7 +53,9 @@ function _check_band_order(bands::Tuple)
         upper = _band_edges(bands[k - 1])[2]
         lower = _band_edges(bands[k])[1]
         upper <= lower + 1.0e-9 * max(abs(upper), abs(lower), 1.0) ||
-            throw(ArgumentError("frequency bands must not overlap: band $(k - 1) ends at $upper Hz but band $k starts at $lower Hz"))
+            throw(ArgumentError(
+                "frequency bands must not overlap: band $(k - 1) ends at $upper Hz but band $k starts at $lower Hz",
+            ))
     end
     return nothing
 end
@@ -79,35 +93,48 @@ struct CrossCorrelationEstimator{B <: Tuple}
     segment_duration::Float64
     observation_time::Float64
     function CrossCorrelationEstimator(
-            network::Network, bands::Tuple;
-            num_segments::Integer, segment_duration::Real
-        )
-        length(network.names) >= 2 || throw(ArgumentError("at least two detectors required"))
+        network::Network,
+        bands::Tuple;
+        num_segments::Integer,
+        segment_duration::Real,
+    )
+        length(network.names) >= 2 ||
+            throw(ArgumentError("at least two detectors required"))
         num_segments > 0 || throw(ArgumentError("num_segments must be positive"))
         seconds = Float64(segment_duration)
         isfinite(seconds) && seconds > 0 || throw(ArgumentError("invalid segment duration"))
         checked = _normalize_bands(bands)
         return new{typeof(checked)}(
-            network, checked, num_segments, seconds,
-            second_to_year(num_segments * seconds)
+            network,
+            checked,
+            num_segments,
+            seconds,
+            second_to_year(num_segments * seconds),
         )
     end
 end
 
 function CrossCorrelationEstimator(
-        network::Network, frequencies::AbstractVector{<:Real};
-        num_segments::Integer, segment_duration::Real
-    )
+    network::Network,
+    frequencies::AbstractVector{<:Real};
+    num_segments::Integer,
+    segment_duration::Real,
+)
     return CrossCorrelationEstimator(
-        network, (_uniform_band(frequencies),); num_segments, segment_duration
+        network,
+        (_uniform_band(frequencies),);
+        num_segments,
+        segment_duration,
     )
 end
 
 function _same_curve(a, b)
-    return a === b || (
-        a.frequencies == b.frequencies && a.values == b.values &&
-            a.interpolation == b.interpolation
-    )
+    return a === b ||
+        (
+            a.frequencies == b.frequencies &&
+                a.values == b.values &&
+                a.interpolation == b.interpolation
+        )
 end
 
 function _check_composable(a::CrossCorrelationEstimator, b::CrossCorrelationEstimator)
@@ -139,7 +166,10 @@ function Base.vcat(a::CrossCorrelationEstimator, rest::CrossCorrelationEstimator
     end
     bands = reduce((x, y) -> (x..., y...), map(e -> e.bands, estimators))
     return CrossCorrelationEstimator(
-        a.network, bands; num_segments = a.num_segments, segment_duration = a.segment_duration
+        a.network,
+        bands;
+        num_segments = a.num_segments,
+        segment_duration = a.segment_duration,
     )
 end
 
@@ -162,11 +192,15 @@ Detector-only per-pair noise standard deviations over the estimator's bands, wit
 """
 function cross_correlation_standard_deviation(e::CrossCorrelationEstimator)
     return reduce(
-        hcat, map(
+        hcat,
+        map(
             band -> cross_correlation_standard_deviation(
-                e.network, band; observation_time = e.observation_time
-            ), e.bands
-        )
+                e.network,
+                band;
+                observation_time = e.observation_time,
+            ),
+            e.bands,
+        ),
     )
 end
 
@@ -177,10 +211,15 @@ function _pair_overlap_matrix(network::Network, frequencies::AbstractVector{<:Re
     overlap = Matrix{Float64}(undef, length(pair_list), length(frequencies))
     for (index, (first, second)) in enumerate(pair_list)
         overlap[index, :] = overlap_reduction_function(
-            network[first].detector, network[second].detector, frequencies
+            network[first].detector,
+            network[second].detector,
+            frequencies,
         )
     end
     return overlap
 end
 
-_pair_overlap_matrix(e::CrossCorrelationEstimator) = _pair_overlap_matrix(e.network, frequencies(e))
+_pair_overlap_matrix(e::CrossCorrelationEstimator) = _pair_overlap_matrix(
+    e.network,
+    frequencies(e),
+)

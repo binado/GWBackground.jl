@@ -7,10 +7,13 @@ const _GIGAPARSEC = 1000 * MEGAPARSEC
 const _ASTROPHYSICAL_STRAIN_COEFFICIENT = 2 *
     (GRAVITATIONAL_CONSTANT * SOLAR_MASS)^(5 / 3) /
     (
-    3 * π^(1 / 3) * SPEED_OF_LIGHT^2 *
-        _GIGAPARSEC^3 *
-        JULIAN_YEAR_SEC * hubble_constant_si(1.0)
-)
+        3 *
+            π^(1 / 3) *
+            SPEED_OF_LIGHT^2 *
+            _GIGAPARSEC^3 *
+            JULIAN_YEAR_SEC *
+            hubble_constant_si(1.0)
+    )
 
 """`ϕ(M, x) = M^(11/3)/44 − (3/10) x² M^(5/3) + (1/2) x³ M^(2/3)`."""
 function _uniform_phi(total_mass::Real, component_mass::Real)
@@ -20,18 +23,16 @@ function _uniform_phi(total_mass::Real, component_mass::Real)
 end
 
 function _uniform_cumulative_mass_moment_scalar(
-        total_mass::Real,
-        minimum_component_mass::Real,
-        maximum_component_mass::Real
-    )
+    total_mass::Real,
+    minimum_component_mass::Real,
+    maximum_component_mass::Real,
+)
     lower = 2 * minimum_component_mass
-    total_mass <= lower && return zero(
-        float(
-            promote_type(
-                typeof(total_mass), typeof(minimum_component_mass), typeof(maximum_component_mass)
-            )
-        )
-    )
+    total_mass <= lower && return zero(float(promote_type(
+        typeof(total_mass),
+        typeof(minimum_component_mass),
+        typeof(maximum_component_mass),
+    )))
     transition = minimum_component_mass + maximum_component_mass
     upper = 2 * maximum_component_mass
     clipped = clamp(total_mass, lower, upper)
@@ -55,30 +56,34 @@ Cumulative chirp-mass moment `C(M)` of the ordered uniform density
 and the full moment at and above `2 mmax`.
 """
 function uniform_cumulative_mass_moment(
-        total_mass::Real;
-        minimum_component_mass::Real,
-        maximum_component_mass::Real
-    )
+    total_mass::Real;
+    minimum_component_mass::Real,
+    maximum_component_mass::Real,
+)
     minimum_component_mass >= 0 ||
         throw(ArgumentError("minimum_component_mass must be non-negative"))
     maximum_component_mass > minimum_component_mass ||
         throw(ArgumentError("maximum_component_mass must exceed minimum_component_mass"))
     return _uniform_cumulative_mass_moment_scalar(
-        total_mass, minimum_component_mass, maximum_component_mass
+        total_mass,
+        minimum_component_mass,
+        maximum_component_mass,
     )
 end
 
 function uniform_cumulative_mass_moment(
-        total_mass::AbstractArray{<:Real};
-        minimum_component_mass::Real,
-        maximum_component_mass::Real
-    )
+    total_mass::AbstractArray{<:Real};
+    minimum_component_mass::Real,
+    maximum_component_mass::Real,
+)
     minimum_component_mass >= 0 ||
         throw(ArgumentError("minimum_component_mass must be non-negative"))
     maximum_component_mass > minimum_component_mass ||
         throw(ArgumentError("maximum_component_mass must exceed minimum_component_mass"))
     return _uniform_cumulative_mass_moment_scalar.(
-        total_mass, minimum_component_mass, maximum_component_mass
+        total_mass,
+        minimum_component_mass,
+        maximum_component_mass,
     )
 end
 
@@ -101,26 +106,30 @@ end
 Gauss–Legendre nodes. Shape `(frequency, redshift_node)`.
 """
 function uniform_prior_mass_moments(
-        frequencies::AbstractVector{<:Real};
-        minimum_redshift::Real,
-        maximum_redshift::Real,
-        minimum_component_mass::Real,
-        maximum_component_mass::Real,
-        alpha::Real = ISCO_ALPHA,
-        redshift_quadrature_order::Integer = 64
-    )
+    frequencies::AbstractVector{<:Real};
+    minimum_redshift::Real,
+    maximum_redshift::Real,
+    minimum_component_mass::Real,
+    maximum_component_mass::Real,
+    alpha::Real = ISCO_ALPHA,
+    redshift_quadrature_order::Integer = 64,
+)
     !isempty(frequencies) && all(>(0), frequencies) ||
         throw(ArgumentError("frequencies must be non-empty and positive"))
     alpha > 0 || throw(ArgumentError("alpha must be positive"))
     redshift, _ = _redshift_quadrature(
-        minimum_redshift, maximum_redshift, redshift_quadrature_order
+        minimum_redshift,
+        maximum_redshift,
+        redshift_quadrature_order,
     )
     cutoff = [
         alpha / (frequency * (1 + z) * SOLAR_MASS_IN_SECONDS)
-            for frequency in frequencies, z in redshift
+        for frequency in frequencies, z in redshift
     ]
     return uniform_cumulative_mass_moment(
-        cutoff; minimum_component_mass, maximum_component_mass
+        cutoff;
+        minimum_component_mass,
+        maximum_component_mass,
     )
 end
 
@@ -146,22 +155,24 @@ struct InspiralBackground{K, F} <: AbstractBackground
 end
 
 function InspiralBackground(
-        merger_rate;
-        minimum_redshift::Real,
-        maximum_redshift::Real,
-        minimum_component_mass::Real,
-        maximum_component_mass::Real,
-        alpha::Real = ISCO_ALPHA,
-        redshift_quadrature_order::Integer = 64,
-        cosmology = FlatLCDM
-    )
+    merger_rate;
+    minimum_redshift::Real,
+    maximum_redshift::Real,
+    minimum_component_mass::Real,
+    maximum_component_mass::Real,
+    alpha::Real = ISCO_ALPHA,
+    redshift_quadrature_order::Integer = 64,
+    cosmology = FlatLCDM,
+)
     minimum_component_mass >= 0 ||
         throw(ArgumentError("minimum_component_mass must be non-negative"))
     maximum_component_mass > minimum_component_mass ||
         throw(ArgumentError("maximum_component_mass must exceed minimum_component_mass"))
     alpha > 0 || throw(ArgumentError("alpha must be positive"))
     redshift, weights = _redshift_quadrature(
-        minimum_redshift, maximum_redshift, redshift_quadrature_order
+        minimum_redshift,
+        maximum_redshift,
+        redshift_quadrature_order,
     )
     cosmology_map = _cosmology_map(cosmology)
     return InspiralBackground{typeof(cosmology_map), typeof(merger_rate)}(
@@ -171,7 +182,7 @@ function InspiralBackground(
         weights,
         Float64(minimum_component_mass),
         Float64(maximum_component_mass),
-        Float64(alpha)
+        Float64(alpha),
     )
 end
 
@@ -183,23 +194,23 @@ struct _PreparedInspiralBackground{B <: InspiralBackground}
 end
 
 function _prepare_background(
-        bg::InspiralBackground, frequencies::AbstractVector{<:Real}; need_gram = Val(false)
-    )
+    bg::InspiralBackground,
+    frequencies::AbstractVector{<:Real};
+    need_gram = Val(false),
+)
     freq_vec = Float64.(collect(frequencies))
     !isempty(freq_vec) && all(>(0), freq_vec) ||
         throw(ArgumentError("frequencies must be non-empty and positive"))
     cutoff = [
         bg.alpha / (frequency * (1 + z) * SOLAR_MASS_IN_SECONDS)
-            for frequency in freq_vec, z in bg.redshift
+        for frequency in freq_vec, z in bg.redshift
     ]
-    moments = Float64.(
-        uniform_cumulative_mass_moment(
-            cutoff;
-            minimum_component_mass = bg.minimum_component_mass,
-            maximum_component_mass = bg.maximum_component_mass
-        )
-    )
-    f_factor = freq_vec .^ (-7 / 3)
+    moments = Float64.(uniform_cumulative_mass_moment(
+        cutoff;
+        minimum_component_mass = bg.minimum_component_mass,
+        maximum_component_mass = bg.maximum_component_mass,
+    ))
+    f_factor = freq_vec.^(-7 / 3)
     return _PreparedInspiralBackground(bg, freq_vec, moments, f_factor)
 end
 
@@ -208,9 +219,10 @@ function spectral_density(prepared::_PreparedInspiralBackground, Λ::NamedTuple)
     cosmo = _cosmology(bg, Λ)
     rate = _merger_rate(bg, Λ)
     integrand = [
-        bg.redshift_weights[node] * rate[node] /
+        bg.redshift_weights[node] *
+            rate[node] /
             (E(cosmo, bg.redshift[node]) * (1 + bg.redshift[node])^(4 / 3))
-            for node in eachindex(bg.redshift)
+        for node in eachindex(bg.redshift)
     ]
     contracted = prepared.moments * integrand
     coefficient = _ASTROPHYSICAL_STRAIN_COEFFICIENT / H₀(cosmo)
@@ -223,8 +235,10 @@ function spectral_density(bg::InspiralBackground, frequencies::AbstractVector{<:
 end
 
 function spectral_density(
-        bg::InspiralBackground, frequencies::AbstractVector{<:Real}, Λ::NamedTuple
-    )
+    bg::InspiralBackground,
+    frequencies::AbstractVector{<:Real},
+    Λ::NamedTuple,
+)
     return spectral_density(_prepare_background(bg, frequencies), Λ)
 end
 

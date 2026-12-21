@@ -11,7 +11,7 @@ Julia workspace for astrophysical stochastic gravitational-wave background (SGWB
 
 ## Commands
 
-- `just fmt` / `just fmt-check`: format or check Julia sources with Runic (no config file).
+- `just fmt` / `just fmt-check` / `just lint`: format, check, or lint Julia sources with Fatou (`fatou.toml`); `prek install` runs the same checks on staged files.
 - `just test`: run every package's suite through `Pkg.test()`.
 - Narrow check: `julia --project=<Package>/test <Package>/test/test_<area>.jl`.
 - `just pluto`: launch Pluto for the notebooks.

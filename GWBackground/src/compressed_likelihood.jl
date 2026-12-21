@@ -6,19 +6,23 @@ end
 
 # Prepared once per observation; `model` is the catalog the node responses came from.
 struct _CompressedLikelihood{
-        C <: CompactBinaryBackground, M <: _CompressedMean, T <: Real,
-    } <: _AbstractLikelihood
+    C <: CompactBinaryBackground,
+    M <: _CompressedMean,
+    T <: Real,
+} <:
+    _AbstractLikelihood
     model::C
     mean::M
     normalization::T
 end
 
 struct _CompressedProjectedLikelihood{
-        C <: CompactBinaryBackground,
-        M <: _CompressedMean,
-        P,
-        T <: Real,
-    } <: _AbstractLikelihood
+    C <: CompactBinaryBackground,
+    M <: _CompressedMean,
+    P,
+    T <: Real,
+} <:
+    _AbstractLikelihood
     model::C
     mean::M
     shot::_ProjectedShotNoise
@@ -31,9 +35,7 @@ const _UniformCatalog = CompactBinaryBackground{<:Any, <:Any, <:Any, <:_UniformC
 const _PreparedUniformCatalog = _PreparedCompactBinaryBackground{<:_UniformCatalog}
 # The mean can be compressed after whitening. For projected noise, compress the
 # complement of the fixed basis and keep the population-dependent modes separately.
-const _CompressibleShotNoise = Union{
-    _NoShotNoise, _FixedShotNoise, _ProjectedShotNoise,
-}
+const _CompressibleShotNoise = Union{_NoShotNoise, _FixedShotNoise, _ProjectedShotNoise}
 
 @doc raw"""
     _compress_mean(W, b)
@@ -46,7 +48,11 @@ See the "Noise models" page of the user guide for the derivation.
     R = factor.R
     k = size(R, 1)
     rotated = factor.Q' * b
-    return _CompressedMean(R, rotated[1:k], sum(abs2, view(rotated, (k + 1):length(rotated))))
+    return _CompressedMean(
+        R,
+        rotated[1:k],
+        sum(abs2, view(rotated, (k + 1):length(rotated))),
+    )
 end
 
 function _residual_norm2(mean::_CompressedMean, a)
@@ -55,11 +61,9 @@ function _residual_norm2(mean::_CompressedMean, a)
 end
 
 function _build_likelihood(
-        family::_CrossCorrelationFamily{
-            <:_PreparedUniformCatalog, <:_CompressibleShotNoise,
-        },
-        x::Vector{Float64}
-    )
+    family::_CrossCorrelationFamily{<:_PreparedUniformCatalog, <:_CompressibleShotNoise},
+    x::Vector{Float64},
+)
     prepared = family.background
     model = prepared.background
     nodes = if family.shot isa _ProjectedShotNoise
@@ -102,13 +106,23 @@ function _compress_projected(model, shot, F, data)
     return _CompressedProjectedLikelihood(model, mean, shot, projected, normalization)
 end
 
-_prepare_compressed(model, family::_CrossCorrelationFamily{<:Any, _NoShotNoise}, F, data) =
-    _compress_diagonal(model, family.variance.diag, F, data)
 _prepare_compressed(
-    model, family::_CrossCorrelationFamily{<:Any, <:_FixedShotNoise}, F, data
+    model,
+    family::_CrossCorrelationFamily{<:Any, _NoShotNoise},
+    F,
+    data,
+) = _compress_diagonal(model, family.variance.diag, F, data)
+_prepare_compressed(
+    model,
+    family::_CrossCorrelationFamily{<:Any, <:_FixedShotNoise},
+    F,
+    data,
 ) = _compress_fixed(model, family.shot.covariance, F, data)
 _prepare_compressed(
-    model, family::_CrossCorrelationFamily{<:Any, _ProjectedShotNoise}, F, data
+    model,
+    family::_CrossCorrelationFamily{<:Any, _ProjectedShotNoise},
+    F,
+    data,
 ) = _compress_projected(model, family.shot, F, data)
 
 const _Compressed = Union{_CompressedLikelihood, _CompressedProjectedLikelihood}
@@ -120,7 +134,8 @@ function _evaluate_likelihood(ℒ::_Compressed, Λ::NamedTuple)
     merger_rate = _total_merger_rate(model, distances.differential_comoving_volume, rate)
     ess = _relative_ess(model.weighting, nothing; strict = false)
     score = all(isfinite, a) ?
-        _compressed_logpdf(ℒ, distances.luminosity_distance, ratio, a) : -Inf
+        _compressed_logpdf(ℒ, distances.luminosity_distance, ratio, a) :
+        -Inf
     return (;
         loglikelihood = isfinite(score) ? score : -Inf,
         total_merger_rate = merger_rate,
@@ -128,7 +143,12 @@ function _evaluate_likelihood(ℒ::_Compressed, Λ::NamedTuple)
     )
 end
 
-function _compressed_logpdf(likelihood::_CompressedLikelihood, luminosity_distances, ratio, a)
+function _compressed_logpdf(
+    likelihood::_CompressedLikelihood,
+    luminosity_distances,
+    ratio,
+    a,
+)
     norm2 = _residual_norm2(likelihood.mean, a)
     return -0.5 * (norm2 + likelihood.normalization)
 end
@@ -141,8 +161,11 @@ covariance along the retained modes, ``-2\ell = \lVert x_\perp\rVert^2 +
 \lVert L_K^{-1} y\rVert^2 + \log\det K + c``. See the "Noise models" page of the user guide.
 `luminosity_distances` is the on-grid luminosity distance of the cosmology solution.
 """ function _compressed_logpdf(
-        likelihood::_CompressedProjectedLikelihood, luminosity_distances, ratio, a
-    )
+    likelihood::_CompressedProjectedLikelihood,
+    luminosity_distances,
+    ratio,
+    a,
+)
     model = likelihood.model
     weights = _second_moment_weights(model, luminosity_distances, a, ratio)
     B = _reduced_shot_covariance(likelihood.shot, weights)

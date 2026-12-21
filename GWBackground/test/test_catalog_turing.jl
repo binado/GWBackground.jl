@@ -2,10 +2,10 @@ using Distributions: Uniform, logpdf
 using ForwardDiff: ForwardDiff
 using BackgroundCosmology: FlatLCDM, luminosity_distance
 using GWBackground:
-    GWBackground,
     AbstractBackground,
     CompactBinaryBackground,
     CrossCorrelationEstimator,
+    GWBackground,
     InspiralBackground,
     Network,
     ReferenceIntensityCatalog,
@@ -44,8 +44,10 @@ end
 
 struct _TuringPowerLawToy <: AbstractBackground end
 GWBackground.spectral_density(
-    ::_TuringPowerLawToy, frequencies::AbstractVector{<:Real}, Λ::NamedTuple
-) = Λ.A .* (frequencies ./ 30.0) .^ Λ.α
+    ::_TuringPowerLawToy,
+    frequencies::AbstractVector{<:Real},
+    Λ::NamedTuple,
+) = Λ.A .* (frequencies ./ 30.0).^Λ.α
 
 const _BAND = range(30.0; step = 30.0, length = 3)
 const _DETECTORS = Network([:H1, :L1, :V1])
@@ -55,7 +57,10 @@ const _SKY = SkySample([0.2, 1.4, 2.6, 4.0], [0.3, -0.4, 0.8, -0.2], fill(0.25, 
 # One effective segment spanning `observation_time` Julian years.
 function _turing_estimator(network, frequencies, observation_time)
     return CrossCorrelationEstimator(
-        network, frequencies; num_segments = 1, segment_duration = year_to_second(observation_time)
+        network,
+        frequencies;
+        num_segments = 1,
+        segment_duration = year_to_second(observation_time),
     )
 end
 
@@ -68,14 +73,17 @@ end
 function _catalog(weighting = UniformWeights(); merger_rate = (z, Λ) -> Λ.R₀)
     cosmology = FlatLCDM(67.66, 0.3)
     reference_frequencies = range(20.0; step = 20.0, length = 6)
-    intensity = hcat(fill(1.0e-43, length(reference_frequencies)), fill(2.0e-43, length(reference_frequencies)))
+    intensity = hcat(
+        fill(1.0e-43, length(reference_frequencies)),
+        fill(2.0e-43, length(reference_frequencies)),
+    )
     catalog = ReferenceIntensityCatalog(;
         frequencies = reference_frequencies,
         intensity,
         intrinsic = (mass_1 = [30.0, 36.0], mass_2 = [20.0, 29.0]),
         proposal_log_prob = zeros(2),
         reference_redshift = 0.05,
-        reference_distance = luminosity_distance(cosmology, 0.05)
+        reference_distance = luminosity_distance(cosmology, 0.05),
     )
     return CompactBinaryBackground(
         catalog;
@@ -83,14 +91,13 @@ function _catalog(weighting = UniformWeights(); merger_rate = (z, Λ) -> Λ.R₀
         num_redshift_nodes = 6,
         merger_rate,
         minimum_redshift = 0.05,
-        maximum_redshift = 1.0
+        maximum_redshift = 1.0,
     )
 end
 
 function _observed_matrix(family, Λ = _Λ)
     expected = expected_cross_correlation(family, Λ)
     σ = sqrt.(diag(GWBackground.covariance(family, Λ)))
-    n = length(σ)
     # Perturb counted entries deterministically so residuals are non-zero.
     perturbation = similar(expected, Float64)
     fill!(perturbation, 0.0)
@@ -133,8 +140,11 @@ end
     for (label, bg, shot_noise, sky) in configs
         @testset "$label (masked)" begin
             corr = distribution(
-                _turing_estimator(_DETECTORS, frequencies, 1.0), bg;
-                mask, shot_noise, sky,
+                _turing_estimator(_DETECTORS, frequencies, 1.0),
+                bg;
+                mask,
+                shot_noise,
+                sky,
             )
             X = _observed_matrix(corr, _Λ)
             ℒ = likelihood(corr, X)
@@ -146,9 +156,13 @@ end
             @test Turing.logjoint(tm, proposal) ≈ prior_val + ll_ref atol = 1.0e-10 rtol = 0
 
             # Derived sites are recorded for CompactBinaryBackground.
-            recorded = DynamicPPL.ParamsWithStats(DynamicPPL.InitFromParams(proposal), tm).params
+            recorded = DynamicPPL.ParamsWithStats(
+                DynamicPPL.InitFromParams(proposal),
+                tm,
+            ).params
             @test recorded[@varname(total_merger_rate)] ≈ total_merger_rate(bg, proposal)
-            @test recorded[@varname(importance_relative_ess)] ≈ importance_relative_ess(bg, proposal)
+            @test recorded[@varname(importance_relative_ess)] ≈
+                importance_relative_ess(bg, proposal)
 
             # ForwardDiff gradients through Turing.loglikelihood and Turing.logjoint.
             ll_turing(v) = Turing.loglikelihood(tm, params(v))
@@ -159,12 +173,20 @@ end
             g_ref = ForwardDiff.gradient(ll_bound, x)
             @test all(isfinite, g_ll) && !iszero(g_ll)
             @test g_ll ≈ g_ref rtol = 1.0e-10
-            @test g_lj ≈ ForwardDiff.gradient(v -> _prior_density(params(v)) + ll_bound(v), x) rtol = 1.0e-10
+            @test g_lj ≈
+                ForwardDiff.gradient(
+                    v -> _prior_density(params(v)) + ll_bound(v),
+                    x,
+                ) rtol = 1.0e-10
 
             # Caller conditioning preserves logjoint and derivatives.
             conditioned = tm | (; Ωₘ = x[2], R₀ = x[3])
-            @test Turing.logjoint(conditioned, (; H₀ = x[1])) ≈ prior_val + ll_ref atol = 1.0e-10 rtol = 0
-            @test ForwardDiff.derivative(h -> Turing.logjoint(conditioned, (; H₀ = h)), x[1]) ≈
+            @test Turing.logjoint(conditioned, (; H₀ = x[1])) ≈
+                prior_val + ll_ref atol = 1.0e-10 rtol = 0
+            @test ForwardDiff.derivative(
+                h -> Turing.logjoint(conditioned, (; H₀ = h)),
+                x[1],
+            ) ≈
                 g_lj[1] rtol = 1.0e-10
         end
     end
@@ -187,12 +209,21 @@ end
     @test Turing.loglikelihood(insp_tm, _Λ) ≈ loglikelihood(insp_ℒ, _Λ)
     @test Turing.logjoint(insp_tm, _Λ) ≈ _prior_density(_Λ) + loglikelihood(insp_ℒ, _Λ)
     conditioned = insp_tm | (; Ωₘ = _Λ.Ωₘ, R₀ = _Λ.R₀)
-    g_conditioned = ForwardDiff.derivative(h -> Turing.logjoint(conditioned, (; H₀ = h)), _Λ.H₀)
-    g_bound = ForwardDiff.derivative(h -> loglikelihood(insp_ℒ, merge(_Λ, (; H₀ = h))), _Λ.H₀)
+    g_conditioned = ForwardDiff.derivative(
+        h -> Turing.logjoint(conditioned, (; H₀ = h)),
+        _Λ.H₀,
+    )
+    g_bound = ForwardDiff.derivative(
+        h -> loglikelihood(insp_ℒ, merge(_Λ, (; H₀ = h))),
+        _Λ.H₀,
+    )
     @test isfinite(g_conditioned) && !iszero(g_conditioned)
     @test g_conditioned ≈ g_bound rtol = 1.0e-10
 
-    insp_recorded = DynamicPPL.ParamsWithStats(DynamicPPL.InitFromParams(_Λ), insp_tm).params
+    insp_recorded = DynamicPPL.ParamsWithStats(
+        DynamicPPL.InitFromParams(_Λ),
+        insp_tm,
+    ).params
     @test !haskey(insp_recorded, @varname(total_merger_rate))
     @test !haskey(insp_recorded, @varname(importance_relative_ess))
 
@@ -203,21 +234,29 @@ end
     toy_ℒ = likelihood(toy_corr, toy_X)
     toy_tm = gwbackground_turing_model(toy_ℒ, _power_law_prior())
 
-    toy_prior = logpdf(Uniform(1.0e-48, 1.0e-46), toy_Λ.A) + logpdf(Uniform(-2.0, 1.0), toy_Λ.α)
+    toy_prior = logpdf(Uniform(1.0e-48, 1.0e-46), toy_Λ.A) +
+        logpdf(Uniform(-2.0, 1.0), toy_Λ.α)
     @test Turing.loglikelihood(toy_tm, toy_Λ) ≈ loglikelihood(toy_ℒ, toy_Λ)
     @test Turing.logjoint(toy_tm, toy_Λ) ≈ toy_prior + loglikelihood(toy_ℒ, toy_Λ)
-    toy_recorded = DynamicPPL.ParamsWithStats(DynamicPPL.InitFromParams(toy_Λ), toy_tm).params
+    toy_recorded = DynamicPPL.ParamsWithStats(
+        DynamicPPL.InitFromParams(toy_Λ),
+        toy_tm,
+    ).params
     @test !haskey(toy_recorded, @varname(total_merger_rate))
     @test !haskey(toy_recorded, @varname(importance_relative_ess))
 end
 
 @testset "nonfinite proposals reject with -Inf and programming errors propagate" begin
-    bad_reweighting = _catalog(Reweighting((intrinsic, Λ) -> Λ.R₀ > 40 ? [NaN, 0.0] : zeros(2)))
+    bad_reweighting = _catalog(Reweighting(
+        (intrinsic, Λ) -> Λ.R₀ > 40 ? [NaN, 0.0] : zeros(2),
+    ))
     for shot_noise in (ShotNoise.None(), ShotNoise.Full(), ShotNoise.Fixed(_Λ))
         sky = shot_noise isa ShotNoise.None ? nothing : _SKY
         corr = distribution(
-            _turing_estimator(_DETECTORS, _BAND, 1.0), bad_reweighting;
-            shot_noise, sky,
+            _turing_estimator(_DETECTORS, _BAND, 1.0),
+            bad_reweighting;
+            shot_noise,
+            sky,
         )
         X = _observed_matrix(corr, _Λ)
         ℒ = likelihood(corr, X)
@@ -235,10 +274,15 @@ end
     end
     proj_bg = _catalog(; merger_rate = rate)
     proj_corr = distribution(
-        _turing_estimator(_DETECTORS, _BAND, 1.0), proj_bg;
-        shot_noise = ShotNoise.Projected(_Λ; rank = 2), sky = _SKY,
+        _turing_estimator(_DETECTORS, _BAND, 1.0),
+        proj_bg;
+        shot_noise = ShotNoise.Projected(_Λ; rank = 2),
+        sky = _SKY,
     )
-    proj_tm = gwbackground_turing_model(likelihood(proj_corr, _observed_matrix(proj_corr, _Λ)), _full_prior())
+    proj_tm = gwbackground_turing_model(
+        likelihood(proj_corr, _observed_matrix(proj_corr, _Λ)),
+        _full_prior(),
+    )
     @test Turing.logjoint(proj_tm, merge(_Λ, (; R₀ = 50.0))) == -Inf
     @test Turing.loglikelihood(proj_tm, merge(_Λ, (; R₀ = 70.0))) == -Inf
 
@@ -246,21 +290,29 @@ end
     struct _BoomError <: Exception end
     boom_bg = _catalog(; merger_rate = (z, Λ) -> throw(_BoomError()))
     boom_corr = distribution(_turing_estimator(_DETECTORS, _BAND, 1.0), boom_bg)
-    boom_tm = gwbackground_turing_model(likelihood(boom_corr, zeros(3, length(_BAND))), _full_prior())
+    boom_tm = gwbackground_turing_model(
+        likelihood(boom_corr, zeros(3, length(_BAND))),
+        _full_prior(),
+    )
     @test_throws _BoomError Turing.logjoint(boom_tm, _Λ)
 end
 
 @testset "NUTS smoke sample on conditioned bound likelihood" begin
     bg = _catalog()
     corr = distribution(
-        _turing_estimator(_DETECTORS, _BAND, 1.0), bg;
-        shot_noise = ShotNoise.Full(), sky = _SKY,
+        _turing_estimator(_DETECTORS, _BAND, 1.0),
+        bg;
+        shot_noise = ShotNoise.Full(),
+        sky = _SKY,
     )
     X = _observed_matrix(corr, _Λ)
     tm = gwbackground_turing_model(likelihood(corr, X), _full_prior()) | (; R₀ = _Λ.R₀)
     chain = sample(
-        tm, Turing.NUTS(2, 0.8), 2;
-        progress = false, initial_params = InitFromParams((; H₀ = _Λ.H₀, Ωₘ = _Λ.Ωₘ))
+        tm,
+        Turing.NUTS(2, 0.8),
+        2;
+        progress = false,
+        initial_params = InitFromParams((; H₀ = _Λ.H₀, Ωₘ = _Λ.Ωₘ)),
     )
     @test size(chain, 1) == 2
 end

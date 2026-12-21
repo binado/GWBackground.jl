@@ -4,10 +4,10 @@ using LinearAlgebra: Symmetric, dot, logdet
 using Random: Xoshiro
 using ForwardDiff: ForwardDiff
 using GWBackground:
-    GWBackground,
     CompactBinaryBackground,
-    CrossCorrelationMeasurement,
     CrossCorrelationEstimator,
+    CrossCorrelationMeasurement,
+    GWBackground,
     InspiralBackground,
     Network,
     ReferenceIntensityCatalog,
@@ -21,14 +21,14 @@ using GWBackground:
     cross_correlation_vector,
     detector_pairs,
     distribution,
-    select_network,
-    shot_noise_components,
-    simulate_cbc_background_data,
     expected_cross_correlation,
     gwbackground_turing_model,
     importance_relative_ess,
     likelihood,
     loglikelihood,
+    select_network,
+    shot_noise_components,
+    simulate_cbc_background_data,
     spectral_density,
     total_merger_rate
 using JLD2: JLD2
@@ -38,7 +38,10 @@ using Test
 # One effective segment spanning `observation_time` Julian years.
 function _integration_estimator(network, frequencies, observation_time)
     return CrossCorrelationEstimator(
-        network, frequencies; num_segments = 1, segment_duration = year_to_second(observation_time)
+        network,
+        frequencies;
+        num_segments = 1,
+        segment_duration = year_to_second(observation_time),
     )
 end
 using Turing
@@ -80,10 +83,8 @@ using Turing: DynamicPPL
     Λ = (; H₀ = 67.66, Ωₘ = 0.3096, R₀ = 30.0)
     @test length(spectral_density(cbc, grid, Λ)) == 5
     @test length(spectral_density(inspiral, grid, Λ)) == 5
-    @test spectral_density(cbc, grid)(Λ) ≈
-        spectral_density(cbc, grid, Λ)
-    @test spectral_density(inspiral, grid)(Λ) ≈
-        spectral_density(inspiral, grid, Λ)
+    @test spectral_density(cbc, grid)(Λ) ≈ spectral_density(cbc, grid, Λ)
+    @test spectral_density(inspiral, grid)(Λ) ≈ spectral_density(inspiral, grid, Λ)
 
     # Round-trip a uniformly-spaced CrossCorrelationMeasurement through JLD2 for likelihood scoring.
     network = Network([:H1, :L1, :V1])
@@ -96,31 +97,45 @@ using Turing: DynamicPPL
     tmp_h5 = tempname() * ".jld2"
     try
         template_corr = distribution(
-            _integration_estimator(network, uniform_freqs, 1.0), cbc;
-            mask, shot_noise = ShotNoise.None(),
+            _integration_estimator(network, uniform_freqs, 1.0),
+            cbc;
+            mask,
+            shot_noise = ShotNoise.None(),
         )
         X_expected = expected_cross_correlation(template_corr, Λ)
         JLD2.save_object(
             tmp_h5,
             CrossCorrelationMeasurement(
-                _integration_estimator(network, uniform_freqs, 1.0), X_expected, [4, 4]
-            )
+                _integration_estimator(network, uniform_freqs, 1.0),
+                X_expected,
+                [4, 4],
+            ),
         )
         measurement = JLD2.load_object(tmp_h5)
         X = measurement.cross_correlation_estimator
         x = [70.0, 0.31, 35.0]
         params(v) = (; H₀ = v[1], Ωₘ = v[2], R₀ = v[3])
 
-        for (label, bg) in (("CompactBinaryBackground", cbc), ("InspiralBackground", inspiral))
+        for (label, bg) in (
+                ("CompactBinaryBackground", cbc),
+                ("InspiralBackground", inspiral),
+            )
             @testset "$label masked likelihood and gradients" begin
                 corr = distribution(
-                    _integration_estimator(network, GWBackground.frequencies(measurement), 1.0), bg;
-                    mask, shot_noise = ShotNoise.None(),
+                    _integration_estimator(
+                        network,
+                        GWBackground.frequencies(measurement),
+                        1.0,
+                    ),
+                    bg;
+                    mask,
+                    shot_noise = ShotNoise.None(),
                 )
                 ℒ = likelihood(corr, X)
                 ℒ_dir = _direct_likelihood(corr, X)
 
-                @test loglikelihood(ℒ, params(x)) ≈ loglikelihood(ℒ_dir, params(x)) atol = 1.0e-10 rtol = 0
+                @test loglikelihood(ℒ, params(x)) ≈
+                    loglikelihood(ℒ_dir, params(x)) atol = 1.0e-10 rtol = 0
                 g_comp = ForwardDiff.gradient(v -> loglikelihood(ℒ, params(v)), x)
                 g_dir = ForwardDiff.gradient(v -> loglikelihood(ℒ_dir, params(v)), x)
                 @test g_comp ≈ g_dir atol = 1.0e-8 rtol = 1.0e-8
@@ -129,8 +144,10 @@ using Turing: DynamicPPL
 
         # Construct and score a conditioned Turing model on the masked reloaded measurement.
         corr = distribution(
-            _integration_estimator(network, GWBackground.frequencies(measurement), 1.0), cbc;
-            mask, shot_noise = ShotNoise.None(),
+            _integration_estimator(network, GWBackground.frequencies(measurement), 1.0),
+            cbc;
+            mask,
+            shot_noise = ShotNoise.None(),
         )
         ℒ = likelihood(corr, X)
 
@@ -151,14 +168,18 @@ using Turing: DynamicPPL
         expected_ll = loglikelihood(ℒ, full_proposal)
 
         @test Turing.logprior(unconditioned, full_proposal) ≈ full_prior
-        @test Turing.loglikelihood(unconditioned, full_proposal) ≈ expected_ll atol = 1.0e-10 rtol = 0
-        @test Turing.logjoint(tm, (; H₀ = proposal_H₀)) ≈ full_prior + expected_ll atol = 1.0e-10 rtol = 0
+        @test Turing.loglikelihood(unconditioned, full_proposal) ≈
+            expected_ll atol = 1.0e-10 rtol = 0
+        @test Turing.logjoint(tm, (; H₀ = proposal_H₀)) ≈
+            full_prior + expected_ll atol = 1.0e-10 rtol = 0
 
         recorded = DynamicPPL.ParamsWithStats(
-            DynamicPPL.InitFromParams((; H₀ = proposal_H₀)), tm
+            DynamicPPL.InitFromParams((; H₀ = proposal_H₀)),
+            tm,
         ).params
         @test recorded[@varname(total_merger_rate)] ≈ total_merger_rate(cbc, full_proposal)
-        @test recorded[@varname(importance_relative_ess)] ≈ importance_relative_ess(cbc, full_proposal)
+        @test recorded[@varname(importance_relative_ess)] ≈
+            importance_relative_ess(cbc, full_proposal)
     finally
         isfile(tmp_h5) && rm(tmp_h5)
     end
@@ -174,12 +195,16 @@ end
     kwargs = (; num_segments = 4, segment_duration = 4.0)
     bands(net) = vcat(
         CrossCorrelationEstimator(net, 30.0:10.0:50.0; kwargs...),
-        CrossCorrelationEstimator(net, 70.0:20.0:110.0; kwargs...)
+        CrossCorrelationEstimator(net, 70.0:20.0:110.0; kwargs...),
     )
     union_estimator, sub_estimator = bands(network), bands(sub)
 
     drawn = simulate_cbc_background_data(
-        Xoshiro(11), union_estimator, _likelihood_population(), TaylorF2(); detector_noise = true
+        Xoshiro(11),
+        union_estimator,
+        _likelihood_population(),
+        TaylorF2();
+        detector_noise = true,
     )
     @test sum(drawn.segment_counts) > 0
     @test size(drawn.cross_correlation_estimator) == (3, 6)
@@ -196,13 +221,20 @@ end
     # The combined draw scores on the full network and, after selection, on a subnetwork.
     selected = select_network(reloaded, sub)
     @test detector_pairs(selected) == [(:H1, :L1)]
-    @test selected.cross_correlation_estimator == reloaded.cross_correlation_estimator[1:1, :]
+    @test selected.cross_correlation_estimator ==
+        reloaded.cross_correlation_estimator[1:1, :]
     @test_throws ArgumentError likelihood(distribution(sub_estimator, model), reloaded)
     @test_throws ArgumentError likelihood(distribution(union_estimator, model), selected)
 
-    masks = (union = Bool[1 0 1 1 1 1; 1 1 0 1 1 1; 1 1 1 1 0 1], sub = Bool[1, 1, 0, 1, 1, 1])
+    masks = (
+        union = Bool[1 0 1 1 1 1; 1 1 0 1 1 1; 1 1 1 1 0 1],
+        sub = Bool[1, 1, 0, 1, 1, 1],
+    )
     strategies = (
-        ShotNoise.None(), ShotNoise.Full(), ShotNoise.Fixed(Λ₀), ShotNoise.Projected(Λ₀; rank = 3),
+        ShotNoise.None(),
+        ShotNoise.Full(),
+        ShotNoise.Fixed(Λ₀),
+        ShotNoise.Projected(Λ₀; rank = 3),
     )
     scored = (
         (union_estimator, masks.union, reloaded),
@@ -216,8 +248,16 @@ end
         direct = -(length(x) * log(2π) + logdet(Symmetric(Σ)) + dot(x - μ, Σ \ (x - μ))) / 2
         ℒ = likelihood(family, data)
         @test loglikelihood(ℒ, Λ) ≈ direct rtol = 1.0e-8
-        @test loglikelihood(ℒ, Λ) ≈ loglikelihood(_direct_likelihood(family, data.cross_correlation_estimator), Λ) rtol = 1.0e-8
-        @test loglikelihood(ℒ, Λ) ≈ loglikelihood(likelihood(family, data.cross_correlation_estimator), Λ) rtol = 1.0e-12
+        @test loglikelihood(ℒ, Λ) ≈
+            loglikelihood(
+                _direct_likelihood(family, data.cross_correlation_estimator),
+                Λ,
+            ) rtol = 1.0e-8
+        @test loglikelihood(ℒ, Λ) ≈
+            loglikelihood(
+                likelihood(family, data.cross_correlation_estimator),
+                Λ,
+            ) rtol = 1.0e-12
 
         # Optimal amplitude weights agree with the dense solve.
         w = amplitude_weights(family, Λ)
