@@ -1,18 +1,18 @@
-# Format tracked Julia files in place with Fatou (CI enforces it).
+# Format everything in place with Fatou (CI enforces it).
 fmt:
-    git ls-files -z -- '*.jl' | xargs -0 fatou format
+    fatou format .
 
-# Fail if any tracked file is not Fatou-formatted (what CI runs).
+# Fail if any file is not Fatou-formatted (what CI runs).
 fmt-check:
-    git ls-files -z -- '*.jl' | xargs -0 fatou format --check
+    fatou format --check .
 
-# Lint every tracked Julia file with Fatou.
+# Lint every Julia file with Fatou.
 lint:
-    git ls-files -z -- '*.jl' | xargs -0 fatou lint
+    fatou lint .
 
 # Apply safe Fatou lint fixes in place (run `just fmt` afterward).
 lint-fix:
-    git ls-files -z -- '*.jl' | xargs -0 fatou lint --fix
+    fatou lint --fix .
 
 test:
     julia --project=GWPopulations -e 'using Pkg; Pkg.test()'
