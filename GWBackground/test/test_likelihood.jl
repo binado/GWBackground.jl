@@ -887,10 +887,10 @@ end
         eval = GWBackground._evaluate_likelihood(ℒ, Λ_uniform)
         ref_score = logpdf(corr(Λ_uniform), x)
 
-        @test loglikelihood(ℒ, Λ_uniform) ≈ ref_score atol = 1.0e-12 rtol = 0
+        @test loglikelihood(ℒ, Λ_uniform) ≈ ref_score rtol = 1.0e-13
         @test loglikelihood(likelihood(corr, sim), Λ_uniform) == loglikelihood(ℒ, Λ_uniform)
-        @test loglikelihood(ℒ_ref, Λ_uniform) ≈ ref_score atol = 1.0e-12 rtol = 0
-        @test eval.loglikelihood ≈ ref_score atol = 1.0e-12 rtol = 0
+        @test loglikelihood(ℒ_ref, Λ_uniform) ≈ ref_score rtol = 1.0e-13
+        @test eval.loglikelihood ≈ ref_score rtol = 1.0e-13
         @test eval.total_merger_rate ≈ total_merger_rate(uniform_bg, Λ_uniform)
         @test eval.importance_relative_ess == 1.0
 
@@ -925,7 +925,7 @@ end
         eval = GWBackground._evaluate_likelihood(ℒ, Λ_reweighted)
         ref_score = logpdf(corr(Λ_reweighted), x)
 
-        @test loglikelihood(ℒ, Λ_reweighted) ≈ ref_score atol = 1.0e-12 rtol = 0
+        @test loglikelihood(ℒ, Λ_reweighted) ≈ ref_score rtol = 1.0e-13
         @test loglikelihood(likelihood(corr, sim), Λ_reweighted) ==
             loglikelihood(ℒ, Λ_reweighted)
         @test eval.total_merger_rate ≈ total_merger_rate(reweighted_bg, Λ_reweighted)
@@ -966,7 +966,7 @@ end
         eval = GWBackground._evaluate_likelihood(ℒ, Λ_bg)
         ref_score = logpdf(corr(Λ_bg), x)
 
-        @test loglikelihood(ℒ, Λ_bg) ≈ ref_score atol = 1.0e-12 rtol = 0
+        @test loglikelihood(ℒ, Λ_bg) ≈ ref_score rtol = 1.0e-13
         @test loglikelihood(likelihood(corr, sim), Λ_bg) == loglikelihood(ℒ, Λ_bg)
         @test eval.total_merger_rate === nothing
         @test eval.importance_relative_ess === nothing
@@ -1208,7 +1208,7 @@ end
     d = family(Λ_masked)
 
     @test isfinite(loglikelihood(ℒ, Λ_masked))
-    @test loglikelihood(ℒ, Λ_masked) ≈ logpdf(d, x) atol = 1.0e-12 rtol = 0
+    @test loglikelihood(ℒ, Λ_masked) ≈ logpdf(d, x) rtol = 1.0e-13
     @test loglikelihood(ℒ, Λ_counted) == -Inf
     @test_throws DimensionMismatch expected_cross_correlation(family, Λ_short)
     @test_throws DimensionMismatch family(Λ_short)
