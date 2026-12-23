@@ -545,12 +545,25 @@ function split_events_into_segments(
     ]
 end
 
-# `events` with the gravitational-wave luminosity distance in Mpc of each redshift, under the
-# cosmology and modified propagation of the redshift law `z`.
-function _with_luminosity_distance(events::StructVector, z::RedshiftDistribution)
-    cosmology = Hubble.ustrip(Hubble.cosmology(z.params))
+"""
+    with_luminosity_distance(events::StructVector, redshifts::RedshiftDistribution)
+
+A copy of `events` with a `luminosity_distance` field, the gravitational-wave luminosity
+distance in Mpc of each event's `redshift`: `Hubble.luminosity_distance` in the cosmology
+of `redshifts.params`, times [`propagation_distance_ratio`](@ref) for those parameters. The
+other columns are shared with `events`.
+
+Throws an `ArgumentError` when `events` already has a `luminosity_distance` field, or for
+propagation parameters that [`propagation_distance_ratio`](@ref) rejects.
+"""
+function with_luminosity_distance(events::StructVector, redshifts::RedshiftDistribution)
+    :luminosity_distance in propertynames(StructArrays.components(events)) &&
+        throw(ArgumentError(
+            "events already have a `luminosity_distance` field; it is derived from `redshift`",
+        ))
+    cosmology = Hubble.ustrip(Hubble.cosmology(redshifts.params))
     distance = Hubble.luminosity_distance.(Ref(cosmology), events.redshift) .*
-        propagation_distance_ratio(events.redshift, z.params)
+        propagation_distance_ratio(events.redshift, redshifts.params)
     return StructArray((;
         StructArrays.components(events)...,
         luminosity_distance = distance,
@@ -570,9 +583,8 @@ Simulate a compact-binary background measurement on `estimator` from the `GWDist
    `segment_duration` `T` and the observer-frame rate `total_merger_rate(pop[:redshift])`;
 2. `rand(rng, timed, sum(counts))` with `timed = pop` when `pop` has an `arrival_time` entry
    and otherwise `pop` merged with `arrival_time = Uniform(-T / 2, T / 2)`;
-3. a `luminosity_distance` field in Mpc on every event: `Hubble.luminosity_distance` of its
-   redshift in the cosmology of `pop[:redshift].params`, times
-   [`propagation_distance_ratio`](@ref) for those parameters;
+3. [`with_luminosity_distance`](@ref) with `pop[:redshift]`, so `pop` must not have a
+   `luminosity_distance` entry of its own;
 4. [`split_events_into_segments`](@ref) and [`project_background`](@ref) with the same `rng`
    and keywords.
 
@@ -598,7 +610,7 @@ function simulate_cbc_background_data(
     timed = :arrival_time in keys(pop) ?
         pop :
         merge(pop, Population(; arrival_time = Uniform(-T / 2, T / 2)))
-    events = _with_luminosity_distance(rand(rng, timed, sum(counts)), redshifts)
+    events = with_luminosity_distance(rand(rng, timed, sum(counts)), redshifts)
     segments = split_events_into_segments(events, counts)
     return project_background(rng, estimator, segments, generator; detector_noise, outside)
 end

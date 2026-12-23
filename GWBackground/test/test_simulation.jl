@@ -22,7 +22,8 @@ using GWBackground:
     simulation,
     split_events_into_segments,
     total_merger_rate,
-    waveform_parameters
+    waveform_parameters,
+    with_luminosity_distance
 using GWDistributions:
     MadauDickinson,
     OrderedUniformSourceMassPair,
@@ -965,12 +966,19 @@ end
             xi_n = 2.0,
         ),
     )
-    events = GWBackground._with_luminosity_distance(
-        StructArray((; redshift = [1.0])),
-        redshifts,
-    )
+    events = with_luminosity_distance(StructArray((; redshift = [1.0])), redshifts)
     electromagnetic = luminosity_distance(FlatLCDM(67.66, 0.3096), 1.0)
     @test only(events.luminosity_distance) ≈ 1.15 * electromagnetic rtol = 1.0e-12
+
+    # A distance that is already there is rejected rather than overwritten.
+    @test_throws ArgumentError with_luminosity_distance(events, redshifts)
+    pop = merge(_cbc_population(), Population(; luminosity_distance = Uniform(1.0, 2.0)))
+    @test_throws ArgumentError simulate_cbc_background_data(
+        Xoshiro(1),
+        estimator,
+        pop,
+        TaylorF2(),
+    )
 end
 
 # Seeded fixture: about 280 events over 150 segments of 4 s on three detectors, drawn in

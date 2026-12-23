@@ -96,8 +96,6 @@ et_data = select_network(m, et)        # the ET rows of the same draw
 ```julia
 using Distributions: Uniform
 using GWDistributions: Population, second_to_year, total_merger_rate
-using StructArrays: StructArray, StructArrays
-import Hubble
 
 T = 2048.0                                     # seconds
 estimator = CrossCorrelationEstimator(network, 2.0:1.0:200.0;
@@ -108,14 +106,7 @@ rate = total_merger_rate(pop[:redshift])       # observer-frame Hz
 counts = draw_num_events_per_segment(rng, estimator.observation_time, rate, T)
 timed = :arrival_time in keys(pop) ? pop :
     merge(pop, Population(; arrival_time = Uniform(-T / 2, T / 2)))
-redshifts_law = pop[:redshift]
-cosmology = Hubble.ustrip(Hubble.cosmology(redshifts_law.params))
-drawn = rand(rng, timed, sum(counts))
-events = StructArray((;
-    StructArrays.components(drawn)...,
-    luminosity_distance = Hubble.luminosity_distance.(Ref(cosmology), drawn.redshift) .*
-        propagation_distance_ratio(drawn.redshift, redshifts_law.params),
-))
+events = with_luminosity_distance(rand(rng, timed, sum(counts)), pop[:redshift])
 segments = split_events_into_segments(events, counts)
 measurement = project_background(rng, estimator, segments, generator;
     detector_noise = true, outside = :zero)
@@ -127,7 +118,7 @@ measurement = project_background(rng, estimator, segments, generator;
 - Cache `counts`, the flat `events` and `T` together (for example with JLD2). `split_events_into_segments(events, counts)` rebuilds the per-segment views without copying, and [`project_background`](@ref) derives the counts from their lengths.
 - Projection replays exactly from the same RNG state at its entry: keep a copy (`copy(rng)`) or a seed to redraw the same detector noise with other settings. Quiet projection draws no random numbers. Results do not depend on the thread count beyond summation roundoff, and peak projection memory is bounded by the thread count rather than the number of segments.
 - Events are shared across bands of a composed estimator. Projecting the same `segments` onto separate networks shares events but not detector noise; to obtain identical noisy pairs, project once onto the union network and take subnetworks with [`select_network`](@ref).
-- For a fixed number of events (for example in importance-sampling studies) call `rand(rng, pop, n)` directly. `QuasiMonteCarlo.sample(n, pop, alg)` remains available for importance sampling with its sample-count restrictions (`SobolSample` needs a power of two), but does not simulate physical observations, whose totals are Poisson.
+- For a fixed number of events (for example in importance-sampling studies) call `rand(rng, pop, n)` directly; its events carry no distance, so pass them through [`with_luminosity_distance`](@ref)`(events, pop[:redshift])` before projecting. `QuasiMonteCarlo.sample(n, pop, alg)` remains available for importance sampling with its sample-count restrictions (`SobolSample` needs a power of two), but does not simulate physical observations, whose totals are Poisson.
 - The sampling sequence changed with this API: regenerate any cached event draws or measurements produced with the removed event pools.
 
 ## Shot-noise budget and amplitude weights
@@ -281,13 +272,13 @@ The table below maps removed transitional APIs to the current API. External call
 | `CrossCorrelationModel(bg, net, freqs; observation_time, ...)` | [`distribution`](@ref)`(`[`CrossCorrelationEstimator`](@ref)`(net, freqs; num_segments, segment_duration), bg; ...)` | Exposure comes from the estimator's segmentation. For a total-time-only analysis use one effective segment of `year_to_second(observation_time)` seconds. |
 | `distribution(correlation, Λ)` | `family(Λ)` | Call the family returned by `distribution(estimator, bg; ...)`. |
 | `simulate_cross_correlation(rng, ...; simulate_detector_noise)` | [`simulate_cbc_background_data`](@ref)`(rng, estimator, pop, generator; detector_noise)` | Strain spectra become `rand(rng, `[`simulation`](@ref)`(estimator, `[`FixedSpectrumInjection`](@ref)`(Sₕ)))`. |
-| `draw_event_pool(sampler, intrinsic, redshifts, n)` | `rand(rng, pop, n)` or `QuasiMonteCarlo.sample(n, pop, alg)`, with `pop = merge(intrinsic, extrinsic(redshifts))` | Observer rate: `total_merger_rate(pop[:redshift])`. Simulations no longer take a pool; regenerate cached pools and draws. |
+| `draw_event_pool(sampler, intrinsic, redshifts, n)` | `rand(rng, pop, n)` or `QuasiMonteCarlo.sample(n, pop, alg)`, with `pop = merge(intrinsic, extrinsic(redshifts))`, then [`with_luminosity_distance`](@ref)`(events, redshifts)` | The draws themselves carry no `luminosity_distance`. Observer rate: `total_merger_rate(pop[:redshift])`. Simulations no longer take a pool; regenerate cached pools and draws. |
 | `rand(rng, simulation(estimator, CBCBackgroundInjection(sources, generator; observer_rate_hz)))` | [`simulate_cbc_background_data`](@ref), or [`draw_num_events_per_segment`](@ref), [`split_events_into_segments`](@ref) and [`project_background`](@ref) | See [Simulating CBC observations](@ref). |
 | `project_background(sources, generator, network, frequencies; observation_time)` (incoherent) | [`project_background`](@ref)`(rng, estimator, segments, generator; ...)` | Segment the events first; returns a measurement with both incoherent and coherent power. |
 | `gwbackground_turing_model(bg, obs, data, prior)` | `ℒ = likelihood(family, measurement); gwbackground_turing_model(ℒ, prior)` | `likelihood` binds a measurement or `(P, F)` matrix `X` once; no explicit `data` site in Turing. |
 | `GWPopulations.Population`, `colnames`, `extrinsic`, `unit_transform` | The same names in `GWDistributions` | `rand(rng, pop, n)` and `QuasiMonteCarlo.sample` return a `StructVector` of events, not a `NamedTuple` of columns. Use `length(events)` for the count and `StructArrays.components(events)` for the columns. |
 | `coba(mass)` | `Population(; ...)` | Name the source laws directly, such as `UniformAlignedSpin`, `UniformTidal` and `UniformCosine`. |
-| `with_luminosity_distance(events, pop)` | `Hubble.luminosity_distance` times [`propagation_distance_ratio`](@ref) | [`simulate_cbc_background_data`](@ref) adds distances itself; see [Simulating CBC observations](@ref) for the staged form. |
+| `with_luminosity_distance(events, pop)` | [`with_luminosity_distance`](@ref)`(events, pop[:redshift])` | [`simulate_cbc_background_data`](@ref) adds distances itself; see [Simulating CBC observations](@ref) for the staged form. |
 | `split_events_into_segments(columns, counts)` | [`split_events_into_segments`](@ref)`(events, counts)` | Takes a vector of events and returns views of it. |
 | `IsotropicDeclination()` | The `declination` entry of `extrinsic` | |
 | `read_population_file` | None | Read catalog files with HDF5 or CSV directly. |

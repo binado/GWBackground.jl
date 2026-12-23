@@ -77,7 +77,7 @@ begin
         UniformCosine,
         UniformTidal,
         extrinsic,
-        madau_dickinson_rate,
+        source_frame_density,
         year_to_second
 
     BLAS.set_num_threads(1)
@@ -192,7 +192,11 @@ The merger-rate history follows the Madau–Dickinson parameterization, normaliz
 """
 
 # ╔═╡ 1a2b3c4d-0006-4a00-8000-000000000006
-merger_rate(z, Λ) = madau_dickinson_rate(z, Λ.γ, Λ.κ, Λ.z_peak, Λ.R₀)
+begin
+    # One law for both the fitted model and the simulated mock observation.
+    rate_model = MadauDickinson()
+    merger_rate(z, Λ) = source_frame_density(rate_model, z, Λ)
+end
 
 # ╔═╡ 1a2b3c4d-0007-4a00-8000-000000000007
 function resolve_adtype(name::AbstractString)
@@ -296,7 +300,7 @@ begin
     signal = if observation.simulate
         rng = MersenneTwister(seed)
         redshifts = RedshiftDistribution(
-            MadauDickinson();
+            rate_model;
             params = fiducials,
             minimum_redshift,
             maximum_redshift,

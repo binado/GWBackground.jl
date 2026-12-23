@@ -98,22 +98,13 @@ call written as cacheable stages, with plain data between them:
 ```julia
 using GWDistributions: Population, total_merger_rate
 using Distributions: Uniform
-using StructArrays: StructArray, StructArrays
-import Hubble
 
 T = estimator.segment_duration                     # seconds
 counts = draw_num_events_per_segment(rng, estimator.observation_time,
     total_merger_rate(pop[:redshift]), T)
 timed = :arrival_time in keys(pop) ? pop :
     merge(pop, Population(; arrival_time = Uniform(-T / 2, T / 2)))
-redshifts_law = pop[:redshift]
-cosmology = Hubble.ustrip(Hubble.cosmology(redshifts_law.params))
-drawn = rand(rng, timed, sum(counts))
-events = StructArray((;
-    StructArrays.components(drawn)...,
-    luminosity_distance = Hubble.luminosity_distance.(Ref(cosmology), drawn.redshift) .*
-        propagation_distance_ratio(drawn.redshift, redshifts_law.params),
-))
+events = with_luminosity_distance(rand(rng, timed, sum(counts)), pop[:redshift])
 # Cache `counts`, the flat `events` and `T`; rebuild views later.
 segments = split_events_into_segments(events, counts)
 measurement = project_background(rng, estimator, segments, generator;
