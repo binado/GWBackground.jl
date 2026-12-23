@@ -2,19 +2,15 @@ using GWBackground
 using GWBackground:
     Detector,
     Network,
-    cross_correlation_standard_deviation,
+    Stokes,
     detector_pairs,
     effective_psd,
     frequency_bin_width,
-    gaussian_bin_scale,
-    isotropic_overlap_reduction_function,
-    network_cross_power_std,
     network_spectral_density_estimator,
-    overlap_reduction_function,
-    pairwise_overlap_reduction_function,
+    orf,
     select_network,
     simulation,
-    stokes_overlap_reduction_functions
+    σ
 using GWBackground: CrossCorrelationEstimator, FixedSpectrumInjection
 using GWDistributions: year_to_second
 using NPZ
@@ -40,15 +36,11 @@ using Test
         pairs = ((:H1, :L1, "H1_L1"), (:H1, :V1, "H1_V1"), (:L1, :V1, "L1_V1"))
         for (n1, n2, key) in pairs
             ref = Vector{Float64}(vec(data[key]))
-            jl = overlap_reduction_function(
-                network[n1].detector,
-                network[n2].detector,
-                freqs,
-            )
+            jl = orf(network[n1].detector, network[n2].detector, freqs)
             @test size(jl) == size(ref)
             @test maximum(abs, jl .- ref) < 3.0e-3
         end
-        pw = pairwise_overlap_reduction_function(network.detectors, freqs)
+        pw = orf(network.detectors, freqs)
         @test maximum(abs, pw[1, 2, :] .- Vector{Float64}(vec(data["H1_L1"]))) < 3.0e-3
         @test maximum(abs, pw[1, 3, :] .- Vector{Float64}(vec(data["H1_V1"]))) < 3.0e-3
         @test maximum(abs, pw[2, 3, :] .- Vector{Float64}(vec(data["L1_V1"]))) < 3.0e-3
@@ -74,18 +66,14 @@ end
     @test_throws ArgumentError Network([:S1]; psds = (; S1 = :no_such_curve))
 end
 
-@testset "effective_psd and gaussian_bin_scale" begin
+@testset "effective_psd and σ" begin
     network = Network([:H1, :L1])
     f = collect(range(20.0; step = 20.0, length = 16))
     eff = effective_psd(network, f)
     @test length(eff) == length(f)
     @test all(isfinite, eff) && all(eff .> 0)
     @test_throws ArgumentError effective_psd(Network([:H1]), f)
-    scale = gaussian_bin_scale(;
-        effective_psd = eff,
-        frequencies = f,
-        observation_time = year_to_second(1.0),
-    )
+    scale = σ(eff, f; observation_time = year_to_second(1.0))
     @test length(scale) == length(f)
     @test all(isfinite, scale) && all(scale .> 0)
 end
@@ -118,9 +106,9 @@ end
     @test GWBackground.detector_tensor(tilted) ≉ GWBackground.detector_tensor(flat)
     @test raised.vertex[3] > flat.vertex[3]
     partner = Network([:V1])[:V1].detector
-    reference = overlap_reduction_function(flat, partner, [100.0])
-    @test overlap_reduction_function(tilted, partner, [100.0]) ≉ reference
-    @test overlap_reduction_function(raised, partner, [100.0]) ≉ reference
+    reference = orf(flat, partner, [100.0])
+    @test orf(tilted, partner, [100.0]) ≉ reference
+    @test orf(raised, partner, [100.0]) ≉ reference
 end
 
 @testset "co-located L-shaped detectors have unit overlap" begin
@@ -132,7 +120,7 @@ end
         yarm_azimuth = 0.2 + π / 2,
         arm_lengths = (4000.0, 4000.0),
     )
-    γ = isotropic_overlap_reduction_function(here, here, [0.0, 30.0])
+    γ = orf(here, here, [0.0, 30.0])
     @test γ ≈ [1.0, 1.0] atol = 1.0e-12
 end
 
@@ -154,7 +142,7 @@ include("stokes_reference.jl")
     frequencies = [0.0, 25.0, 100.0, 200.0, 500.0]
     sky = _gauss_sky(64, 128)
     for (first, second) in ((h1, l1), (h1, v1), (l1, v1))
-        analytic = isotropic_overlap_reduction_function(first, second, frequencies)
+        analytic = orf(first, second, frequencies)
         numeric = sampled_orf(first, second, frequencies, sky)
         @test analytic ≈ numeric atol = 1.0e-10
         d1 = GWBackground.detector_tensor(first)
@@ -185,9 +173,9 @@ include("stokes_reference.jl")
         yarm_azimuth = 0.4 + π / 2,
         arm_lengths = (4000.0, 4000.0),
     )
-    reference = isotropic_overlap_reduction_function(flat, v1, [100.0])
-    @test isotropic_overlap_reduction_function(tilted, v1, [100.0]) ≉ reference
-    @test isotropic_overlap_reduction_function(raised, v1, [100.0]) ≉ reference
+    reference = orf(flat, v1, [100.0])
+    @test orf(tilted, v1, [100.0]) ≉ reference
+    @test orf(raised, v1, [100.0]) ≉ reference
 end
 
 @testset "network pairs and cross-power scales" begin
@@ -200,46 +188,29 @@ end
     pair = Network([:H1, :L1])
     f = [20.0, 40.0, 60.0]
     h1, l1 = pair[:H1], pair[:L1]
-    γ = overlap_reduction_function(h1.detector, l1.detector, f)
-    σ_pair = cross_correlation_standard_deviation(
+    γ = orf(h1.detector, l1.detector, f)
+    σ_pair = σ(
         GWBackground.psd.(f, h1.psd; outside = :inf),
         GWBackground.psd.(f, l1.psd; outside = :inf),
         f;
         observation_time = year_to_second(1.0),
     )
-    σ_network = network_cross_power_std(
-        effective_psd(pair, f),
-        f;
-        observation_time = year_to_second(1.0),
-    )
+    σ_network = σ(effective_psd(pair, f), f; observation_time = year_to_second(1.0))
     @test σ_network ≈ σ_pair ./ abs.(γ) rtol = 1.0e-10
-    @test σ_network ≈
-        gaussian_bin_scale(;
-            effective_psd = effective_psd(pair, f),
-            frequencies = f,
-            observation_time = year_to_second(1.0),
-        )
+    @test σ_network ≈ σ(effective_psd(pair, f), f; observation_time = year_to_second(1.0))
 
-    sigma_matrix = cross_correlation_standard_deviation(
-        network,
-        f;
-        observation_time = year_to_second(1.0),
-    )
+    sigma_matrix = σ(network, f; observation_time = year_to_second(1.0))
     @test size(sigma_matrix) == (3, length(f))
     for (idx, (first, second)) in enumerate(detector_pairs(network))
         @test sigma_matrix[idx, :] ≈
-            cross_correlation_standard_deviation(
+            σ(
                 GWBackground.psd.(f, network[first].psd; outside = :inf),
                 GWBackground.psd.(f, network[second].psd; outside = :inf),
                 f;
                 observation_time = year_to_second(1.0),
             )
     end
-    @test_throws ArgumentError cross_correlation_standard_deviation(
-        Network([:H1]),
-        f;
-        observation_time = year_to_second(1.0),
-    )
+    @test_throws ArgumentError σ(Network([:H1]), f; observation_time = year_to_second(1.0))
 
     spectrum = [1.0e-48, 4.0e-49, 1.0e-49]
     one_year = (; num_segments = 1, segment_duration = year_to_second(1.0))
@@ -247,11 +218,7 @@ end
         CrossCorrelationEstimator(network, f; one_year...),
         FixedSpectrumInjection(spectrum),
     ))
-    @test network_spectral_density_estimator(
-        measurement.cross_correlation_estimator,
-        network,
-        f,
-    ) ≈
+    @test network_spectral_density_estimator(measurement.X, network, f) ≈
         spectrum rtol = 1.0e-8
     @test_throws DimensionMismatch network_spectral_density_estimator(
         zeros(3, 1),
@@ -282,18 +249,13 @@ end
         [d1, d2, pair[:H1].detector],
         [psd_curve, psd_curve, psd_curve],
     )
-    @test overlap_reduction_function(d1, d2, f) ≈ zeros(length(f)) atol = 1.0e-12
+    @test orf(d1, d2, f) ≈ zeros(length(f)) atol = 1.0e-12
     orth_measurement = rand(simulation(
         CrossCorrelationEstimator(three_det, f; one_year...),
         FixedSpectrumInjection(spectrum),
     ))
-    @test orth_measurement.cross_correlation_estimator[1, :] ≈
-        zeros(length(f)) atol = 1.0e-60
-    @test network_spectral_density_estimator(
-        orth_measurement.cross_correlation_estimator,
-        three_det,
-        f,
-    ) ≈
+    @test orth_measurement.X[1, :] ≈ zeros(length(f)) atol = 1.0e-60
+    @test network_spectral_density_estimator(orth_measurement.X, three_det, f) ≈
         spectrum rtol = 1.0e-8
 end
 
@@ -308,17 +270,13 @@ end
     )
     injection = FixedSpectrumInjection(fill(1.0e-48, length(frequencies)))
     measurement = rand(Xoshiro(43), simulation(estimator, injection; detector_noise = true))
-    X = measurement.cross_correlation_estimator
+    X = measurement.X
     @test all(isinf, X[:, 1])
     @test isfinite(X[1, 2]) && all(isinf, X[2:3, 2])
     @test all(isfinite, X[:, 3])
 
     estimate = network_spectral_density_estimator(X, network, frequencies)
-    γ = overlap_reduction_function(
-        network[:H1].detector,
-        network[:L1].detector,
-        frequencies,
-    )
+    γ = orf(network[:H1].detector, network[:L1].detector, frequencies)
     @test estimate[1] == 0.0
     @test estimate[2] ≈ X[1, 2] / γ[2] rtol = 1.0e-12
     @test isfinite(estimate[3])
@@ -332,7 +290,7 @@ end
             ([:H1, :C1, :L1], [0.0, 30.0, 200.0], 96),
         )
         net = Network(names)
-        actual = stokes_overlap_reduction_functions(net, f)
+        actual = orf(Stokes(), net, f)
         ref = gl_stokes(net, f, n)
         for key in (:II, :linear, :VV)
             a = actual[key]
@@ -350,7 +308,7 @@ end
     @test net[:H1].detector.vertex == net[:C1].detector.vertex
     coincident = findfirst(pair -> issetequal(pair, (:H1, :C1)), detector_pairs(net))
     # A zero baseline has no relative delay, so its sine (V) response vanishes.
-    actual = stokes_overlap_reduction_functions(net, [30.0, 200.0])
+    actual = orf(Stokes(), net, [30.0, 200.0])
     @test maximum(abs, actual.VV[coincident, :, :, :]) < 1.0e-15
 end
 
@@ -372,8 +330,8 @@ end
     @test foldl(vcat, (low, high)) == e
     @test reduce(vcat, [low, high, third]) == vcat(low, high, third)
     @test e.observation_time == low.observation_time
-    sigma = cross_correlation_standard_deviation(e)
-    @test sigma[:, 1:length(low.bands[1])] ≈ cross_correlation_standard_deviation(low)
+    sigma = σ(e)
+    @test sigma[:, 1:length(low.bands[1])] ≈ σ(low)
 
     # touching bands are valid, overlapping or reversed bands are not
     touching = CrossCorrelationEstimator(network, 200.5 .+ (0.5:1.0:10.5); kwargs...)
@@ -425,18 +383,18 @@ end
     m = CrossCorrelationMeasurement(e, X, [1, 2])
     @test frequencies(m) == frequencies(e)
     @test detector_pairs(m) == detector_pairs(network)
-    @test m.cross_correlation_estimator == X
-    @test m.cross_correlation_estimator !== X
+    @test m.X == X
+    @test m.X !== X
     @test_throws DimensionMismatch CrossCorrelationMeasurement(e, X[:, 1:6], [1, 2])
     @test_throws DimensionMismatch CrossCorrelationMeasurement(e, X[1:2, :], [1, 2])
 
     sub = select_network(m, Network([:L1, :V1]))
     @test detector_pairs(sub) == [(:L1, :V1)]
-    @test sub.cross_correlation_estimator == X[3:3, :]
+    @test sub.X == X[3:3, :]
     @test sub.bands == m.bands
     @test sub.segment_counts == m.segment_counts && sub.segment_counts !== m.segment_counts
-    sub.cross_correlation_estimator[1] = -1.0
-    @test m.cross_correlation_estimator[3, 1] == X[3, 1]
+    sub.X[1] = -1.0
+    @test m.X[3, 1] == X[3, 1]
     @test_throws ArgumentError select_network(sub, network)
     @test_throws ArgumentError select_network(m, Network([:H1, :K1]))
     @test_throws ArgumentError CrossCorrelationMeasurement(

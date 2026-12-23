@@ -18,27 +18,16 @@ end
     network = Network([:H1, :L1])
     year = 365.25 * 86400
     for T in (1u"yr", 1us"yr", RealQuantity(1u"yr"), 365.25u"day")
-        @test spectral_snr(S, noise, T, 20.0) ≈ spectral_snr(S, noise, year, 20.0)
-        @test per_bin_snr_squared(S, noise, T, 20.0) ≈
-            per_bin_snr_squared(S, noise, year, 20.0)
+        @test snr(S, noise, T, 20.0) ≈ snr(S, noise, year, 20.0)
+        @test snr²_per_bin(S, noise, T, 20.0) ≈ snr²_per_bin(S, noise, year, 20.0)
         @test characteristic_noise(noise, f, T) ≈ characteristic_noise(noise, f, year)
-        @test cross_correlation_standard_deviation(network, f; observation_time = T) ≈
-            cross_correlation_standard_deviation(network, f; observation_time = year)
-        @test gaussian_bin_scale(;
-            effective_psd = noise,
-            frequencies = f,
-            observation_time = T,
-        ) ≈
-            gaussian_bin_scale(;
-                effective_psd = noise,
-                frequencies = f,
-                observation_time = year,
-            )
+        @test σ(network, f; observation_time = T) ≈ σ(network, f; observation_time = year)
+        @test σ(noise, f; observation_time = T) ≈ σ(noise, f; observation_time = year)
         e = CrossCorrelationEstimator(network, f; num_segments = 2, segment_duration = T)
         @test e.segment_duration isa Float64
         @test e.observation_time ≈ 2 * year
     end
-    @test_throws DimensionError spectral_snr(S, noise, 1u"m", 20.0)
+    @test_throws DimensionError snr(S, noise, 1u"m", 20.0)
     @test_throws DimensionError CrossCorrelationEstimator(
         network,
         f;

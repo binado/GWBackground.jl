@@ -1,11 +1,12 @@
-using AbstractWaveforms: AbstractWaveformGenerator, TimeDomain, mode_angles, polarizations
+using AbstractWaveforms:
+    AbstractWaveformGenerator,
+    TimeDomain,
+    mode_angles,
+    polarizations,
+    supports_tides
 using FrequencyDomainWaveforms: IMRPhenomD, IMRPhenomXAS, IMRPhenomXAS_NRTidalv3, TaylorF2
 using Hubble: FlatLCDM, luminosity_distance
-using GWBackground:
-    ReferenceIntensityCatalog,
-    intensity,
-    supports_tidal_parameters,
-    waveform_parameters
+using GWBackground: ReferenceIntensityCatalog, intensity, waveform_parameters
 using Test
 
 const _FREQUENCIES = range(20.0; step = 4.0, length = 16)
@@ -28,7 +29,7 @@ end
 
 @testset "face-on intensity from native IMR waveforms" begin
     for generator in (TaylorF2(), IMRPhenomD(), IMRPhenomXAS())
-        @test !supports_tidal_parameters(generator)
+        @test !supports_tides(generator)
         stokes_i = intensity(_FREQUENCIES, (_source(),), generator)
         @test size(stokes_i) == (length(_FREQUENCIES), 1)
         @test all(isfinite, stokes_i)
@@ -87,7 +88,7 @@ end
         lambda_1 = 250.0,
         lambda_2 = 650.0,
     )
-    @test supports_tidal_parameters(generator)
+    @test supports_tides(generator)
     prepared = waveform_parameters(source, generator)
     @test polarizations(frequencies, prepared, generator) ≈
         polarizations(frequencies, expected, generator)

@@ -27,11 +27,11 @@ using Test
     @test recovered.bands == measurement.bands
     @test detector_pairs(recovered) == detector_pairs(measurement)
     @test frequencies(recovered) == frequencies(measurement)
-    @test recovered.cross_correlation_estimator == measurement.cross_correlation_estimator
+    @test recovered.X == measurement.X
     @test recovered.segment_counts == measurement.segment_counts
 
     # A reloaded measurement is still selectable by network.
     sub = select_network(recovered, Network([:H1, :V1]))
     @test detector_pairs(sub) == [(:H1, :V1)]
-    @test sub.cross_correlation_estimator == X[2:2, :]
+    @test sub.X == X[2:2, :]
 end

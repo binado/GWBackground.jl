@@ -20,7 +20,6 @@ using GWBackground:
     analysis_mask,
     covariance,
     covariance_components,
-    cross_correlation_standard_deviation,
     cross_correlation_vector,
     detector_pairs,
     distribution,
@@ -32,12 +31,13 @@ using GWBackground:
     project_background,
     select_network,
     shot_noise_components,
-    simulate_cbc_background_data,
+    simulate,
     simulation,
     spectral_density,
     split_events_into_segments,
     total_merger_rate,
-    total_merger_rate
+    total_merger_rate,
+    σ
 using GWDistributions:
     MadauDickinson,
     OrderedUniformSourceMassPair,
@@ -214,12 +214,8 @@ end
     @test estimator.observation_time === 1000.0
     @test _likelihood_estimator(_DETECTORS, frequencies, 0.4).observation_time ≈
         year_to_second(0.4) rtol = 1.0e-15
-    @test cross_correlation_standard_deviation(estimator) ==
-        cross_correlation_standard_deviation(
-            _DETECTORS,
-            frequencies;
-            observation_time = estimator.observation_time,
-        )
+    @test σ(estimator) ==
+        σ(_DETECTORS, frequencies; observation_time = estimator.observation_time)
 
     # Segmentations with equal total duration share noise, families, likelihoods and
     # noise-free fixed power; only the per-segment count metadata differs.
@@ -240,8 +236,7 @@ end
     spectrum = spectral_density(model, frequencies, _Λ)
     for e in segmentations
         @test e.observation_time ≈ reference.observation_time rtol = 1.0e-14
-        @test cross_correlation_standard_deviation(e) ≈
-            cross_correlation_standard_deviation(reference) rtol = 1.0e-14
+        @test σ(e) ≈ σ(reference) rtol = 1.0e-14
         for shot_noise in (ShotNoise.None(), ShotNoise.Full())
             family = distribution(e, model; shot_noise)
             family_ref = distribution(reference, model; shot_noise)
@@ -255,8 +250,7 @@ end
             simulation(reference, FixedSpectrumInjection(spectrum)),
         )
         @test length(noise_free.segment_counts) == e.num_segments
-        @test noise_free.cross_correlation_estimator ==
-            reference_draw.cross_correlation_estimator
+        @test noise_free.X == reference_draw.X
     end
 end
 
@@ -290,7 +284,7 @@ end
         family = distribution(e, _PowerLawToy())
         spectrum = spectral_density(_PowerLawToy(), GWBackground.frequencies(e), toy_Λ)
         measurement = rand(Xoshiro(1), simulation(e, FixedSpectrumInjection(spectrum)))
-        X = measurement.cross_correlation_estimator
+        X = measurement.X
         @test cross_correlation_vector(family, X) ≈ mean(family(toy_Λ)) rtol = 1.0e-12
         @test isfinite(loglikelihood(likelihood(family, measurement), toy_Λ))
     end
@@ -327,13 +321,11 @@ end
     # Noise-free fixed power is the family mean on counted entries and Γ Sₕ on the full grid.
     noise_free = rand(MersenneTwister(7), simulation(estimator, injection))
     @test GWBackground.frequencies(noise_free) == frequencies
-    @test noise_free.cross_correlation_estimator ≈
-        expected_cross_correlation(family, _Λ) rtol = 1.0e-13
-    @test cross_correlation_vector(family, noise_free.cross_correlation_estimator) ≈
-        mean(gaussian) rtol = 1.0e-13
+    @test noise_free.X ≈ expected_cross_correlation(family, _Λ) rtol = 1.0e-13
+    @test cross_correlation_vector(family, noise_free.X) ≈ mean(gaussian) rtol = 1.0e-13
 
     # Squared detector standard deviations are the counted detector variance.
-    sigma = cross_correlation_standard_deviation(estimator)
+    sigma = σ(estimator)
     counted_sigma = vec(permutedims(sigma))[findall(vec(permutedims(mask)))]
     @test diag(covariance_components(family, _Λ).detector) ≈ counted_sigma.^2 rtol = 1.0e-14
     @test var(gaussian) ≈ counted_sigma.^2 rtol = 1.0e-14
@@ -345,11 +337,7 @@ end
     residuals = reduce(
         hcat,
         (
-            cross_correlation_vector(
-                family,
-                rand(rng, noisy).cross_correlation_estimator,
-            ) .-
-                mean(gaussian)
+            cross_correlation_vector(family, rand(rng, noisy).X) .- mean(gaussian)
             for _ in 1:num_draws
         )
     )
@@ -358,7 +346,7 @@ end
 
     # Measurements and their matrices bind to the same likelihood, which matches the family.
     measurement = rand(MersenneTwister(8), noisy)
-    X = measurement.cross_correlation_estimator
+    X = measurement.X
     for Λ in (_Λ, merge(_Λ, (; R₀ = 45.0)), merge(_Λ, (; H₀ = 72.0)))
         @test loglikelihood(likelihood(family, measurement), Λ) ==
             loglikelihood(likelihood(family, X), Λ)
@@ -399,7 +387,7 @@ end
         num_segments = 3,
         segment_duration = 4.0,
     )
-    draw = simulate_cbc_background_data(
+    draw = simulate(
         Xoshiro(3),
         cbc_estimator,
         _likelihood_population(),
@@ -410,7 +398,7 @@ end
     toy_Λ = (; A = 1.0e-46, α = -2 / 3)
     @test GWBackground.frequencies(draw) == cbc_family.frequencies
     @test length(draw.segment_counts) == cbc_estimator.num_segments
-    x = cross_correlation_vector(cbc_family, draw.cross_correlation_estimator)
+    x = cross_correlation_vector(cbc_family, draw.X)
     @test loglikelihood(likelihood(cbc_family, draw), toy_Λ) ≈
         logpdf(cbc_family(toy_Λ), x) atol = 1.0e-12 rtol = 0
 end
@@ -611,11 +599,7 @@ end
 
     # Out-of-band (infinite PSD) bins are dropped automatically
     oob_freqs = [1.0, 2.0, 3.0, 4.0, 5.0]
-    sigma = cross_correlation_standard_deviation(
-        _DETECTORS,
-        oob_freqs;
-        observation_time = year_to_second(1.0),
-    )
+    sigma = σ(_DETECTORS, oob_freqs; observation_time = year_to_second(1.0))
     in_band = isfinite.(sigma)
     @test any(in_band) && !all(in_band)
     oob_corr = distribution(
@@ -821,8 +805,8 @@ end
         MersenneTwister(12),
         simulation(estimator, FixedSpectrumInjection(spectrum_2); detector_noise = true),
     )
-    v1 = cross_correlation_vector(corr, m1.cross_correlation_estimator)
-    v2 = cross_correlation_vector(corr, m2.cross_correlation_estimator)
+    v1 = cross_correlation_vector(corr, m1.X)
+    v2 = cross_correlation_vector(corr, m2.X)
     @test v1 != v2
     @test isfinite(logpdf(corr(_Λ), v1))
     @test isfinite(logpdf(corr(_Λ), v2))
@@ -879,7 +863,7 @@ end
             MersenneTwister(101),
             simulation(estimator, injection; detector_noise = true),
         )
-        X = sim.cross_correlation_estimator
+        X = sim.X
         x = cross_correlation_vector(corr, X)
 
         ℒ = likelihood(corr, X)
@@ -919,7 +903,7 @@ end
             MersenneTwister(102),
             simulation(estimator, injection; detector_noise = true),
         )
-        X = sim.cross_correlation_estimator
+        X = sim.X
         x = cross_correlation_vector(corr, X)
         ℒ = likelihood(corr, X)
         eval = GWBackground._evaluate_likelihood(ℒ, Λ_reweighted)
@@ -960,7 +944,7 @@ end
             MersenneTwister(103),
             simulation(estimator, injection; detector_noise = true),
         )
-        X = sim.cross_correlation_estimator
+        X = sim.X
         x = cross_correlation_vector(corr, X)
         ℒ = likelihood(corr, X)
         eval = GWBackground._evaluate_likelihood(ℒ, Λ_bg)

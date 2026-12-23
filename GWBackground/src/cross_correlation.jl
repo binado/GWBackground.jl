@@ -92,7 +92,7 @@ function _prepare_observation(
     freq_vec = frequencies(e)
     overlap = _pair_overlap_matrix(e)
     npair, nfreq = size(overlap)
-    sigma = cross_correlation_standard_deviation(e)
+    sigma = σ(e)
     any(isnan, sigma) &&
         throw(ArgumentError(
             "pair noise standard deviations must not be NaN; check the detector PSDs over " *

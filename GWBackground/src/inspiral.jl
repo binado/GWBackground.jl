@@ -96,7 +96,7 @@ function _redshift_quadrature(minimum_redshift, maximum_redshift, order)
 end
 
 """
-    uniform_prior_mass_moments(frequencies; minimum_redshift, maximum_redshift,
+    uniform_prior_mass_moments(f; minimum_redshift, maximum_redshift,
         minimum_component_mass, maximum_component_mass, alpha=ISCO_ALPHA,
         redshift_quadrature_order=64)
 
@@ -104,7 +104,7 @@ end
 Gauss–Legendre nodes. Shape `(frequency, redshift_node)`.
 """
 function uniform_prior_mass_moments(
-    frequencies::AbstractVector{<:Real};
+    f::AbstractVector{<:Real};
     minimum_redshift::Real,
     maximum_redshift::Real,
     minimum_component_mass::Real,
@@ -112,7 +112,7 @@ function uniform_prior_mass_moments(
     alpha::Real = ISCO_ALPHA,
     redshift_quadrature_order::Integer = 64,
 )
-    !isempty(frequencies) && all(>(0), frequencies) ||
+    !isempty(f) && all(>(0), f) ||
         throw(ArgumentError("frequencies must be non-empty and positive"))
     alpha > 0 || throw(ArgumentError("alpha must be positive"))
     redshift, _ = _redshift_quadrature(
@@ -120,10 +120,7 @@ function uniform_prior_mass_moments(
         maximum_redshift,
         redshift_quadrature_order,
     )
-    cutoff = [
-        alpha / (frequency * (1 + z) * SOLAR_MASS_IN_SECONDS)
-        for frequency in frequencies, z in redshift
-    ]
+    cutoff = [alpha / (fᵢ * (1 + z) * SOLAR_MASS_IN_SECONDS) for fᵢ in f, z in redshift]
     return uniform_cumulative_mass_moment(
         cutoff;
         minimum_component_mass,
@@ -193,15 +190,15 @@ end
 
 function _prepare_background(
     bg::InspiralBackground,
-    frequencies::AbstractVector{<:Real};
+    f::AbstractVector{<:Real};
     need_gram = Val(false),
 )
-    freq_vec = Float64.(collect(frequencies))
+    freq_vec = Float64.(collect(f))
     !isempty(freq_vec) && all(>(0), freq_vec) ||
         throw(ArgumentError("frequencies must be non-empty and positive"))
     cutoff = [
-        bg.alpha / (frequency * (1 + z) * SOLAR_MASS_IN_SECONDS)
-        for frequency in freq_vec, z in bg.redshift
+        bg.alpha / (fᵢ * (1 + z) * SOLAR_MASS_IN_SECONDS)
+        for fᵢ in freq_vec, z in bg.redshift
     ]
     moments = Float64.(uniform_cumulative_mass_moment(
         cutoff;
@@ -227,20 +224,16 @@ function spectral_density(prepared::_PreparedInspiralBackground, Λ::NamedTuple)
     return coefficient .* prepared.f_factor .* contracted
 end
 
-function spectral_density(bg::InspiralBackground, frequencies::AbstractVector{<:Real})
-    prepared = _prepare_background(bg, frequencies)
+function spectral_density(bg::InspiralBackground, f::AbstractVector{<:Real})
+    prepared = _prepare_background(bg, f)
     return Λ -> spectral_density(prepared, Λ)
 end
 
-function spectral_density(
-    bg::InspiralBackground,
-    frequencies::AbstractVector{<:Real},
-    Λ::NamedTuple,
-)
-    return spectral_density(_prepare_background(bg, frequencies), Λ)
+function spectral_density(bg::InspiralBackground, f::AbstractVector{<:Real}, Λ::NamedTuple)
+    return spectral_density(_prepare_background(bg, f), Λ)
 end
 
-function background_moments(bg::InspiralBackground, frequencies::AbstractVector{<:Real})
-    spec = spectral_density(bg, frequencies)
+function background_moments(bg::InspiralBackground, f::AbstractVector{<:Real})
+    spec = spectral_density(bg, f)
     return Λ -> BackgroundMoments(spec(Λ), nothing, nothing)
 end

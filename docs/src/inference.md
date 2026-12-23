@@ -29,7 +29,7 @@ At an overlap zero, $X_{ab}(f)$ is still defined and can fluctuate around its ze
 
 ## One estimator for simulation and inference
 
-The same [`CrossCorrelationEstimator`](@ref) drives the simulation ([`simulate_cbc_background_data`](@ref), or [`simulation`](@ref) for a fixed spectrum) and binds a population background with [`distribution`](@ref), so simulated data and the fitted model share one observing configuration:
+The same [`CrossCorrelationEstimator`](@ref) drives the simulation ([`simulate`](@ref), or [`simulation`](@ref) for a fixed spectrum) and binds a population background with [`distribution`](@ref), so simulated data and the fitted model share one observing configuration:
 
 ```julia
 estimator = CrossCorrelationEstimator(
@@ -39,7 +39,7 @@ estimator = CrossCorrelationEstimator(
 
 # Simulation: draw a full measurement.
 pop = merge(intrinsic, extrinsic(redshifts))
-measurement = simulate_cbc_background_data(rng, estimator, pop, generator; detector_noise = true)
+measurement = simulate(rng, estimator, pop, generator; detector_noise = true)
 
 # Inference: a callable Gaussian family of the counted vector.
 family = distribution(estimator, background; shot_noise = ShotNoise.Full())
@@ -49,7 +49,7 @@ loglikelihood(ℒ, Λ)
 
 A draw from a simulation and a draw from a family are different objects:
 
-- [`simulate_cbc_background_data`](@ref) returns a full [`CrossCorrelationMeasurement`](@ref): its own bands and pair labels, the `(P, F)` estimator matrix over every pair and frequency, and one Poisson count per estimator segment. Every call with a fresh RNG state is a new independent realization. The retained fixed-spectrum path, `rand(rng, `[`simulation`](@ref)`(estimator, `[`FixedSpectrumInjection`](@ref)`(Sₕ)))`, injects a fixed strain spectrum on the estimator grid instead of drawing events; its segment counts are metadata only.
+- [`simulate`](@ref) returns a full [`CrossCorrelationMeasurement`](@ref): its own bands and pair labels, the `(P, F)` estimator matrix over every pair and frequency, and one Poisson count per estimator segment. Every call with a fresh RNG state is a new independent realization. The retained fixed-spectrum path, `rand(rng, `[`simulation`](@ref)`(estimator, `[`FixedSpectrumInjection`](@ref)`(Sₕ)))`, injects a fixed strain spectrum on the estimator grid instead of drawing events; its segment counts are metadata only.
 - `family(Λ)` is the multivariate Gaussian law of the length-`N` **counted vector** (pair-major counted entries, see below) at hyperparameters `Λ`, so `rand(rng, family(Λ))` returns a vector, not a measurement. The family always includes detector variance, even when it fits a noise-free injection.
 
 [`likelihood`](@ref)`(family, measurement)` checks that the measurement carries exactly the estimator's pair labels and bands and binds its matrix; `likelihood(family, X)` binds a `(P, F)` matrix directly. Segment counts are metadata and do not enter the likelihood. The matrix form cannot check detector identities or bands, so external matrices must already follow the estimator's [`detector_pairs`](@ref) order and band layout; prefer a labeled measurement.
@@ -64,7 +64,7 @@ A single uniform grid, given as a range or a uniform vector, is one band, and ev
 low  = CrossCorrelationEstimator(network, 5.0:1.0:200.0; num_segments, segment_duration)
 high = CrossCorrelationEstimator(network, 203.0:5.0:1023.0; num_segments, segment_duration)
 e = vcat(low, high)
-m = simulate_cbc_background_data(rng, e, pop, generator; detector_noise = true)
+m = simulate(rng, e, pop, generator; detector_noise = true)
 family = distribution(e, background; shot_noise = ShotNoise.Full())
 ℒ = likelihood(family, m)
 ```
@@ -76,14 +76,14 @@ family = distribution(e, background; shot_noise = ShotNoise.Full())
 
 ## Measurements keep pair labels and bands
 
-A [`CrossCorrelationMeasurement`](@ref) stores `bands` (a tuple of ranges), `pairs` (the `(Symbol, Symbol)` labels of its rows), `cross_correlation_estimator` and `segment_counts`. `CrossCorrelationMeasurement(estimator, X, counts)` copies the estimator's bands and canonical pair labels and checks the matrix size. [`detector_pairs`](@ref)`(measurement)` returns the labels.
+A [`CrossCorrelationMeasurement`](@ref) stores `bands` (a tuple of ranges), `pairs` (the `(Symbol, Symbol)` labels of its rows), the `(P, F)` matrix `X` and `segment_counts`. `CrossCorrelationMeasurement(estimator, X, counts)` copies the estimator's bands and canonical pair labels and checks the matrix size. [`detector_pairs`](@ref)`(measurement)` returns the labels.
 
 [`select_network`](@ref)`(measurement, network)` returns an independent copy restricted to the pairs of `network`, in the order of `detector_pairs(network)`; it throws `ArgumentError` for a missing pair. A combined-network simulation therefore serves every subnetwork with the same realization, and common detectors share their noise:
 
 ```julia
 network = Network([:E1, :E2, :E3, :C1, :C2])
 e = CrossCorrelationEstimator(network, grid; num_segments, segment_duration)
-m = simulate_cbc_background_data(rng, e, pop, generator; detector_noise = true)
+m = simulate(rng, e, pop, generator; detector_noise = true)
 et = select_network(network, [:E1, :E2, :E3])
 et_data = select_network(m, et)        # the ET rows of the same draw
 ```
@@ -92,7 +92,7 @@ et_data = select_network(m, et)        # the ET rows of the same draw
 
 ## Simulating CBC observations
 
-[`simulate_cbc_background_data`](@ref)`(rng, estimator, pop, generator; detector_noise, outside)` is the direct call. It takes a `GWDistributions.Population` with a `redshift` law, sky angles and the waveform parameters, for example `pop = merge(intrinsic, extrinsic(redshifts))`, and adds the gravitational-wave luminosity distance of each drawn redshift. Its `intrinsic` part is a `Population(; ...)` of the source laws the waveform needs. Its staged form passes only plain data between stages, so each stage can be cached:
+[`simulate`](@ref)`(rng, estimator, pop, generator; detector_noise, outside)` is the direct call. It takes a `GWDistributions.Population` with a `redshift` law, sky angles and the waveform parameters, for example `pop = merge(intrinsic, extrinsic(redshifts))`, and adds the gravitational-wave luminosity distance of each drawn redshift. Its `intrinsic` part is a `Population(; ...)` of the source laws the waveform needs. Its staged form passes only plain data between stages, so each stage can be cached:
 
 ```julia
 using Distributions: Uniform
@@ -161,13 +161,13 @@ The default `ShotNoise.None()` uses detector noise alone. `ShotNoise.Full()` is 
 
 Bind a measurement or a `(P, F)` cross-correlation matrix `X` to `family` with [`likelihood`](@ref)`(family, measurement)` or `likelihood(family, X)`, and score proposals with `loglikelihood(ℒ, Λ)`. See [Noise models and shot-noise variants](noise-models.md) for the mathematical details and automatic QR compression.
 
-For predictive workflows or diagnostics, sample a length-`N` counted vector from `family(Λ)`, or draw a full measurement with [`simulate_cbc_background_data`](@ref) on the same estimator.
+For predictive workflows or diagnostics, sample a length-`N` counted vector from `family(Λ)`, or draw a full measurement with [`simulate`](@ref) on the same estimator.
 
 ## Turing inference and site behavior
 
 [`gwbackground_turing_model`](@ref)`(ℒ, prior_model)` constructs a Turing `@model` from a bound likelihood `ℒ` and a `prior_model` returning a hyperparameter `NamedTuple` `Λ`:
 
-- The normalized log likelihood is accumulated directly via `Turing.@addlogprob!`; there is **no** explicit `data ~ ...` observed site. Use `family(Λ)` for counted-vector draws or [`simulate_cbc_background_data`](@ref) for full measurements in posterior predictive workflows.
+- The normalized log likelihood is accumulated directly via `Turing.@addlogprob!`; there is **no** explicit `data ~ ...` observed site. Use `family(Λ)` for counted-vector draws or [`simulate`](@ref) for full measurements in posterior predictive workflows.
 - For [`CompactBinaryBackground`](@ref), evaluations record the derived sites `total_merger_rate` (observer-frame Hz) and `importance_relative_ess`.
 - Pin nuisance parameters with standard Turing conditioning (`tm | (; R₀ = 30.0)`).
 
@@ -258,10 +258,16 @@ The table below maps removed transitional APIs to the current API. External call
 | `CatalogModel(ref; frequencies, ...)` | [`CompactBinaryBackground`](@ref)`(ref; ...)` | Supply the observed grid when evaluating or binding the background. Replace `UniformWeights(; cache_second_moment = ...)` with `UniformWeights()`. |
 | `spectral_density(bg, Λ)` | [`spectral_density`](@ref)`(bg, frequencies, Λ)` | Two-arg `spectral_density(bg, frequencies)` returns a callable `Λ -> ...`. |
 | `background_moments(bg, Λ)` | [`background_moments`](@ref)`(bg, frequencies, Λ)` | Two-arg `background_moments(bg, frequencies)` returns a callable `Λ -> ...`. |
-| `BackgroundDraw` | [`CrossCorrelationMeasurement`](@ref) | Store it with `JLD2.save_object`; the Julia `cross_correlation_estimator` field replaces `pair_spectral_density`. |
-| `simulate_background(...)` | [`simulate_cbc_background_data`](@ref)`(rng, estimator, pop, generator; detector_noise)` | Each call is a full-grid measurement; for a fixed strain spectrum use `rand(rng, `[`simulation`](@ref)`(estimator, `[`FixedSpectrumInjection`](@ref)`(Sₕ)))`. |
+| `BackgroundDraw` | [`CrossCorrelationMeasurement`](@ref) | Store it with `JLD2.save_object`; the Julia `X` field replaces `pair_spectral_density`. |
+| `simulate_background(...)` | [`simulate`](@ref)`(rng, estimator, pop, generator; detector_noise)` | Each call is a full-grid measurement; for a fixed strain spectrum use `rand(rng, `[`simulation`](@ref)`(estimator, `[`FixedSpectrumInjection`](@ref)`(Sₕ)))`. |
+| `isotropic_overlap_reduction_function`, `overlap_reduction_function`, `pairwise_overlap_reduction_function`, `stokes_overlap_reduction_functions(net, freqs)` | [`orf`](@ref)`(det1, det2, freqs)`, `orf(detectors, freqs)`, `orf(`[`Stokes`](@ref)`(), net, freqs)` | One function, selected by its arguments. |
+| `gaussian_bin_scale(; effective_psd, frequencies, observation_time)`, `network_cross_power_std`, `cross_correlation_standard_deviation` | [`σ`](@ref)`(Sₑ, freqs; observation_time)`, `σ(S₁, S₂, freqs; observation_time)`, `σ(net, freqs; observation_time)`, `σ(estimator)` | Observation times are in seconds, not Julian years. |
+| `spectral_snr`, `spectral_snr_squared`, `per_bin_snr_squared` | [`snr`](@ref), [`snr²`](@ref), [`snr²_per_bin`](@ref) | Same arguments. |
+| `simulate_cbc_background_data(...)` | [`simulate`](@ref)`(...)` | Same arguments. |
+| `measurement.cross_correlation_estimator` | `measurement.X` | Regenerate saved measurements. |
+| `supports_tidal_parameters(generator)` | `AbstractWaveforms.supports_tides(generator)` | |
 | `cross_correlation_estimator(X, net, freqs)` | [`network_spectral_density_estimator`](@ref)`(X, net, freqs)` | Combines detector pairs into a single spectrum. |
-| `pair_cross_power_std(net, freqs; ...)` | [`cross_correlation_standard_deviation`](@ref)`(net, freqs; ...)` | Returns detector-only standard deviations in `(P, F)` order. |
+| `pair_cross_power_std(net, freqs; ...)` | [`σ`](@ref)`(net, freqs; ...)` | Returns detector-only standard deviations in `(P, F)` order. |
 | `DetectorNoise(net, freqs; ...)` | [`distribution`](@ref)`(estimator, bg; shot_noise = ShotNoise.None(), ...)` | `estimator = CrossCorrelationEstimator(net, freqs; num_segments, segment_duration)` supplies network, grid and exposure; the family binds background, mask, and shot-noise strategy. |
 | `DetectorAndShotNoise(net, freqs, sky; ...)` | [`distribution`](@ref)`(estimator, bg; shot_noise = ShotNoise.Full(), ...)` | Pass `ShotNoise.Fixed(Λ₀)` or `ShotNoise.Projected(Λ₀; rank)` directly. |
 | `ShotNoise.Fixed(model, Λ₀)` | `ShotNoise.Fixed(Λ₀)` | The background is already bound by `distribution`. |
@@ -272,14 +278,14 @@ The table below maps removed transitional APIs to the current API. External call
 | `covariance(obs, m)` / `distribution(obs, m)` | [`covariance`](@ref)`(family, Λ)` / `family(Λ)` | Parameterized directly by `Λ` rather than `BackgroundMoments`; `family(Λ)` is the Gaussian law of the counted vector. |
 | `CrossCorrelationModel(bg, net, freqs; observation_time, ...)` | [`distribution`](@ref)`(`[`CrossCorrelationEstimator`](@ref)`(net, freqs; num_segments, segment_duration), bg; ...)` | Exposure comes from the estimator's segmentation. For a total-time-only analysis use one effective segment of that duration. |
 | `distribution(correlation, Λ)` | `family(Λ)` | Call the family returned by `distribution(estimator, bg; ...)`. |
-| `simulate_cross_correlation(rng, ...; simulate_detector_noise)` | [`simulate_cbc_background_data`](@ref)`(rng, estimator, pop, generator; detector_noise)` | Strain spectra become `rand(rng, `[`simulation`](@ref)`(estimator, `[`FixedSpectrumInjection`](@ref)`(Sₕ)))`. |
+| `simulate_cross_correlation(rng, ...; simulate_detector_noise)` | [`simulate`](@ref)`(rng, estimator, pop, generator; detector_noise)` | Strain spectra become `rand(rng, `[`simulation`](@ref)`(estimator, `[`FixedSpectrumInjection`](@ref)`(Sₕ)))`. |
 | `draw_event_pool(sampler, intrinsic, redshifts, n)` | `rand(rng, pop, n)` or `QuasiMonteCarlo.sample(n, pop, alg)`, with `pop = merge(intrinsic, extrinsic(redshifts))`, then [`with_luminosity_distance`](@ref)`(events, redshifts)` | The draws themselves carry no `luminosity_distance`. Observer rate: `total_merger_rate(pop[:redshift])`. Simulations no longer take a pool; regenerate cached pools and draws. |
-| `rand(rng, simulation(estimator, CBCBackgroundInjection(sources, generator; observer_rate_hz)))` | [`simulate_cbc_background_data`](@ref), or [`draw_num_events_per_segment`](@ref), [`split_events_into_segments`](@ref) and [`project_background`](@ref) | See [Simulating CBC observations](@ref). |
+| `rand(rng, simulation(estimator, CBCBackgroundInjection(sources, generator; observer_rate_hz)))` | [`simulate`](@ref), or [`draw_num_events_per_segment`](@ref), [`split_events_into_segments`](@ref) and [`project_background`](@ref) | See [Simulating CBC observations](@ref). |
 | `project_background(sources, generator, network, frequencies; observation_time)` (incoherent) | [`project_background`](@ref)`(rng, estimator, segments, generator; ...)` | Segment the events first; returns a measurement with both incoherent and coherent power. |
 | `gwbackground_turing_model(bg, obs, data, prior)` | `ℒ = likelihood(family, measurement); gwbackground_turing_model(ℒ, prior)` | `likelihood` binds a measurement or `(P, F)` matrix `X` once; no explicit `data` site in Turing. |
 | `GWPopulations.Population`, `colnames`, `extrinsic`, `unit_transform` | The same names in `GWDistributions` | `rand(rng, pop, n)` and `QuasiMonteCarlo.sample` return a `StructVector` of events, not a `NamedTuple` of columns. Use `length(events)` for the count and `StructArrays.components(events)` for the columns. |
 | `coba(mass)` | `Population(; ...)` | Name the source laws directly, such as `UniformAlignedSpin`, `UniformTidal` and `UniformCosine`. |
-| `with_luminosity_distance(events, pop)` | [`with_luminosity_distance`](@ref)`(events, pop[:redshift])` | [`simulate_cbc_background_data`](@ref) adds distances itself; see [Simulating CBC observations](@ref) for the staged form. |
+| `with_luminosity_distance(events, pop)` | [`with_luminosity_distance`](@ref)`(events, pop[:redshift])` | [`simulate`](@ref) adds distances itself; see [Simulating CBC observations](@ref) for the staged form. |
 | `split_events_into_segments(columns, counts)` | [`split_events_into_segments`](@ref)`(events, counts)` | Takes a vector of events and returns views of it. |
 | `IsotropicDeclination()` | The `declination` entry of `extrinsic` | |
 | `read_population_file` | None | Read catalog files with HDF5 or CSV directly. |

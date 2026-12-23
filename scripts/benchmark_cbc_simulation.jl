@@ -11,7 +11,7 @@
 # The one-year figure scales the median time to 15,409 segments and is an extrapolation.
 
 using FrequencyDomainWaveforms: IMRPhenomXAS_NRTidalv3
-using GWBackground: CrossCorrelationEstimator, Network, simulate_cbc_background_data
+using GWBackground: CrossCorrelationEstimator, Network, simulate
 using GWDistributions:
     MadauDickinson,
     OrderedUniformSourceMassPair,
@@ -69,7 +69,7 @@ const GENERATOR = IMRPhenomXAS_NRTidalv3(;
 )
 
 function draw()
-    return simulate_cbc_background_data(
+    return simulate(
         Xoshiro(SEED),
         ESTIMATOR,
         POPULATION,
@@ -99,8 +99,7 @@ function main()
     measurements = map(timing -> timing.value, timings)
     identical = all(
         m -> m.segment_counts == first(measurements).segment_counts &&
-            m.cross_correlation_estimator ==
-                first(measurements).cross_correlation_estimator,
+            m.X == first(measurements).X,
         measurements,
     )
     identical || error("timed draws from Xoshiro($SEED) differ")

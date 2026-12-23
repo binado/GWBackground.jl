@@ -68,59 +68,33 @@ function _pair_contractions(first::Detector, second::Detector)
 end
 
 """
-    isotropic_overlap_reduction_function(first, second, frequencies) -> Vector{Float64}
+    orf(first::Detector, second::Detector, f) -> Vector{Float64}
 
-Normalized overlap reduction function of two `GWDetectors.Detector`s. Vertex
-elevation and arm tilt enter through `detector_tensor` and the vertex position. The
-value is the Allen–Romano closed form, so it does not depend on a sky grid.
+Normalized isotropic overlap reduction function of two `GWDetectors.Detector`s at the
+frequencies `f` in Hz. Vertex elevation and arm tilt enter through `detector_tensor` and the
+vertex position. The value is the Allen–Romano closed form, so it does not depend on a sky
+grid.
 """
-function isotropic_overlap_reduction_function(
-    first::Detector,
-    second::Detector,
-    frequencies::AbstractVector{<:Real},
-)
+function orf(first::Detector, second::Detector, f::AbstractVector{<:Real})
     contract, mixed, quartic, distance = _pair_contractions(first, second)
-    out = Vector{Float64}(undef, length(frequencies))
-    for (i, frequency) in enumerate(frequencies)
-        α = 2π * frequency * distance / SPEED_OF_LIGHT
-        ρ1, ρ2, ρ3 = _overlap_coefficients(α)
-        out[i] = ρ1 * contract + ρ2 * mixed + ρ3 * quartic
+    return map(f) do fᵢ
+        α = 2π * fᵢ * distance / SPEED_OF_LIGHT
+        ρ₁, ρ₂, ρ₃ = _overlap_coefficients(α)
+        Float64(ρ₁ * contract + ρ₂ * mixed + ρ₃ * quartic)
     end
-    return out
 end
 
 """
-    overlap_reduction_function(detector_1, detector_2, frequencies)
+    orf(detectors, f) -> Array{Float64, 3}
 
-Normalized isotropic ORF of one detector pair, including elevation and tilt.
+[`orf`](@ref) of every pair of `detectors`: `γ[i, j, k]` with shape
+`(n_detector, n_detector, nfreq)`.
 """
-function overlap_reduction_function(
-    detector_1::Detector,
-    detector_2::Detector,
-    frequencies::AbstractVector{<:Real},
-)
-    return isotropic_overlap_reduction_function(detector_1, detector_2, frequencies)
-end
-
-"""
-    pairwise_overlap_reduction_function(detectors, frequencies)
-
-`Γ[i, j, f]` with shape `(n_detector, n_detector, nfreq)`.
-"""
-function pairwise_overlap_reduction_function(
-    detectors::AbstractVector{<:Detector},
-    frequencies::AbstractVector{<:Real},
-)
-    det_list = collect(detectors)
-    n = length(det_list)
-    nfreq = length(frequencies)
-    out = zeros(Float64, n, n, nfreq)
-    for i in 1:n
-        for j in i:n
-            orf = overlap_reduction_function(det_list[i], det_list[j], frequencies)
-            out[i, j, :] .= orf
-            out[j, i, :] .= orf
-        end
+function orf(detectors::AbstractVector{<:Detector}, f::AbstractVector{<:Real})
+    n = length(detectors)
+    out = zeros(n, n, length(f))
+    for i in 1:n, j in i:n
+        out[i, j, :] = out[j, i, :] = orf(detectors[i], detectors[j], f)
     end
     return out
 end

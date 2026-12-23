@@ -31,7 +31,7 @@ using FastGaussQuadrature: gausslegendre
 using LinearAlgebra
 using PDMats: PDMat
 using Random
-using AbstractWaveforms: polarizations, polarizations!, supports_tides
+using AbstractWaveforms: polarizations, polarizations!
 import AbstractWaveforms: waveform_parameters
 using FrequencyDomainWaveforms: AbstractWaveformGenerator, FrequencyDomain
 using GWDetectors: Detector, antenna_pattern, detector_tensor, time_delay_from_geocenter
@@ -113,23 +113,19 @@ export ReferenceIntensityCatalog,
     simulation,
     draw_num_events_per_segment,
     split_events_into_segments,
-    simulate_cbc_background_data
+    simulate
 
 # Detector network. Detector geometry is GWDetectors.Detector and noise curves are
 # GWNoise.TabulatedPSD; the overlap comes from the response tensors, so elevation and
 # arm tilt enter. effective_psd is the network S_eff in Hz⁻¹.
 export Network,
-    isotropic_overlap_reduction_function,
-    overlap_reduction_function,
-    pairwise_overlap_reduction_function,
+    orf,
+    Stokes,
     NORMALIZED_ORF_SCALE,
-    stokes_overlap_reduction_functions,
     select_network,
     detector_pairs,
     effective_psd,
-    gaussian_bin_scale,
-    cross_correlation_standard_deviation,
-    network_cross_power_std,
+    σ,
     frequency_bin_width,
     frequencies
 
@@ -139,16 +135,16 @@ export DEFAULT_Z_GRID
 # Spectral density
 export spectral_density,
     inner_product,
-    spectral_snr_squared,
-    spectral_snr,
-    per_bin_snr_squared,
+    snr²,
+    snr,
+    snr²_per_bin,
     Ωgw,
     characteristic_strain,
     characteristic_noise
 
 # Waveforms. The generators live in FrequencyDomainWaveforms; this package stores
-# the face-on intensity and the tidal-parameter hook.
-export intensity, supports_tidal_parameters, waveform_parameters
+# the face-on intensity.
+export intensity, waveform_parameters
 
 # Constants and frequency grids
 export SPEED_OF_LIGHT,

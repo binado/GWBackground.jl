@@ -185,23 +185,16 @@ function frequencies end
 frequencies(e::CrossCorrelationEstimator) = _flatten_bands(e.bands)
 
 """
-    cross_correlation_standard_deviation(estimator::CrossCorrelationEstimator) -> Matrix{Float64}
+    σ(estimator::CrossCorrelationEstimator) -> Matrix{Float64}
 
 Detector-only per-pair noise standard deviations over the estimator's bands, with shape
 `(npair, nfreq)` in [`detector_pairs`](@ref) order, at the estimator's derived
 `observation_time`.
 """
-function cross_correlation_standard_deviation(e::CrossCorrelationEstimator)
+function σ(e::CrossCorrelationEstimator)
     return reduce(
         hcat,
-        map(
-            band -> cross_correlation_standard_deviation(
-                e.network,
-                band;
-                observation_time = e.observation_time,
-            ),
-            e.bands,
-        ),
+        map(band -> σ(e.network, band; observation_time = e.observation_time), e.bands),
     )
 end
 
@@ -211,7 +204,7 @@ function _pair_overlap_matrix(network::Network, frequencies::AbstractVector{<:Re
     pair_list = detector_pairs(network)
     overlap = Matrix{Float64}(undef, length(pair_list), length(frequencies))
     for (index, (first, second)) in enumerate(pair_list)
-        overlap[index, :] = overlap_reduction_function(
+        overlap[index, :] = orf(
             network[first].detector,
             network[second].detector,
             frequencies,

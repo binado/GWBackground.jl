@@ -80,7 +80,7 @@ function _validate_shot_noise(
 end
 
 function _connected_stokes_overlap(network, frequencies)
-    stokes = stokes_overlap_reduction_functions(network, frequencies)
+    stokes = orf(Stokes(), network, frequencies)
     return @. stokes.II + stokes.linear / 71 + (69 / 71) * stokes.VV
 end
 
@@ -224,7 +224,7 @@ function shot_noise_components(
         )
     end
     nfreq = length(frequencies)
-    stokes = stokes_overlap_reduction_functions(e.network, frequencies)
+    stokes = orf(Stokes(), e.network, frequencies)
     weighted(term) = Symmetric(_catalog_covariance(index, nfreq, duration, term, moment))
     μ = _mean_cross_power(index, overlap, moments.spectral_density)
     count = Symmetric(μ * transpose(μ) ./ (rate * duration))

@@ -391,7 +391,7 @@ weights and want to include shot noise, use `Full` or `Fixed`.
 \text{circular}_{ij} = \frac{(5/2)^2}{T}\frac{69}{71} VV_{ij} M_{ij},
 ```
 
-where ``M`` is the raw intensity second moment per unit time, ``QQ+UU`` is returned as `linear`, and the Stokes overlaps use the isotropic sky average computed by [`stokes_overlap_reduction_functions`](@ref). The four matrices sum to the shot component of `covariance_components(family, Λ)` for the same mask, cross-band blocks included, and are all zero when the merger rate is zero. The total Fisher correction already includes the mixed terms, so the split attributes the budget but is not a sum of separate Fisher terms.
+where ``M`` is the raw intensity second moment per unit time, ``QQ+UU`` is returned as `linear`, and the Stokes overlaps use the isotropic sky average computed by [`orf`](@ref)`(Stokes(), network, f)`. The four matrices sum to the shot component of `covariance_components(family, Λ)` for the same mask, cross-band blocks included, and are all zero when the merger rate is zero. The total Fisher correction already includes the mixed terms, so the split attributes the budget but is not a sum of separate Fisher terms.
 
 ## Optimal amplitude weights
 

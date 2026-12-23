@@ -190,7 +190,7 @@ function plot_fiducial_omega_gw(model, fiducials, frequencies, eff_psd, observat
     Sh0 = spectral_density(model, frequencies, fiducials)
     f = frequencies
     df = frequency_bin_width(f)
-    snr = spectral_snr(Sh0, eff_psd, observation_time, df)
+    ρ = snr(Sh0, eff_psd, observation_time, df)
 
     Ωgw_plot = Ωgw(Sh0, f, fiducials.H₀)
     mask = Ωgw_plot .> 0.0
@@ -206,7 +206,7 @@ function plot_fiducial_omega_gw(model, fiducials, frequencies, eff_psd, observat
         limits = (nothing, nothing, 1.0e-15, nothing),
     )
     if !isempty(Ωgw_pos)
-        label = @sprintf "SNR = %.1f" snr
+        label = @sprintf "SNR = %.1f" ρ
         lines!(ax, fm, Ωgw_pos; label = label)
         axislegend(ax; position = :rt)
     end

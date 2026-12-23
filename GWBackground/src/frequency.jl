@@ -51,7 +51,7 @@ Halfway-between-samples bin widths. Interior edges sit at the midpoints of adjac
 frequencies; the first and last edges extend by the adjacent half-interval, so a uniform
 grid of spacing `Δf` returns that spacing in every bin, including the ends. Uneven
 grids are allowed. This is the width used by per-bin SNR. [`frequency_bin_width`](@ref)
-still requires a single spacing for [`gaussian_bin_scale`](@ref).
+still requires a single spacing for [`σ`](@ref).
 """
 function bin_widths(frequencies::AbstractVector{<:Real})
     n = length(frequencies)
