@@ -3,7 +3,7 @@
 #
 #     julia --project=<test env> -t <threads> simulation_thread_fixture.jl input.jld2 output.jld2
 #
-# The input holds the cached `counts`, flat `events` columns and `segment_duration`, plus the
+# The input holds the cached `counts`, flat vector of `events` and `segment_duration`, plus the
 # estimator `detectors` and `frequencies` and the projection `seed`.
 # The output holds `nthreads`, the projected `segment_counts` and the `quiet` and `noisy`
 # estimator matrices.

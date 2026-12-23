@@ -11,8 +11,7 @@ The root repository is organized as a monorepo comprised of different small pack
 | Path | Role |
 |------|------|
 | [`GWBackground/`](GWBackground/) | Core library: redshift and spectral-density evaluation, detector PSDs/ORFs, `ReferenceIntensityCatalog` and `CompactBinaryBackground`, `InspiralBackground`, a shared observing setup (`CrossCorrelationEstimator`) for background simulation (`simulate_cbc_background_data` or its stages `draw_num_events_per_segment`, `split_events_into_segments`, `project_background`; `simulation` with `FixedSpectrumInjection`) and Gaussian pair likelihoods (`distribution`, `ShotNoise`, `likelihood`), a `ForwardDiff` AD hook via package extension, and Turing model construction |
-| [`GWPopulations/`](GWPopulations/) | Source populations, i.i.d. and QMC sampling, luminosity-distance conversion, and population catalog I/O |
-| [GWDistributions](https://github.com/binado/GravitationalWaves.jl/tree/main/packages/GWDistributions) | Population distributions from `packages/GWDistributions` in GravitationalWaves.jl, pinned together with the waveform and source-parameter packages at [GravitationalWaves.jl#238](https://github.com/binado/GravitationalWaves.jl/pull/238). Not a workspace member. |
+| [GWDistributions](https://github.com/binado/GravitationalWaves.jl/tree/main/packages/GWDistributions) | Population distributions from `packages/GWDistributions` in GravitationalWaves.jl, pinned together with the waveform and source-parameter packages at [GravitationalWaves.jl#268](https://github.com/binado/GravitationalWaves.jl/pull/268). Not a workspace member. |
 | [Hubble.jl](https://github.com/binado/Hubble.jl) | FLRW cosmology (`FlatLCDM`, `FlatWCDM`, `FlatW0WaCDM`, `solve`). Not a workspace member; declared as a git source at v0.7. |
 | [`notebooks/`](notebooks/) | **Canonical MCMC workflows** (Pluto / Jupytext): model configuration, NUTS sampling, diagnostics. |
 | [`scripts/`](scripts/) | Developer utilities (chain tools, fixture generation, detector noise-curve sync). |
@@ -36,7 +35,6 @@ Run tests:
 just test
 # or, per package
 julia --project=GWBackground -e 'using Pkg; Pkg.test()'
-julia --project=GWPopulations -e 'using Pkg; Pkg.test()'
 ```
 
 Population distributions come from `packages/GWDistributions` in
@@ -87,8 +85,8 @@ and version aliases when releases are published.
 
 ### Simulated BNS observations
 
-A population merges intrinsic and extrinsic laws, `pop = merge(coba(mass),
-extrinsic(redshifts))`. With `using GWPopulations` loaded,
+A `GWDistributions.Population` merges intrinsic and extrinsic laws, `pop = merge(intrinsic,
+extrinsic(redshifts))`.
 `simulate_cbc_background_data(rng, estimator, pop, generator; detector_noise)`
 draws one Poisson count per segment from `total_merger_rate(pop[:redshift])`,
 samples exactly that many events, and projects them onto the estimator's network
@@ -98,17 +96,25 @@ is instead the counted pair-major vector the Gaussian likelihood models. The sam
 call written as cacheable stages, with plain data between them:
 
 ```julia
-using GWDistributions: total_merger_rate
+using GWDistributions: Population, total_merger_rate
 using Distributions: Uniform
-using GWPopulations: Population, with_luminosity_distance
+using StructArrays: StructArray, StructArrays
+import Hubble
 
 T = estimator.segment_duration                     # seconds
 counts = draw_num_events_per_segment(rng, estimator.observation_time,
     total_merger_rate(pop[:redshift]), T)
 timed = :arrival_time in keys(pop) ? pop :
     merge(pop, Population(; arrival_time = Uniform(-T / 2, T / 2)))
-events = with_luminosity_distance(rand(rng, timed, sum(counts)), timed)
-# Cache `counts`, the flat `events` columns and `T`; rebuild views later.
+redshifts_law = pop[:redshift]
+cosmology = Hubble.ustrip(Hubble.cosmology(redshifts_law.params))
+drawn = rand(rng, timed, sum(counts))
+events = StructArray((;
+    StructArrays.components(drawn)...,
+    luminosity_distance = Hubble.luminosity_distance.(Ref(cosmology), drawn.redshift) .*
+        propagation_distance_ratio(drawn.redshift, redshifts_law.params),
+))
+# Cache `counts`, the flat `events` and `T`; rebuild views later.
 segments = split_events_into_segments(events, counts)
 measurement = project_background(rng, estimator, segments, generator;
     detector_noise = true)
@@ -137,7 +143,7 @@ Edit fiducials, hyperprior bounds, detectors, and sampler settings in the notebo
 
 ## Notebooks
 
-Notebooks live under [`notebooks/`](notebooks/) as Pluto (`.jl` with Pluto cell markers) or **Jupytext** “percent” Julia scripts. They activate the `notebooks/` project (`Pkg.activate(@__DIR__)`) and pull in `GWBackground` and `GWPopulations` via path dependencies.
+Notebooks live under [`notebooks/`](notebooks/) as Pluto (`.jl` with Pluto cell markers) or **Jupytext** “percent” Julia scripts. They activate the `notebooks/` project (`Pkg.activate(@__DIR__)`) and pull in `GWBackground` via a path dependency.
 
 | Notebook | Purpose |
 |----------|---------|

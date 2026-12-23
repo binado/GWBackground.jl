@@ -11,7 +11,6 @@ FlexiChains = "4a37a8b9-6e57-4b92-8664-298d46e639f7"
 FrequencyDomainWaveforms = "ebce0e49-e927-4bc6-bbb0-6e114e9e4884"
 GWBackground = "6a24b920-6d62-45b7-87dc-84df6f794d62"
 GWDistributions = "04d2795f-0c6c-4919-9dae-19f280fe5e84"
-GWPopulations = "7343a58c-bc55-4a1d-bd34-ab1ac9e0cf28"
 InferenceObjects = "b5cf5a8d-e756-4ee3-b014-01d49d192c00"
 JLD2 = "033835bb-8acc-5ee8-8aae-3f567f8a3819"
 LaTeXStrings = "b964fa9f-0449-5b57-a5c2-d3ea65f4040f"
@@ -22,9 +21,9 @@ Turing = "fce5fe82-541a-59a6-adf8-730c64b5f9a0"
 
 [sources]
 # Workspace members are sourced from the repo-root Project.toml.
-# GravitationalWaves.jl#238: source parameters and waveform preparation.
-GWDistributions = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWDistributions", rev = "eaa549b5a63fd868ceab5a1af007f29c0f0a60c5"}
-FrequencyDomainWaveforms = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/FrequencyDomainWaveforms", rev = "eaa549b5a63fd868ceab5a1af007f29c0f0a60c5"}
+# GravitationalWaves.jl#268: columnar populations and composed redshift distributions.
+GWDistributions = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWDistributions", rev = "83a2423946113b56607098882809453e045a98be"}
+FrequencyDomainWaveforms = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/FrequencyDomainWaveforms", rev = "83a2423946113b56607098882809453e045a98be"}
 Hubble = {url = "https://github.com/binado/Hubble.jl", rev = "dd23f61bdd4a8d4a0c1c4c864215aacb9f592e68"}
 
 [compat]
@@ -35,7 +34,7 @@ Distributions = "0.25.123"
 Enzyme = "0.13"
 FlexiChains = "0.6"
 FrequencyDomainWaveforms = "0.7"
-GWDistributions = "0.4"
+GWDistributions = "0.5"
 LaTeXStrings = "1"
 PairPlots = "3"
 QuasiMonteCarlo = "0.5.1"

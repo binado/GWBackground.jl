@@ -2,10 +2,6 @@ using Test
 using GWBackground
 
 @test Base.get_extension(GWBackground, :GWBackgroundTuringExt) === nothing
-# Core projection loads without GWPopulations; the convenience method lives in its extension.
-@test Base.get_extension(GWBackground, :GWBackgroundGWPopulationsExt) === nothing
-@test isempty(methods(GWBackground.simulate_cbc_background_data))
-
 include("test_detector.jl")
 include("test_spectral_density.jl")
 include("test_snr.jl")

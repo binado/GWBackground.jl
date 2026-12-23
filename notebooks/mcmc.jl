@@ -13,7 +13,7 @@ In this notebook, we perform Bayesian inference on the cosmological and astrophy
 This notebook is the only MCMC entry point and reads no configuration file: every setting lives in the configuration cell below.
 
 !!! note "Catalog"
-    The reference catalog is 2^19 (524,288) face-on BNS-like sources drawn from `coba` via Owen-scrambled Sobol sampling with a uniform mass pair and waveforms from `IMRPhenomXAS` on a 5–200 Hz grid. Tidal deformabilities and inclination are omitted from the draw: the generator has no tides and the catalog is face-on. The merger rate is still a constant `R₀`; swap in a redshift-dependent scalar `merger_rate(z, Λ)` for a physical population.
+    The reference catalog is 2^19 (524,288) face-on BNS-like sources drawn from a COBA-like population via Owen-scrambled Sobol sampling with a uniform mass pair and waveforms from `IMRPhenomXAS` on a 5–200 Hz grid. Tidal deformabilities and inclination are omitted from the draw: the generator has no tides and the catalog is face-on. The merger rate is still a constant `R₀`; swap in a redshift-dependent scalar `merger_rate(z, Λ)` for a physical population.
 """
 
 # ╔═╡ 9a4b3c2d-5f6e-4b7a-8c1d-2e3f4a5b6c7d
@@ -118,12 +118,13 @@ begin
     # tail beyond `catalog_frequencies` (high z) truncates to zero by design.
     frequencies = range(20.0; step = 4.0, length = 16)
     fiducial_cosmology = FlatLCDM(fiducials.H₀, fiducials.Ωₘ)
-    population = coba(OrderedUniformSourceMassPair(; source_mass_range...))
-    draws = QuasiMonteCarlo.sample(
-        num_sources,
-        population[(:source_frame_mass, :spin_1z, :spin_2z)],
-        catalog_sampler,
+    spin = UniformAlignedSpin(; a_max = 0.05)
+    population = Population(;
+        source_frame_mass = OrderedUniformSourceMassPair(; source_mass_range...),
+        spin_1z = spin,
+        spin_2z = spin,
     )
+    draws = QuasiMonteCarlo.sample(num_sources, population, catalog_sampler)
     # `ReferenceIntensityCatalog` wants detector-frame masses at `reference_redshift` and bilby
     # aligned spins. COBA tides and inclination are omitted (no tides; face-on catalog).
     samples = (
@@ -337,8 +338,11 @@ begin
         likelihood,
         spectral_density,
         Ωgw
-    using GWPopulations: OrderedUniformSourceMassPair, coba
-    using GWDistributions: year_to_second
+    using GWDistributions:
+        OrderedUniformSourceMassPair,
+        Population,
+        UniformAlignedSpin,
+        year_to_second
     using Distributions: Uniform
     using InferenceObjects: InferenceObjects
     # `to_netcdf` lives in InferenceObjects' NCDatasets extension, which only

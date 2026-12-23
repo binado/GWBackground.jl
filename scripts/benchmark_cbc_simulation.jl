@@ -12,8 +12,15 @@
 
 using FrequencyDomainWaveforms: IMRPhenomXAS_NRTidalv3
 using GWBackground: CrossCorrelationEstimator, Network, simulate_cbc_background_data
-using GWDistributions: madau_dickinson_redshift_distribution
-using GWPopulations: OrderedUniformSourceMassPair, coba, extrinsic
+using GWDistributions:
+    MadauDickinson,
+    OrderedUniformSourceMassPair,
+    Population,
+    RedshiftDistribution,
+    UniformAlignedSpin,
+    UniformCosine,
+    UniformTidal,
+    extrinsic
 using Random: Xoshiro
 
 const NUM_SEGMENTS = 1_600
@@ -28,22 +35,32 @@ const ESTIMATOR = CrossCorrelationEstimator(
     num_segments = NUM_SEGMENTS,
     segment_duration = SEGMENT_DURATION,
 )
-const REDSHIFTS = madau_dickinson_redshift_distribution(;
+const REDSHIFTS = RedshiftDistribution(
+    MadauDickinson();
     params = (;
         H₀ = 67.66,
         Ωₘ = 0.3096,
         γ = 2.35,
         κ = 4.4,
         z_peak = 2.14,
-        local_merger_rate = 240.0,
+        R₀ = 240.0,
         xi_0 = 1.0,
         xi_n = 1.91,
     ),
     minimum_redshift = 0.35,
     maximum_redshift = 20.0,
 )
+const SPIN = UniformAlignedSpin(; a_max = 0.05)
+const TIDE = UniformTidal(; Λ_max = 2000.0)
 const POPULATION = merge(
-    coba(OrderedUniformSourceMassPair(; low = 1.0, high = 2.5)),
+    Population(;
+        source_frame_mass = OrderedUniformSourceMassPair(; low = 1.0, high = 2.5),
+        spin_1z = SPIN,
+        spin_2z = SPIN,
+        lambda_1 = TIDE,
+        lambda_2 = TIDE,
+        inclination = UniformCosine(),
+    ),
     extrinsic(REDSHIFTS),
 )
 const GENERATOR = IMRPhenomXAS_NRTidalv3(;

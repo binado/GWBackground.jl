@@ -118,9 +118,10 @@ Generate face-on intensities with `intensity`. The waveform uses
 `reference_redshift` to convert `source_frame_mass_1` and `source_frame_mass_2` to
 detector-frame masses. If `samples` supplies `detector_frame_mass_1/2` or `mass_1/2`
 instead, those masses must already be in the detector frame at `reference_redshift`.
+`samples` is a `NamedTuple` of equal-length columns or a `StructVector` of events.
 Waveforms are generated with `theta_jn = 0` at the gravitational-wave luminosity
 distance `Ξ(z) d_L(z)`. Supply `xi_0` and `xi_n` together for modified propagation;
-omit both for GR. The catalog stores the original sample columns.
+omit both for GR. The catalog stores the original sample columns as a `NamedTuple`.
 """
 function ReferenceIntensityCatalog(
     frequencies::AbstractRange{<:Real},
@@ -158,6 +159,20 @@ function ReferenceIntensityCatalog(
         proposal_log_prob,
         reference_redshift,
         reference_distance = distance,
+    )
+end
+
+function ReferenceIntensityCatalog(
+    frequencies::AbstractRange{<:Real},
+    generator::AbstractWaveformGenerator{FrequencyDomain},
+    samples::StructVector{<:NamedTuple};
+    kwargs...,
+)
+    return ReferenceIntensityCatalog(
+        frequencies,
+        generator,
+        StructArrays.components(samples);
+        kwargs...,
     )
 end
 
