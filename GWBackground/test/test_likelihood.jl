@@ -1,5 +1,5 @@
 using ForwardDiff
-using BackgroundCosmology: FlatLCDM, luminosity_distance
+using Hubble: FlatLCDM, luminosity_distance
 using GWBackground:
     AbstractBackground,
     CompactBinaryBackground,
@@ -707,8 +707,8 @@ end
     model = _projection_catalog()
     sky = _sky()
     mask = Bool[1 0 1; 0 1 1; 1 1 0]
-    Λ₀ = merge(_Λ, (; γ = 1.6, Ξ₀ = 1.0, Ξₙ = 2.0))
-    Λ = merge(Λ₀, (; H₀ = 72.0, R₀ = 35.0, γ = 2.3, Ξ₀ = 0.92))
+    Λ₀ = merge(_Λ, (; γ = 1.6, xi_0 = 1.0, xi_n = 2.0))
+    Λ = merge(Λ₀, (; H₀ = 72.0, R₀ = 35.0, γ = 2.3, xi_0 = 0.92))
 
     full = distribution(
         _likelihood_estimator(_DETECTORS, frequencies, 1.0),
@@ -763,9 +763,9 @@ end
 
     full_rank = projected(count(mask))
     @test covariance(full_rank, Λ) ≈ covariance(full, Λ) rtol = 1.0e-12
-    parameters(x) = merge(Λ, (; H₀ = x[1], γ = x[2], Ξ₀ = x[3]))
+    parameters(x) = merge(Λ, (; H₀ = x[1], γ = x[2], xi_0 = x[3]))
     score(c, x) = logpdf(c(parameters(x)), data)
-    x = [Λ.H₀, Λ.γ, Λ.Ξ₀]
+    x = [Λ.H₀, Λ.γ, Λ.xi_0]
     @test score(full_rank, x) ≈ score(full, x) atol = 1.0e-12 rtol = 0
     @test ForwardDiff.gradient(y -> score(full_rank, y), x) ≈
         ForwardDiff.gradient(y -> score(full, y), x) rtol = 1.0e-10
@@ -1262,8 +1262,8 @@ end
     model = _projection_catalog()
     sky = _sky()
     mask = Bool[1 0 1; 0 1 1; 1 1 0]
-    Λ₀ = merge(_Λ, (; γ = 1.6, Ξ₀ = 1.0, Ξₙ = 2.0))
-    Λ = merge(Λ₀, (; H₀ = 72.0, R₀ = 35.0, γ = 2.3, Ξ₀ = 0.92))
+    Λ₀ = merge(_Λ, (; γ = 1.6, xi_0 = 1.0, xi_n = 2.0))
+    Λ = merge(Λ₀, (; H₀ = 72.0, R₀ = 35.0, γ = 2.3, xi_0 = 0.92))
     strategies = (
         ShotNoise.None(),
         ShotNoise.Full(),
@@ -1299,8 +1299,8 @@ end
 @testset "joint Gaussian over composed bands" begin
     model = _projection_catalog()
     sky = _sky()
-    Λ₀ = merge(_Λ, (; γ = 1.6, Ξ₀ = 1.0, Ξₙ = 2.0))
-    Λ = merge(Λ₀, (; H₀ = 72.0, R₀ = 35.0, γ = 2.3, Ξ₀ = 0.92))
+    Λ₀ = merge(_Λ, (; γ = 1.6, xi_0 = 1.0, xi_n = 2.0))
+    Λ = merge(Λ₀, (; H₀ = 72.0, R₀ = 35.0, γ = 2.3, xi_0 = 0.92))
     kwargs = (; num_segments = 1, segment_duration = year_to_second(0.4))
     whole = CrossCorrelationEstimator(_DETECTORS, [30.0, 40.0, 50.0, 60.0]; kwargs...)
     split = vcat(
@@ -1359,7 +1359,7 @@ end
 @testset "physical shot-noise components" begin
     model = _projection_catalog()
     sky = _sky()
-    Λ = merge(_Λ, (; γ = 2.3, Ξ₀ = 0.92, Ξₙ = 2.0))
+    Λ = merge(_Λ, (; γ = 2.3, xi_0 = 0.92, xi_n = 2.0))
     kwargs = (; num_segments = 1, segment_duration = year_to_second(0.4))
     wide = vcat(
         CrossCorrelationEstimator(_DETECTORS, [30.0, 40.0]; kwargs...),

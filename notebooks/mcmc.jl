@@ -323,7 +323,7 @@ begin
     Pkg.instantiate()
     using GWBackground
     using FrequencyDomainWaveforms: IMRPhenomXAS
-    using BackgroundCosmology: FlatLCDM
+    using Hubble: FlatLCDM
     using GWBackground:
         CompactBinaryBackground,
         CrossCorrelationEstimator,

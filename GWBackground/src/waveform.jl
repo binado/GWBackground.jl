@@ -1,12 +1,9 @@
-using FrequencyDomainWaveforms: IMRPhenomXAS_NRTidalv3
-
 """
     supports_tidal_parameters(generator) -> Bool
 
 Whether `polarizations` accepts `lambda_1` and `lambda_2` for the generator.
 """
-supports_tidal_parameters(::AbstractWaveformGenerator) = false
-supports_tidal_parameters(::IMRPhenomXAS_NRTidalv3) = true
+supports_tidal_parameters(generator::AbstractWaveformGenerator) = supports_tides(generator)
 
 function _waveform_masses(source::NamedTuple)
     if haskey(source, :detector_frame_mass_1)
@@ -19,16 +16,20 @@ function _waveform_masses(source::NamedTuple)
 end
 
 """
-    waveform_parameters(source, generator) -> NamedTuple
+    waveform_parameters(source, generator)
 
-Convert one source to Bilby waveform parameters. Masses are in solar masses and distance
-is in Mpc. Use `detector_frame_mass_1/2`, `source_frame_mass_1/2` with `redshift`, or
-detector-frame `mass_1/2`, in that order. `spin_1z` and `spin_2z` map to spin magnitudes and
-tilts and take precedence over `a_1/2` and `tilt_1/2` for the corresponding component.
+Prepare a catalog source for the waveform generator; the result is backend-owned and
+can be passed directly to `polarizations` or `polarizations!`.
+
+Convert one source to checked physical binary parameters, then prepare the generator.
+Masses are in solar masses and distance is in Mpc. Use `detector_frame_mass_1/2`, `source_frame_mass_1/2` with `redshift`, or
+detector-frame `mass_1/2`, in that order. `spin_1z` and `spin_2z` map to signed
+aligned spins (or magnitudes and tilts when present) and take precedence over
+`a_1/2` and `tilt_1/2` for the corresponding component.
+Bilby signed `chi_1/2` and eccentricity are also forwarded.
 `theta_jn` falls back to `inclination` and defaults to face-on (`0`). `coa_phase` takes
 precedence over `phase`, with a default of `0`. The angles are in radians.
-`lambda_1` and `lambda_2` default to zero and are forwarded when
-[`supports_tidal_parameters`](@ref) is true. Other generators reject nonzero tides.
+Tidal and other model compatibility checks belong to the upstream generator.
 """
 function waveform_parameters(source::NamedTuple, generator::AbstractWaveformGenerator)
     mass_1, mass_2 = _waveform_masses(source)
@@ -39,29 +40,40 @@ function waveform_parameters(source::NamedTuple, generator::AbstractWaveformGene
         theta_jn = get(source, :theta_jn, get(source, :inclination, 0.0)),
         phase = get(source, :coa_phase, get(source, :phase, 0.0)),
     )
-    for key in (:a_1, :a_2, :tilt_1, :tilt_2, :phi_12, :phi_jl)
+    for key in (
+            :a_1,
+            :a_2,
+            :tilt_1,
+            :tilt_2,
+            :phi_12,
+            :phi_jl,
+            :chi_1,
+            :chi_2,
+            :eccentricity,
+            :lambda_1,
+            :lambda_2,
+        )
         if haskey(source, key)
             params = merge(params, NamedTuple{(key,)}((source[key],)))
         end
     end
+    precessing = any(
+        k -> haskey(source, k),
+        (:a_1, :a_2, :tilt_1, :tilt_2, :phi_12, :phi_jl),
+    )
     if haskey(source, :spin_1z)
         spin = source.spin_1z
-        params = merge(params, (; a_1 = abs(spin), tilt_1 = spin < 0 ? Float64(π) : 0.0))
+        params = precessing ?
+            merge(params, (; a_1 = abs(spin), tilt_1 = spin < 0 ? Float64(π) : 0.0)) :
+            merge(params, (; chi_1 = spin))
     end
     if haskey(source, :spin_2z)
         spin = source.spin_2z
-        params = merge(params, (; a_2 = abs(spin), tilt_2 = spin < 0 ? Float64(π) : 0.0))
+        params = precessing ?
+            merge(params, (; a_2 = abs(spin), tilt_2 = spin < 0 ? Float64(π) : 0.0)) :
+            merge(params, (; chi_2 = spin))
     end
-    lambda_1 = get(source, :lambda_1, 0.0)
-    lambda_2 = get(source, :lambda_2, 0.0)
-    if supports_tidal_parameters(generator)
-        return merge(params, (; lambda_1, lambda_2))
-    elseif !iszero(lambda_1) || !iszero(lambda_2)
-        throw(ArgumentError(
-            "$(approximant(generator)) requires zero tidal deformabilities",
-        ))
-    end
-    return params
+    return waveform_parameters(generator, source_parameters(params))
 end
 
 function _write_intensity_column!(out, j, frequencies, params, generator)

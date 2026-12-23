@@ -1,10 +1,9 @@
-using GWBackground: Ωgw
-using BackgroundCosmology: hubble_constant_si
+using GWBackground: MEGAPARSEC, Ωgw
 using Test
 
 @testset "Ωgw" begin
     H₀_kms = 70.0
-    h0_si = hubble_constant_si(H₀_kms)
+    h0_si = H₀_kms * 1000 / MEGAPARSEC
     f = [10.0, 20.0]
     sh = [1.0e-45, 2.0e-45]
     pre = 4 * pi^2 / (3 * h0_si^2)

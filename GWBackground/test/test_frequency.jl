@@ -1,6 +1,5 @@
 using Test
 using GWBackground
-using BackgroundCosmology: hubble_constant_si
 using GWDistributions: JULIAN_YEAR_SEC, second_to_year
 
 @testset "LAL constants" begin
@@ -46,7 +45,7 @@ end
     f = [20.0, 40.0, 60.0]
     S = [1.0e-49, 2.0e-49, 4.0e-49]
     Ω = Ωgw(S, f, H₀)
-    h0 = hubble_constant_si(H₀)
+    h0 = H₀ * 1000 / GWBackground.MEGAPARSEC
     @test S ≈ @. Ω * 3 * h0^2 / (4 * π^2 * f^3)
 
     @test characteristic_strain(S, f).^2 ≈ @. 2 * f * S

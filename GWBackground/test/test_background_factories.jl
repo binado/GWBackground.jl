@@ -1,4 +1,4 @@
-using BackgroundCosmology: FlatLCDM, luminosity_distance
+using Hubble: FlatLCDM, luminosity_distance
 using ForwardDiff
 using GWBackground:
     AbstractBackground,

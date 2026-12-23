@@ -19,17 +19,17 @@ using FastGaussQuadrature: gausslegendre
 using LinearAlgebra
 using PDMats: PDMat
 using Random
-using AbstractWaveforms: polarizations, polarizations!
-using FrequencyDomainWaveforms: AbstractWaveformGenerator, FrequencyDomain, approximant
+using AbstractWaveforms: polarizations, polarizations!, supports_tides
+import AbstractWaveforms: waveform_parameters
+using FrequencyDomainWaveforms: AbstractWaveformGenerator, FrequencyDomain
 using GWDetectors: Detector, antenna_pattern, detector_tensor, time_delay_from_geocenter
 import GWDetectors
 using GWNoise: TabulatedPSD, psd
 using GWDistributions
+using GWSourceParameters: source_parameters
 # `total_merger_rate` gains a `CompactBinaryBackground` method, so it is re-exported as model API.
 import GWDistributions: total_merger_rate
-using BackgroundCosmology
-# Both packages export `luminosity_distance`; internal code means the cosmology one.
-import BackgroundCosmology: luminosity_distance
+using Hubble
 
 include("redshift.jl")
 include("constants.jl")

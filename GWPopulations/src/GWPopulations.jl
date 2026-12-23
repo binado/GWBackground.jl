@@ -10,6 +10,7 @@ module GWPopulations
 
 using Distributions
 using GWDistributions
+import Hubble
 using HDF5
 import QuasiMonteCarlo
 using Random

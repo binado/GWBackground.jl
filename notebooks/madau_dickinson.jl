@@ -49,7 +49,7 @@ begin
 
     using FrequencyDomainWaveforms: IMRPhenomXAS_NRTidalv3
     using GWBackground
-    using BackgroundCosmology: FlatLCDM
+    using Hubble: FlatLCDM
     using GWBackground:
         CompactBinaryBackground,
         CrossCorrelationEstimator,

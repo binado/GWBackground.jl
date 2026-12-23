@@ -1,7 +1,8 @@
 using Test
 using GWPopulations
 using Distributions: Uniform, cdf, logpdf, quantile
-using GWDistributions: gw_luminosity_distance, madau_dickinson_redshift_distribution
+using GWDistributions: madau_dickinson_redshift_distribution
+using Hubble: cosmology, luminosity_distance
 import QuasiMonteCarlo
 using Random: Random, Xoshiro
 using Statistics: mean
@@ -16,6 +17,9 @@ const _event_params = (;
     xi_0 = 1.2,
     xi_n = 2.0,
 )
+_reference_distance(z) = luminosity_distance(cosmology(_event_params), z) *
+    (_event_params.xi_0 + (1 - _event_params.xi_0) / (1 + z)^_event_params.xi_n)
+
 const _event_redshifts = madau_dickinson_redshift_distribution(;
     params = _event_params,
     minimum_redshift = 0.35,
@@ -52,19 +56,21 @@ end
 
 @testset "luminosity distance" begin
     pop = _event_population
-    z = pop[:redshift]
 
     row = with_luminosity_distance(rand(Xoshiro(3), pop), pop)
     @test keys(row) == (colnames(pop)..., :luminosity_distance)
     @test row.luminosity_distance isa Float64
-    @test row.luminosity_distance == gw_luminosity_distance(z, row.redshift)
+    @test with_luminosity_distance((; redshift = 1.0), pop).luminosity_distance /
+        luminosity_distance(cosmology(_event_params), 1.0) ≈
+        1.15
+    @test row.luminosity_distance ≈ _reference_distance(row.redshift)
 
     n = 4096
     draws = rand(Xoshiro(42), pop, n)
     events = with_luminosity_distance(draws, pop)
     @test keys(events) == (colnames(pop)..., :luminosity_distance)
     @test all(name -> events[name] === draws[name], keys(draws))
-    @test events.luminosity_distance == gw_luminosity_distance.(Ref(z), draws.redshift)
+    @test events.luminosity_distance ≈ _reference_distance.(draws.redshift)
     @test all(>(0), events.luminosity_distance)
     @test issorted(events.luminosity_distance[sortperm(events.redshift)])
     # Mpc: at z = 0.35 the distance is about 2 Gpc, above the Hubble-law estimate c z / H₀.
@@ -80,8 +86,35 @@ end
     sobol_events = with_luminosity_distance(sobol, pop)
     @test keys(sobol_events) == keys(events)
     @test all(name -> sobol_events[name] === sobol[name], keys(sobol))
-    @test sobol_events.luminosity_distance ==
-        gw_luminosity_distance.(Ref(z), sobol.redshift)
+    @test sobol_events.luminosity_distance ≈ _reference_distance.(sobol.redshift)
+end
+
+@testset "propagation parameters agree with the redshift law" begin
+    base = Base.structdiff(_event_params, (; xi_0 = nothing, xi_n = nothing))
+    function population(params)
+        z = madau_dickinson_redshift_distribution(;
+            params,
+            minimum_redshift = 0.35,
+            maximum_redshift = 10.0,
+        )
+        return extrinsic(z)
+    end
+    event = (; redshift = 1.0)
+    d = luminosity_distance(cosmology(base), 1.0)
+    @test with_luminosity_distance(event, population(base)).luminosity_distance ≈ d
+    @test with_luminosity_distance(
+        event,
+        population((; base..., xi_0 = 1.0, xi_n = 2.0)),
+    ).luminosity_distance ≈
+        d
+    @test_throws ArgumentError with_luminosity_distance(
+        event,
+        population((; base..., Ξ₀ = 1.2, Ξₙ = 2.0)),
+    )
+    @test_throws ArgumentError with_luminosity_distance(
+        event,
+        population((; base..., xi_0 = 1.2)),
+    )
 end
 
 @testset "extrinsic event population" begin

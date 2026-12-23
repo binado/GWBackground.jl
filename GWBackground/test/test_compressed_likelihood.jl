@@ -1,4 +1,4 @@
-using BackgroundCosmology: FlatLCDM, luminosity_distance
+using Hubble: FlatLCDM, luminosity_distance
 using Distributions: logpdf, mean
 using ForwardDiff
 using GWBackground:
