@@ -39,8 +39,15 @@ using GWBackground:
     stokes_overlap_reduction_functions,
     total_merger_rate,
     total_merger_rate
-using GWDistributions: madau_dickinson_redshift_distribution, second_to_year, year_to_second
-using GWPopulations: OrderedUniformSourceMassPair, Population, UniformCosine, extrinsic
+using GWDistributions:
+    MadauDickinson,
+    OrderedUniformSourceMassPair,
+    Population,
+    RedshiftDistribution,
+    UniformCosine,
+    extrinsic,
+    second_to_year,
+    year_to_second
 using Distributions: MvNormal, cov, logpdf, mean, var
 using LinearAlgebra: Diagonal, I, Symmetric, diag, eigen, logdet
 using FrequencyDomainWaveforms: TaylorF2
@@ -148,11 +155,12 @@ function _likelihood_population()
         γ = 2.35,
         κ = 4.4,
         z_peak = 2.14,
-        local_merger_rate = 4.0e7,
+        R₀ = 4.0e7,
         xi_0 = 1.0,
         xi_n = 1.91,
     )
-    redshifts = madau_dickinson_redshift_distribution(;
+    redshifts = RedshiftDistribution(
+        MadauDickinson();
         params,
         minimum_redshift = 0.01,
         maximum_redshift = 0.1,
@@ -261,7 +269,7 @@ end
 
 @testset "CBC-only grid restrictions leave inference and fixed spectra unrestricted" begin
     network = Network([:H1, :L1])
-    empty_segments = split_events_into_segments((;), [0, 0])
+    empty_segments = split_events_into_segments(NamedTuple[], [0, 0])
     toy_Λ = (; A = 1.0e-46, α = -2 / 3)
     restricted = (
         # Fractional Fourier modes per bin (0.15 s × 10 Hz = 1.5 modes)

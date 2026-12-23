@@ -15,7 +15,6 @@ lint-fix:
     fatou lint --fix .
 
 test:
-    julia --project=GWPopulations -e 'using Pkg; Pkg.test()'
     julia --project=GWBackground -e 'using Pkg; Pkg.test()'
 
 pluto threads='"auto"':

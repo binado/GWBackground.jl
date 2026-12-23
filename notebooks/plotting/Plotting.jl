@@ -80,7 +80,7 @@ const PARAM_LABELS = Dict{Symbol, LaTeXString}(
     :xi_n => L"n",
     :γ => L"\gamma",
     :κ => L"\kappa",
-    :zpeak => L"z_{\mathrm{peak}}",
+    :z_peak => L"z_{\mathrm{peak}}",
 )
 
 param_label(sym::Symbol) = get(PARAM_LABELS, sym, LaTeXString(string(sym)))

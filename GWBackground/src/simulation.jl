@@ -197,18 +197,6 @@ function _validate_projection(e::CrossCorrelationEstimator, outside::Symbol)
     return nothing
 end
 
-# Row indices of one segment; every column must share them.
-function _segment_rows(segment::NamedTuple)
-    columns = values(segment)
-    isempty(columns) && return Base.OneTo(0)
-    rows = eachindex(first(columns))
-    all(column -> eachindex(column) == rows, columns) ||
-        throw(DimensionMismatch("all columns of a segment must have the same length"))
-    return rows
-end
-
-_segment_count(segment::NamedTuple) = length(_segment_rows(segment))
-
 # Per-band projection grid, coherent weight `r` and optional detector noise amplitudes.
 # Evaluating the amplitudes here checks PSD coverage before any worker starts.
 function _projection_band(
@@ -249,8 +237,7 @@ function _project_segment!(buffers, bands, segment, noise_rng, pairs, generator,
     for buffer in buffers
         fill!(buffer.segment_strain, 0)
     end
-    for row in _segment_rows(segment)
-        source = map(Base.Fix2(getindex, row), segment)
+    for source in segment
         for (band, buffer) in zip(bands, buffers)
             _project_event!(
                 buffer.event_strain,
@@ -303,13 +290,13 @@ _pair_powers(buffer) = (buffer.incoherent, buffer.coherent)
         -> CrossCorrelationMeasurement
 
 Project compact-binary events, already assigned to the segments of `estimator`, onto its
-network and bands. `segments` holds one `NamedTuple` of equal-length event columns per
-estimator segment, in segment order; empty segments have zero-length columns. Each row
-needs the sky columns `right_ascension`, `declination` and `polarization_angle`, the
-`arrival_time` in seconds relative to the segment center, and the waveform parameters of
-`generator` (a `FrequencyDomainWaveforms` waveform generator), including
-`luminosity_distance` in Mpc. Arrival times are read, never resampled. `segment_counts`
-are the segment lengths.
+network and bands. `segments` holds one vector of events per estimator segment, in segment
+order, such as the views of [`split_events_into_segments`](@ref); an event is a `NamedTuple`
+and empty segments are empty vectors. Each event needs the sky fields `right_ascension`,
+`declination` and `polarization_angle`, the `arrival_time` in seconds relative to the segment
+center, and the waveform parameters of `generator` (a `FrequencyDomainWaveforms` waveform
+generator), including `luminosity_distance` in Mpc. Arrival times are read, never resampled.
+`segment_counts` are the segment lengths.
 
 Every band of a composed estimator evaluates the same events, each band with its own
 whole-mode check and coherent weight `r = 1 / sqrt(round(segment_duration * Δf))`.
@@ -333,14 +320,13 @@ thread count, not the number of segments. Results differ across thread counts on
 summation roundoff.
 
 Throws a `DimensionMismatch` when the number of segments differs from
-`estimator.num_segments` or a segment's columns differ in length, and an `ArgumentError`
-for an invalid `outside` or bins that do not hold a positive whole number of segment
-Fourier modes. Worker failures propagate.
+`estimator.num_segments`, and an `ArgumentError` for an invalid `outside` or bins that do
+not hold a positive whole number of segment Fourier modes. Worker failures propagate.
 """
 function project_background(
     rng::AbstractRNG,
     e::CrossCorrelationEstimator,
-    segments::AbstractVector{<:NamedTuple},
+    segments::AbstractVector{<:AbstractVector{<:NamedTuple}},
     generator::AbstractWaveformGenerator{FrequencyDomain};
     detector_noise::Bool = false,
     outside::Symbol = :error,
@@ -349,7 +335,7 @@ function project_background(
         throw(DimensionMismatch(
             "expected $(e.num_segments) segments, got $(length(segments))",
         ))
-    counts = map(_segment_count, segments)
+    counts = map(length, segments)
     _validate_projection(e, outside)
     network = e.network
     pairs = _projection_pairs(network)
@@ -480,7 +466,7 @@ function _draw(rng::AbstractRNG, i::FixedSpectrumInjection, s::_Simulation)
 end
 
 # Segment counts and event segmentation. Counts are drawn once over the whole exposure and
-# a flat set of event columns is split into per-segment views without copying.
+# a flat vector of events is split into per-segment views without copying.
 
 """
     draw_num_events_per_segment(rng, observation_time, observer_rate_hz, segment_duration) -> Vector{Int}
@@ -532,37 +518,99 @@ function draw_num_events_per_segment(
 end
 
 """
-    split_events_into_segments(events, counts) -> Vector{<:NamedTuple}
+    split_events_into_segments(events, counts) -> Vector{<:AbstractVector}
 
-Split the flat event columns `events` (a `NamedTuple` of equal-length vectors, rows in
-segment order) into one `NamedTuple` of column views per segment. Segment `i` holds the
-next `counts[i]` rows, so counts `[2, 0, 3]` give views of rows 1–2, an empty range and
-rows 3–5. Column data is never copied: the views alias `events`.
+Split the flat vector of `events` (`NamedTuple`s in segment order, such as the
+`StructVector` returned by `rand(rng, pop, n)`) into one view per segment. Segment `i`
+holds the next `counts[i]` events, so counts `[2, 0, 3]` give views of events 1–2, an empty
+range and events 3–5. Event data is never copied: the views alias `events`.
 
-Throws an `ArgumentError` for a negative count and a `DimensionMismatch` when the columns
-have different lengths or the counts do not sum to the number of rows.
+Throws an `ArgumentError` for a negative count and a `DimensionMismatch` when the counts do
+not sum to the number of events.
 """
 function split_events_into_segments(
-    events::NamedTuple,
+    events::AbstractVector{<:NamedTuple},
     counts::AbstractVector{<:Integer},
-)::Vector{<:NamedTuple}
+)
     all(>=(0), counts) || throw(ArgumentError("event counts must be nonnegative"))
-    columns = values(events)
-    num_rows = isempty(columns) ? 0 : length(first(columns))
-    all(column -> length(column) == num_rows, columns) ||
-        throw(DimensionMismatch("all event columns must have the same length"))
     total = sum(Int, counts; init = 0)
-    total == num_rows ||
+    total == length(events) ||
         throw(DimensionMismatch(
-            "event counts sum to $total but the event columns have $num_rows rows",
+            "event counts sum to $total but there are $(length(events)) events",
         ))
-    stops = cumsum(Int.(counts))
+    offsets = (firstindex(events) - 1) .+ cumsum(Int.(counts))
     return [
-        _segment_view(events, stop - Int(count) + 1, stop)
-        for (count, stop) in zip(counts, stops)
+        view(events, (stop - Int(count) + 1):stop)
+        for (count, stop) in zip(counts, offsets)
     ]
 end
 
-function _segment_view(events::NamedTuple, start::Int, stop::Int)
-    return map(column -> view(column, (firstindex(column) - 1) .+ (start:stop)), events)
+"""
+    with_luminosity_distance(events::StructVector, redshifts::RedshiftDistribution)
+
+A copy of `events` with a `luminosity_distance` field, the gravitational-wave luminosity
+distance in Mpc of each event's `redshift`: `Hubble.luminosity_distance` in the cosmology
+of `redshifts.params`, times [`propagation_distance_ratio`](@ref) for those parameters. The
+other columns are shared with `events`.
+
+Throws an `ArgumentError` when `events` already has a `luminosity_distance` field, or for
+propagation parameters that [`propagation_distance_ratio`](@ref) rejects.
+"""
+function with_luminosity_distance(events::StructVector, redshifts::RedshiftDistribution)
+    :luminosity_distance in propertynames(StructArrays.components(events)) &&
+        throw(ArgumentError(
+            "events already have a `luminosity_distance` field; it is derived from `redshift`",
+        ))
+    cosmology = Hubble.ustrip(Hubble.cosmology(redshifts.params))
+    distance = Hubble.luminosity_distance.(Ref(cosmology), events.redshift) .*
+        propagation_distance_ratio(events.redshift, redshifts.params)
+    return StructArray((;
+        StructArrays.components(events)...,
+        luminosity_distance = distance,
+    ))
+end
+
+"""
+    simulate_cbc_background_data(rng, estimator, pop, generator;
+                                 detector_noise=false, outside=:error)
+        -> CrossCorrelationMeasurement
+
+Simulate a compact-binary background measurement on `estimator` from the `GWDistributions`
+`Population` `pop`, such as `merge(intrinsic, extrinsic(redshifts))`, with the
+`FrequencyDomainWaveforms` waveform `generator`. It runs these stages:
+
+1. [`draw_num_events_per_segment`](@ref) with the estimator's `observation_time`, its
+   `segment_duration` `T` and the observer-frame rate `total_merger_rate(pop[:redshift])`;
+2. `rand(rng, timed, sum(counts))` with `timed = pop` when `pop` has an `arrival_time` entry
+   and otherwise `pop` merged with `arrival_time = Uniform(-T / 2, T / 2)`;
+3. [`with_luminosity_distance`](@ref) with `pop[:redshift]`, so `pop` must not have a
+   `luminosity_distance` entry of its own;
+4. [`split_events_into_segments`](@ref) and [`project_background`](@ref) with the same `rng`
+   and keywords.
+
+Every random stage draws from `rng` in that order, so the measurement replays from an equal
+RNG state.
+"""
+function simulate_cbc_background_data(
+    rng::AbstractRNG,
+    estimator::CrossCorrelationEstimator,
+    pop::Population,
+    generator::AbstractWaveformGenerator{FrequencyDomain};
+    detector_noise::Bool = false,
+    outside::Symbol = :error,
+)::CrossCorrelationMeasurement
+    T = estimator.segment_duration
+    redshifts = pop[:redshift]
+    counts = draw_num_events_per_segment(
+        rng,
+        estimator.observation_time,
+        total_merger_rate(redshifts),
+        T,
+    )
+    timed = :arrival_time in keys(pop) ?
+        pop :
+        merge(pop, Population(; arrival_time = Uniform(-T / 2, T / 2)))
+    events = with_luminosity_distance(rand(rng, timed, sum(counts)), redshifts)
+    segments = split_events_into_segments(events, counts)
+    return project_background(rng, estimator, segments, generator; detector_noise, outside)
 end

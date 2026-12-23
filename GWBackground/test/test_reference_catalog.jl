@@ -24,6 +24,7 @@ using GWBackground:
     spectral_density,
     total_merger_rate
 using Distributions: logpdf
+using StructArrays: StructArray
 using Test
 
 const _COSMOLOGY = FlatLCDM(67.66, 0.3)
@@ -221,6 +222,18 @@ end
     @test size(catalog.intensity) == (length(frequencies), 2)
     @test catalog.reference_distance ≈ luminosity_distance(_COSMOLOGY, 0.2)
     @test any(catalog.intensity .> 0)
+
+    # A batch of events builds the same catalog as its columns.
+    batched = ReferenceIntensityCatalog(
+        frequencies,
+        TaylorF2(),
+        StructArray(samples);
+        proposal_log_prob = zeros(2),
+        reference_redshift = 0.2,
+        cosmology = _COSMOLOGY,
+    )
+    @test batched.intensity == catalog.intensity
+    @test batched.intrinsic == samples
 end
 
 @testset "catalog and model reject invalid input" begin

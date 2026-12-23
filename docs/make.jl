@@ -1,14 +1,13 @@
 using Documenter
 using DocumenterVitepress
 using GWBackground
-using GWPopulations
 
 const REPO = "github.com/binado/GWBackground.jl"
 
 makedocs(;
     root = @__DIR__,
     sitename = "GWBackground.jl",
-    modules = [GWBackground, GWPopulations],
+    modules = [GWBackground],
     checkdocs = :all,
     pages = [
         "Home" => "index.md",
@@ -17,10 +16,7 @@ makedocs(;
             "Noise models" => "noise-models.md",
             "Inference" => "inference.md",
         ],
-        "API reference" => [
-            "GWBackground" => "background.md",
-            "GWPopulations" => "populations.md",
-        ],
+        "API reference" => ["GWBackground" => "background.md"],
     ],
     format = MarkdownVitepress(;
         repo = REPO,

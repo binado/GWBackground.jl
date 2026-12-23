@@ -22,17 +22,22 @@ using GWBackground:
     simulation,
     split_events_into_segments,
     total_merger_rate,
-    waveform_parameters
-using GWDistributions: madau_dickinson_redshift_distribution, second_to_year, year_to_second
-using JLD2: JLD2
-using GWPopulations:
+    waveform_parameters,
+    with_luminosity_distance
+using GWDistributions:
+    MadauDickinson,
     OrderedUniformSourceMassPair,
     Population,
+    RedshiftDistribution,
     UniformCosine,
     extrinsic,
-    with_luminosity_distance
+    second_to_year,
+    year_to_second
+using Hubble: FlatLCDM, luminosity_distance
+using JLD2: JLD2
 using Random: Xoshiro
 using Statistics: mean, std
+using StructArrays: StructArray, StructArrays
 using Test
 
 const _FREQUENCIES = range(30.0; step = 10.0, length = 4)
@@ -54,25 +59,25 @@ function _event(; kwargs...)
     return merge(defaults, NamedTuple(kwargs))
 end
 
-# Event columns of the given rows; without rows, zero-length columns of `_event()`.
-_segment(rows::NamedTuple...) = map((values...) -> collect(Float64, values), rows...)
-_segment() = map(_ -> Float64[], _event())
+# One segment holding the given events.
+_segment(events::NamedTuple...) = [events...]
+_segment() = typeof(_event())[]
 
 # Population with an observer rate of about 0.47 Hz, so that 4 s segments hold about two
 # events. Detector-frame masses come from the source-frame pair and the redshift; no tides,
 # so TaylorF2 applies.
-function _cbc_population(; local_merger_rate = 4.0e7)
+function _cbc_population(; R₀ = 4.0e7, propagation = (; xi_0 = 1.2, xi_n = 1.91))
     params = (;
         H₀ = 67.66,
         Ωₘ = 0.3096,
         γ = 2.35,
         κ = 4.4,
         z_peak = 2.14,
-        local_merger_rate,
-        xi_0 = 1.0,
-        xi_n = 1.91,
+        R₀,
+        propagation...,
     )
-    redshifts = madau_dickinson_redshift_distribution(;
+    redshifts = RedshiftDistribution(
+        MadauDickinson();
         params,
         minimum_redshift = 0.01,
         maximum_redshift = 0.1,
@@ -82,6 +87,20 @@ function _cbc_population(; local_merger_rate = 4.0e7)
         inclination = UniformCosine(),
     )
     return merge(intrinsic, extrinsic(redshifts))
+end
+
+# GW luminosity distances of `_cbc_population`'s cosmology and propagation, computed here
+# independently of the package.
+function _with_distances(events)
+    cosmology = FlatLCDM(67.66, 0.3096)
+    distance = [
+        luminosity_distance(cosmology, z) * (1.2 + (1 - 1.2) / (1 + z)^1.91)
+        for z in events.redshift
+    ]
+    return StructArray((;
+        StructArrays.components(events)...,
+        luminosity_distance = distance,
+    ))
 end
 
 # Independent serial detector strains of one event: plus and cross polarizations through
@@ -393,17 +412,17 @@ end
 end
 
 @testset "splitting events into segment views" begin
-    events = (; x = collect(1.0:5.0), label = collect(11:15))
+    events = StructArray((; x = collect(1.0:5.0), label = collect(11:15)))
     segments = split_events_into_segments(events, [2, 0, 3])
     for counts in (UInt64[2, 0, 3], Int128[2, 0, 3], BigInt[2, 0, 3])
         @test split_events_into_segments(events, counts) == segments
     end
     @test length(segments) == 3
-    @test all(segment -> keys(segment) == (:x, :label), segments)
+    @test all(segment -> propertynames(segment) == (:x, :label), segments)
     @test segments[1].x == [1.0, 2.0] && segments[1].label == [11, 12]
-    @test isempty(segments[2].x) && isempty(segments[2].label)
+    @test isempty(segments[2])
     @test segments[3].x == [3.0, 4.0, 5.0] && segments[3].label == [13, 14, 15]
-    # Views alias the flat columns: nothing is copied.
+    # Views alias the flat events: nothing is copied.
     @test all(segment -> parent(segment.x) === events.x, segments)
     @test parentindices(segments[3].x) == (3:5,)
     events.x[4] = -4.0
@@ -412,20 +431,20 @@ end
     @test events.label[1] == 0
 
     whole = split_events_into_segments(events, Int[0, 5, 0])
-    @test whole[2].x == events.x && isempty(whole[1].x) && isempty(whole[3].x)
-    empty = split_events_into_segments((; x = Float64[]), [0, 0])
-    @test length(empty) == 2 && all(segment -> isempty(segment.x), empty)
-    @test split_events_into_segments((;), [0, 0]) == [(;), (;)]
-    @test isempty(split_events_into_segments((; x = Float64[]), Int[]))
+    @test whole[2] == events && isempty(whole[1]) && isempty(whole[3])
+    empty = split_events_into_segments(events[1:0], [0, 0])
+    @test length(empty) == 2 && all(isempty, empty)
+    @test isempty(split_events_into_segments(events[1:0], Int[]))
+
+    # A plain vector of events splits the same way.
+    rows = collect(events)
+    @test split_events_into_segments(rows, [2, 0, 3]) ==
+        split_events_into_segments(events, [2, 0, 3])
 
     @test_throws ArgumentError split_events_into_segments(events, [3, -1, 3])
     @test_throws DimensionMismatch split_events_into_segments(events, [2, 2])
     @test_throws DimensionMismatch split_events_into_segments(events, [2, 4])
-    @test_throws DimensionMismatch split_events_into_segments(
-        (; x = [1.0, 2.0], y = [1.0]),
-        [2],
-    )
-    @test_throws DimensionMismatch split_events_into_segments((;), [1])
+    @test_throws DimensionMismatch split_events_into_segments(events[1:0], [1])
 end
 
 @testset "one event per segment: normalization against a serial calculation" begin
@@ -555,7 +574,11 @@ end
         num_segments = 3,
         segment_duration = 4.0,
     )
-    events = _segment(_event(), _event(; arrival_time = 0.5), _event(; arrival_time = -1.0))
+    events = StructArray(_segment(
+        _event(),
+        _event(; arrival_time = 0.5),
+        _event(; arrival_time = -1.0),
+    ))
     segments = split_events_into_segments(events, [1, 0, 2])
     rng = Xoshiro(9)
     before = copy(rng)
@@ -591,7 +614,7 @@ end
     foreach(_ -> rand(advanced, UInt64), 1:3)
     @test rng == advanced
 
-    # Segments are borrowed views: changing the flat columns changes the next projection.
+    # Segments are borrowed views: changing the flat events changes the next projection.
     events.luminosity_distance .*= 2
     @test project_background(
         rng,
@@ -613,18 +636,21 @@ end
     segments = [_segment(_event()), _segment()]
     project(e, s; kwargs...) = project_background(Xoshiro(1), e, s, TaylorF2(); kwargs...)
     @test project(estimator, segments) isa CrossCorrelationMeasurement
-    @test project(estimator, [(;), (;)]).segment_counts == [0, 0]
+    @test project(estimator, [_segment(), _segment()]).segment_counts == [0, 0]
     @test_throws DimensionMismatch project(estimator, segments[1:1])
     @test_throws DimensionMismatch project(estimator, [segments; segments])
-    ragged_columns = merge(_segment(_event(), _event()), (; mass_1 = [36.0]))
-    @test_throws DimensionMismatch project(estimator, [ragged_columns, _segment()])
+    @test project(estimator, StructArray.(segments)).cross_correlation_estimator ==
+        project(estimator, segments).cross_correlation_estimator
     @test_throws ArgumentError project(estimator, segments; outside = :inf)
-    # Sky columns are required; other missing fields use Julia's normal lookup errors.
+    # Sky fields are required; other missing fields use Julia's normal lookup errors.
     # Worker failures propagate through threaded exception handling.
-    unsky = Base.structdiff(_segment(_event()), (; declination = nothing))
-    @test _worker_exception(() -> project(estimator, [unsky, _segment()])) isa ArgumentError
-    untimed = Base.structdiff(_segment(_event()), (; arrival_time = nothing))
-    @test _worker_exception(() -> project(estimator, [untimed, _segment()])) isa FieldError
+    without(key) = [Base.structdiff(_event(), NamedTuple{(key,)}((nothing,)))]
+    unsky = without(:declination)
+    @test _worker_exception(() -> project(estimator, [unsky, empty(unsky)])) isa
+        ArgumentError
+    untimed = without(:arrival_time)
+    @test _worker_exception(() -> project(estimator, [untimed, empty(untimed)])) isa
+        FieldError
 
     # Every band needs a positive whole number of segment Fourier modes.
     fractional = CrossCorrelationEstimator(
@@ -744,7 +770,7 @@ end
         4.0,
     )
     timed = merge(pop, Population(; arrival_time = Uniform(-2.0, 2.0)))
-    events = with_luminosity_distance(rand(Xoshiro(6), timed, sum(counts)), timed)
+    events = _with_distances(rand(Xoshiro(6), timed, sum(counts)))
     segments = split_events_into_segments(events, counts)
     @test sum(counts) > 0
     project(e; options...) = project_background(
@@ -817,7 +843,7 @@ end
 
     function staged(rng, timed; options...)
         counts = draw_num_events_per_segment(rng, estimator.observation_time, rate, T)
-        events = with_luminosity_distance(rand(rng, timed, sum(counts)), timed)
+        events = _with_distances(rand(rng, timed, sum(counts)))
         segments = split_events_into_segments(events, counts)
         return project_background(rng, estimator, segments, TaylorF2(); options...), events
     end
@@ -883,7 +909,7 @@ end
     @test mean(many.segment_counts) ≈ rate * T rtol = 0.1
 
     # A zero rate gives a full observation of empty segments.
-    silent = _cbc_population(; local_merger_rate = 0.0)
+    silent = _cbc_population(; R₀ = 0.0)
     none = simulate_cbc_background_data(Xoshiro(24), estimator, silent, TaylorF2())
     @test none.segment_counts == zeros(Int, estimator.num_segments)
     @test iszero(none.cross_correlation_estimator)
@@ -912,6 +938,49 @@ end
     )
 end
 
+@testset "simulated distances follow the propagation parameters" begin
+    estimator = CrossCorrelationEstimator(
+        Network([:H1, :L1]),
+        _FREQUENCIES;
+        num_segments = 2,
+        segment_duration = 4.0,
+    )
+    for propagation in ((; Ξ₀ = 1.2, Ξₙ = 2.0), (; xi_n = 2.0), (; xi_0 = 1.2))
+        pop = _cbc_population(; propagation)
+        @test_throws ArgumentError simulate_cbc_background_data(
+            Xoshiro(1),
+            estimator,
+            pop,
+            TaylorF2(),
+        )
+    end
+    redshifts = RedshiftDistribution(
+        MadauDickinson();
+        params = (;
+            H₀ = 67.66,
+            Ωₘ = 0.3096,
+            γ = 2.35,
+            κ = 4.4,
+            z_peak = 2.14,
+            xi_0 = 1.2,
+            xi_n = 2.0,
+        ),
+    )
+    events = with_luminosity_distance(StructArray((; redshift = [1.0])), redshifts)
+    electromagnetic = luminosity_distance(FlatLCDM(67.66, 0.3096), 1.0)
+    @test only(events.luminosity_distance) ≈ 1.15 * electromagnetic rtol = 1.0e-12
+
+    # A distance that is already there is rejected rather than overwritten.
+    @test_throws ArgumentError with_luminosity_distance(events, redshifts)
+    pop = merge(_cbc_population(), Population(; luminosity_distance = Uniform(1.0, 2.0)))
+    @test_throws ArgumentError simulate_cbc_background_data(
+        Xoshiro(1),
+        estimator,
+        pop,
+        TaylorF2(),
+    )
+end
+
 # Seeded fixture: about 280 events over 150 segments of 4 s on three detectors, drawn in
 # segment order as a downstream cache would store them.
 const _FIXTURE_DETECTORS = [:H1, :L1, :V1]
@@ -935,7 +1004,7 @@ function _fixture_draw(rng, estimator)
         T,
     )
     timed = merge(pop, Population(; arrival_time = Uniform(-T / 2, T / 2)))
-    events = with_luminosity_distance(rand(rng, timed, sum(counts)), timed)
+    events = _with_distances(rand(rng, timed, sum(counts)))
     return counts, events
 end
 
@@ -959,10 +1028,13 @@ end
         cached = JLD2.load(path)
         @test cached["counts"] == counts
         @test cached["events"] == events
-        @test keys(cached["events"]) == keys(events)
+        @test cached["events"] isa StructArray
+        @test propertynames(cached["events"]) == propertynames(events)
         @test cached["segment_duration"] == T
         segments = split_events_into_segments(cached["events"], cached["counts"])
-        @test all(segment -> all(column -> column isa SubArray, segment), segments)
+        @test all(segments) do segment
+            all(column -> column isa SubArray, StructArrays.components(segment))
+        end
         replay = project_background(
             copy(projection_state),
             estimator,

@@ -3,5 +3,4 @@
 [project]
 extend-entry-points = [
   "GWBackground/src/GWBackground.jl",
-  "GWPopulations/src/GWPopulations.jl",
 ]

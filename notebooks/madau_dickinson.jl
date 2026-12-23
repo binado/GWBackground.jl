@@ -68,8 +68,17 @@ begin
         spectral_density,
         spectral_snr,
         Ωgw
-    using GWPopulations: OrderedUniformSourceMassPair, coba, extrinsic
-    using GWDistributions: RedshiftDistribution, madau_dickinson_rate, year_to_second
+    using GWDistributions:
+        MadauDickinson,
+        OrderedUniformSourceMassPair,
+        Population,
+        RedshiftDistribution,
+        UniformAlignedSpin,
+        UniformCosine,
+        UniformTidal,
+        extrinsic,
+        source_frame_density,
+        year_to_second
 
     BLAS.set_num_threads(1)
 end
@@ -99,7 +108,7 @@ begin
     response_draws = 32_768
     response_seed = 0
 
-    sample_only = (:zpeak, :γ, :κ)
+    sample_only = (:z_peak, :γ, :κ)
 
     observation = (
         simulate = true,
@@ -141,13 +150,13 @@ begin
     maximum_redshift = 20.0
     num_redshift_nodes = 32
 
-    fiducials = (; H₀ = 67.66, Ωₘ = 0.3096, R₀ = 240.0, zpeak = 2.14, γ = 2.35, κ = 4.4)
+    fiducials = (; H₀ = 67.66, Ωₘ = 0.3096, R₀ = 240.0, z_peak = 2.14, γ = 2.35, κ = 4.4)
 
     hyperprior = (
         H₀ = Uniform(20.0, 140.0),
         Ωₘ = Normal(0.3096, 0.006),
         R₀ = Normal(240.0, 2.4),
-        zpeak = Uniform(0.0, 2.5),
+        z_peak = Uniform(0.0, 2.5),
         γ = Uniform(0.0, 10.0),
         κ = Uniform(0.0, 10.0),
     )
@@ -169,7 +178,7 @@ begin
         :H₀ => L"H_0",
         :Ωₘ => L"\Omega_m",
         :R₀ => L"R_0",
-        :zpeak => L"z_{\mathrm{peak}}",
+        :z_peak => L"z_{\mathrm{peak}}",
         :γ => L"\gamma",
         :κ => L"\kappa",
     )
@@ -183,7 +192,11 @@ The merger-rate history follows the Madau–Dickinson parameterization, normaliz
 """
 
 # ╔═╡ 1a2b3c4d-0006-4a00-8000-000000000006
-merger_rate(z, Λ) = madau_dickinson_rate(z, Λ.γ, Λ.κ, Λ.zpeak, Λ.R₀)
+begin
+    # One law for both the fitted model and the simulated mock observation.
+    rate_model = MadauDickinson()
+    merger_rate(z, Λ) = source_frame_density(rate_model, z, Λ)
+end
 
 # ╔═╡ 1a2b3c4d-0007-4a00-8000-000000000007
 function resolve_adtype(name::AbstractString)
@@ -211,10 +224,10 @@ end
     H₀ ~ dists.H₀
     Ωₘ ~ dists.Ωₘ
     R₀ ~ dists.R₀
-    zpeak ~ dists.zpeak
+    z_peak ~ dists.z_peak
     γ ~ dists.γ
     κ ~ dists.κ
-    return (; H₀, Ωₘ, R₀, zpeak, γ, κ)
+    return (; H₀, Ωₘ, R₀, z_peak, γ, κ)
 end
 
 # ╔═╡ 1a2b3c4d-0010-4a00-8000-000000000010
@@ -228,7 +241,16 @@ The model rescales a face-on reference catalog across Gauss–Legendre redshift 
 begin
     @info "building reference catalog" detectors = join(network.names, ",") num_sources
     _fiducial_cosmology = FlatLCDM(fiducials.H₀, fiducials.Ωₘ)
-    _population = coba(OrderedUniformSourceMassPair(; source_mass_range...))
+    _spin = UniformAlignedSpin(; a_max = 0.05)
+    _tide = UniformTidal(; Λ_max = 2000.0)
+    _population = Population(;
+        source_frame_mass = OrderedUniformSourceMassPair(; source_mass_range...),
+        spin_1z = _spin,
+        spin_2z = _spin,
+        lambda_1 = _tide,
+        lambda_2 = _tide,
+        inclination = UniformCosine(),
+    )
     _draws = QuasiMonteCarlo.sample(
         num_sources,
         _population[(:source_frame_mass, :spin_1z, :spin_2z, :lambda_1, :lambda_2)],
@@ -277,9 +299,9 @@ begin
     end
     signal = if observation.simulate
         rng = MersenneTwister(seed)
-        redshifts = RedshiftDistribution(;
+        redshifts = RedshiftDistribution(
+            rate_model;
             params = fiducials,
-            source_frame_distribution = merger_rate,
             minimum_redshift,
             maximum_redshift,
         )
