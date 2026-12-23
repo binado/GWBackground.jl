@@ -17,7 +17,9 @@ function _stokes_expansion(network, pairs, basis)
         s = length(u) * j + i
         ra, dec = 2π * j / nϕ, asin(u[i])
         n = SVector(cos(dec) * cos(ra), cos(dec) * sin(ra), u[i])
-        # SpheriCart uses dΩ normalization. Absorb both sqrt(4π) factors here.
+        # SpheriCart harmonics are orthonormal under dΩ. The factor 4π = √4π · √4π
+        # takes both this projection and the evaluation in `_stokes_transform`
+        # to the dΩ / 4π normalization.
         Y[:, s] = (4π * w[i] / (2nϕ)) * basis(n)
         antenna = Dict(
             name => antenna_pattern(ra, dec, 0.0, 0.0, network[name].detector)
@@ -26,46 +28,68 @@ function _stokes_expansion(network, pairs, basis)
         patterns = map(pairs) do (a, b)
             pa, xa = antenna[a]
             pb, xb = antenna[b]
-            (pa * pb + xa * xb, pa * pb - xa * xb, pa * xb + xa * pb, xa * pb - pa * xb)
+            (;
+                I = pa * pb + xa * xb,
+                Q = pa * pb - xa * xb,
+                U = pa * xb + xa * pb,
+                V = xa * pb - pa * xb,
+            )
         end
         for r in eachindex(pairs), p in eachindex(pairs)
             a, b = patterns[p], patterns[r]
-            W[s, 1, p, r] = a[1] * b[1]
-            W[s, 2, p, r] = a[2] * b[2] + a[3] * b[3]
-            W[s, 3, p, r] = a[4] * b[4]
+            W[s, 1, p, r] = a.I * b.I
+            W[s, 2, p, r] = a.Q * b.Q + a.U * b.U
+            W[s, 3, p, r] = a.V * b.V
         end
     end
-    return reshape(Y * reshape(W, nsky, :), nmodes, 3, P, P)
+    C = reshape(Y * reshape(W, nsky, :), nmodes, 3, P, P)
+    return [SVector{3}(view(C, m, :, p, r)) for m in 1:nmodes, p in 1:P, r in 1:P]
 end
 
 function _stokes_transform(C, p, r, q, basis)
     x = norm(q)
-    iszero(x) && return ntuple(k -> C[1, k, p, r] / sqrt(4π), Val(3))
+    iszero(x) && return C[1, p, r] / sqrt(4π)
     Y = basis(q)
     total = zero(SVector{3, Float64})
     for ℓ in 0:2:_STOKES_LMAX
         inner = zero(total)
         @inbounds for m in (ℓ^2 + 1):(ℓ + 1)^2
-            inner += Y[m] * SVector(C[m, 1, p, r], C[m, 2, p, r], C[m, 3, p, r])
+            inner += Y[m] * C[m, p, r]
         end
         sign = iseven(ℓ ÷ 2) ? 1 : -1
         total += sign * sphericalbesselj(ℓ, x) * inner
     end
-    return Tuple(total)
+    return total
 end
 
 """
     stokes_overlap_reduction_functions(network, frequencies)
 
-Isotropic real cross-power overlaps `(; II, linear, VV)`, with `linear = QQ + UU`,
-indexed by `[pair, bin, other_pair, other_bin]` in [`detector_pairs`](@ref) order.
-The sky measure is `dΩ / 4π`. Multiply by `NORMALIZED_ORF_SCALE^2` for normalized pair spectra.
+Isotropic real cross-power overlaps `(; II, linear, VV)` of the detector pairs, with
+`frequencies` in Hz. Arrays are indexed by `[pair, bin, other_pair, other_bin]` in
+[`detector_pairs`](@ref) order.
+
+For pair `(a, b)`, let `F₊` and `F×` be the antenna patterns at zero polarization
+angle and `Δτ` the arrival-time difference between `a` and `b`. The pair responses
+to unit Stokes power at frequency `f` are
+
+- `I`: `(F₊ᵃF₊ᵇ + F×ᵃF×ᵇ) cos(2πfΔτ)`
+- `Q`: `(F₊ᵃF₊ᵇ - F×ᵃF×ᵇ) cos(2πfΔτ)`
+- `U`: `(F₊ᵃF×ᵇ + F×ᵃF₊ᵇ) cos(2πfΔτ)`
+- `V`: `(F×ᵃF₊ᵇ - F₊ᵃF×ᵇ) sin(2πfΔτ)`
+
+Each overlap is the sky average, with measure `dΩ / 4π`, of the product of the two
+pair responses. This is four times the average for responses that include the
+factor 1/2 of unit Stokes cross power. `linear` is `QQ + UU`: `QQ` and `UU`
+separately depend on the polarization basis, and the finite expansion holds for
+their sum. Multiply by `NORMALIZED_ORF_SCALE^2` for normalized pair spectra.
 
 For long-wavelength detector tensors the invariant antenna products contain only
 even spherical harmonics through degree eight. The plane-wave expansion weights
-each degree by `(-1)^(ℓ/2) jℓ(|q|)` at the difference and sum of baseline phase
-vectors. Cosine products add the transforms, while the sine product for VV
-subtracts them. The projection grid is independent of frequency.
+each degree by `(-1)^(ℓ/2) jℓ(|q|)`, where `q` is the difference or sum of the two
+pairs' baseline phase vectors `2πf (x_a - x_b) / c`. Cosine products add the two
+transforms, while the sine product for `VV` subtracts them. The projection grid is
+independent of frequency.
 """
 function stokes_overlap_reduction_functions(
     network::Network,
@@ -101,12 +125,4 @@ function stokes_overlap_reduction_functions(
         linear = reshape(linear, shape),
         VV = reshape(VV, shape),
     )
-end
-
-"""Intensity component `II` of [`stokes_overlap_reduction_functions`](@ref)."""
-function generalized_overlap_reduction_function(
-    network::Network,
-    frequencies::AbstractVector{<:Real},
-)
-    return stokes_overlap_reduction_functions(network, frequencies).II
 end

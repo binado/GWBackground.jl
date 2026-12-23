@@ -459,7 +459,7 @@ end
     overlaps = gl_stokes(_DETECTORS, frequencies, 64)
     moment = intensity_second_moment(model, frequencies, _Λ)
     indices = [(pair, bin) for pair in 1:3 for bin in 1:2]
-    connected = overlaps.II .+ overlaps.linear ./ 71 .+ (69 / 71) .* overlaps.VV
+    connected = connected_stokes(overlaps)
     expected_shot = [
         NORMALIZED_ORF_SCALE^2 /
             seconds *
@@ -1308,7 +1308,7 @@ end
             expected rtol = 1.0e-10
     end
     stokes = gl_stokes(_DETECTORS, freqs, 64)
-    K = @. stokes.II + stokes.linear / 71 + (69 / 71) * stokes.VV
+    K = connected_stokes(stokes)
     M = intensity_second_moment(model, freqs, Λ)
     # pair 1 at the first band's bin 2 versus pair 2 at the second band's bin 3
     row, column = (1 - 1) * 4 + 2, (2 - 1) * 4 + 3
@@ -1351,7 +1351,7 @@ end
         μ = cross_correlation_vector(full, expected_cross_correlation(full, Λ))
         # Build an independent dense Gaussian from direct angular integration.
         entries = [fldmod1(i, length(freqs)) for i in full.index]
-        K = @. stokes.II + stokes.linear / 71 + (69 / 71) * stokes.VV
+        K = connected_stokes(stokes)
         direct = [
             NORMALIZED_ORF_SCALE^2 / T * K[p, i, r, j] * M[i, j]
             for (p, i) in entries, (r, j) in entries

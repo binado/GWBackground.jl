@@ -25,7 +25,8 @@ innermost). Convert a `(P, F)` data matrix to a counted vector with
 [`cross_correlation_vector`](@ref).
 
 `shot_noise` selects `ShotNoise.None()`, `ShotNoise.Full()`, `ShotNoise.Fixed(Λ₀)`, or
-`ShotNoise.Projected(Λ₀; rank = 40)`. All non-`None` options require a background supporting [`intensity_second_moment`](@ref)
+`ShotNoise.Projected(Λ₀; rank = 40)`. All non-`None` options require a
+background supporting [`intensity_second_moment`](@ref)
 ([`CompactBinaryBackground`](@ref)); `ShotNoise.Projected` additionally requires
 [`UniformWeights`](@ref) and `1 <= rank <= N`. For `ShotNoise.Projected`, `logpdf` and
 `rand` on `family(Λ)` work in the reduced representation without rebuilding the dense

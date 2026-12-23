@@ -1,15 +1,12 @@
-using FastGaussQuadrature: gausslegendre
 using GWBackground
 using GWBackground:
     Detector,
     Network,
-    SkySample,
     cross_correlation_standard_deviation,
     detector_pairs,
     effective_psd,
     frequency_bin_width,
     gaussian_bin_scale,
-    generalized_overlap_reduction_function,
     isotropic_overlap_reduction_function,
     network_cross_power_std,
     network_spectral_density_estimator,
@@ -147,10 +144,10 @@ end
             GWBackground._overlap_coefficients(big(α))
         @test collect(got) ≈ collect(Float64.(exact)) atol = 1.0e-10
     end
-    @test_throws ArgumentError SkySample([0.0, 1.0], [0.0, 0.0], [-0.5, 1.5])
 end
 
 include("stokes_reference.jl")
+
 @testset "closed-form overlap matches a resolved sky integral" begin
     network = Network([:H1, :L1, :V1])
     h1, l1, v1 = network[:H1].detector, network[:L1].detector, network[:V1].detector
@@ -158,7 +155,7 @@ include("stokes_reference.jl")
     sky = _gauss_sky(64, 128)
     for (first, second) in ((h1, l1), (h1, v1), (l1, v1))
         analytic = isotropic_overlap_reduction_function(first, second, frequencies)
-        numeric = isotropic_overlap_reduction_function(first, second, frequencies, sky)
+        numeric = sampled_orf(first, second, frequencies, sky)
         @test analytic ≈ numeric atol = 1.0e-10
         d1 = GWBackground.detector_tensor(first)
         d2 = GWBackground.detector_tensor(second)
@@ -324,11 +321,11 @@ end
             ([:E1, :E2, :E3], [0.0, 0.001, 2.0, 200.0], 24),
             ([:H1, :L1, :V1], [0.0, 30.0, 30.000001, 200.0], 96),
             ([:E1, :E2, :E3, :C1], [2.0, 2044.5], 576),
+            ([:H1, :C1, :L1], [0.0, 30.0, 200.0], 96),
         )
         net = Network(names)
         actual = stokes_overlap_reduction_functions(net, f)
         ref = gl_stokes(net, f, n)
-        @test actual.II == generalized_overlap_reduction_function(net, f)
         for key in (:II, :linear, :VV)
             a = actual[key]
             @test a ≈ ref[key] rtol = 1.0e-10 atol = 1.0e-15
@@ -339,6 +336,16 @@ end
         end
     end
 end
+
+@testset "coincident detector pair" begin
+    net = Network([:H1, :C1, :L1])
+    @test net[:H1].detector.vertex == net[:C1].detector.vertex
+    coincident = findfirst(pair -> issetequal(pair, (:H1, :C1)), detector_pairs(net))
+    # A zero baseline has no relative delay, so its sine (V) response vanishes.
+    actual = stokes_overlap_reduction_functions(net, [30.0, 200.0])
+    @test maximum(abs, actual.VV[coincident, :, :, :]) < 1.0e-15
+end
+
 @testset "estimators compose into ordered uniform bands" begin
     network = Network([:H1, :L1, :V1])
     kwargs = (; num_segments = 4, segment_duration = 10.0)

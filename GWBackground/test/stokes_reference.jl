@@ -1,6 +1,11 @@
-using GWBackground: SkySample, _sky_antenna, detector_pairs
+using GWBackground:
+    NORMALIZED_ORF_SCALE,
+    antenna_pattern,
+    detector_pairs,
+    time_delay_from_geocenter
 using FastGaussQuadrature: gausslegendre
 using LinearAlgebra: BLAS, LinearAlgebra
+
 function _gauss_sky(n_mu, n_phi)
     cosine, cosine_weight = gausslegendre(n_mu)
     n = n_mu * n_phi
@@ -18,7 +23,31 @@ function _gauss_sky(n_mu, n_phi)
             k += 1
         end
     end
-    return SkySample(right_ascension, declination, weight)
+    return (; right_ascension, declination, weight)
+end
+
+function _sky_antenna(detector, sky)
+    n = length(sky.weight)
+    plus = Vector{Float64}(undef, n)
+    cross = Vector{Float64}(undef, n)
+    delay = Vector{Float64}(undef, n)
+    for k in 1:n
+        ra, dec = sky.right_ascension[k], sky.declination[k]
+        plus[k], cross[k] = antenna_pattern(ra, dec, 0.0, 0.0, detector)
+        delay[k] = time_delay_from_geocenter(ra, dec, 0.0, detector)
+    end
+    return plus, cross, delay
+end
+
+# Sky quadrature of the normalized overlap reduction function of one pair.
+function sampled_orf(first, second, frequencies, sky)
+    plus_1, cross_1, delay_1 = _sky_antenna(first, sky)
+    plus_2, cross_2, delay_2 = _sky_antenna(second, sky)
+    geometric = @. sky.weight * (plus_1 * plus_2 + cross_1 * cross_2)
+    delay = delay_1 .- delay_2
+    return map(frequencies) do frequency
+        NORMALIZED_ORF_SCALE * sum(@. geometric * cos(2π * frequency * delay))
+    end
 end
 
 # Unit-Stokes cross power carries a factor of 1/2, which cancels the factor
@@ -73,24 +102,20 @@ function _stokes_overlap(antenna, pairs, frequencies, sqrt_weight, stokes)
     return reshape(gram, npair, nfreq, npair, nfreq)
 end
 
-function _stokes_overlaps(network, frequencies, sky, components)
+function gl_stokes(network, frequencies, n)
+    sky = _gauss_sky(n, 2n)
     antenna = Dict(
         name => _sky_antenna(network[name].detector, sky)
         for name in network.names
     )
     pairs = detector_pairs(network)
     sqrt_weight = sqrt.(sky.weight)
-    return map(components) do stokes
-        _stokes_overlap(antenna, pairs, frequencies, sqrt_weight, stokes)
-    end
+    overlap(stokes) = _stokes_overlap(antenna, pairs, frequencies, sqrt_weight, stokes)
+    return (;
+        II = overlap(Val(:I)),
+        linear = overlap(Val(:Q)) + overlap(Val(:U)),
+        VV = overlap(Val(:V)),
+    )
 end
 
-function gl_stokes(network, frequencies, n)
-    s = _stokes_overlaps(
-        network,
-        frequencies,
-        _gauss_sky(n, 2n),
-        (; II = Val(:I), QQ = Val(:Q), UU = Val(:U), VV = Val(:V)),
-    )
-    return (; s.II, linear = s.QQ + s.UU, s.VV)
-end
+connected_stokes(s) = @. s.II + s.linear / 71 + (69 / 71) * s.VV

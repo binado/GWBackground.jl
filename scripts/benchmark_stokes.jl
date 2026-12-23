@@ -3,8 +3,6 @@ using GWBackground
 using LinearAlgebra
 include("../GWBackground/test/stokes_reference.jl")
 
-combined(s) = @. s.II + s.linear / 71 + (69 / 71) * s.VV
-
 function measure(f)
     f()
     runs = [@timed f() for _ in 1:3]
@@ -15,8 +13,8 @@ function benchmark(names, frequencies, order)
     net = Network(names)
     b = measure(() -> stokes_overlap_reduction_functions(net, frequencies))
     g = measure(() -> gl_stokes(net, frequencies, order))
-    ref = combined(g.value)
-    err = norm(combined(b.value) - ref) / norm(ref)
+    ref = connected_stokes(g.value)
+    err = norm(connected_stokes(b.value) - ref) / norm(ref)
     println(names, " through ", last(frequencies), " Hz, relative error ", err)
     for (method, r) in (("Bessel", b), ("GL$order", g))
         println(method, " ", 1000r.time, " ms, ", r.bytes / 2^20, " MiB")

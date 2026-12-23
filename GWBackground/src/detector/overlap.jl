@@ -3,44 +3,6 @@
 # tensor contraction of Allen & Romano, Phys. Rev. D 59, 102001 (1999), eq. (75).
 const NORMALIZED_ORF_SCALE = 5 / 2
 
-"""
-    SkySample(right_ascension, declination, weight)
-
-Isotropic sky directions in radians. `weight` sums to one and represents `dΩ / 4π`.
-"""
-struct SkySample
-    right_ascension::Vector{Float64}
-    declination::Vector{Float64}
-    weight::Vector{Float64}
-    function SkySample(
-        right_ascension::AbstractVector{<:Real},
-        declination::AbstractVector{<:Real},
-        weight::AbstractVector{<:Real},
-    )
-        length(right_ascension) == length(declination) == length(weight) ||
-            throw(DimensionMismatch(
-                "sky coordinates and weights must have the same length",
-            ))
-        weights = Float64.(weight)
-        all(>=(0), weights) || throw(ArgumentError("sky weights must be non-negative"))
-        abs(sum(weights) - 1) < 1.0e-8 || throw(ArgumentError("sky weights must sum to 1"))
-        return new(Float64.(right_ascension), Float64.(declination), weights)
-    end
-end
-
-function _sky_antenna(detector::Detector, sky::SkySample)
-    n = length(sky.weight)
-    plus = Vector{Float64}(undef, n)
-    cross = Vector{Float64}(undef, n)
-    delay = Vector{Float64}(undef, n)
-    for k in 1:n
-        ra, dec = sky.right_ascension[k], sky.declination[k]
-        plus[k], cross[k] = antenna_pattern(ra, dec, 0.0, 0.0, detector)
-        delay[k] = time_delay_from_geocenter(ra, dec, 0.0, detector)
-    end
-    return plus, cross, delay
-end
-
 # Spherical Bessel combinations in Allen & Romano eq. (76). The direct form
 # cancels through O(α²), so a small separation uses the even series instead.
 function _overlap_coefficients(α::Real)
@@ -123,33 +85,6 @@ function isotropic_overlap_reduction_function(
         α = 2π * frequency * distance / SPEED_OF_LIGHT
         ρ1, ρ2, ρ3 = _overlap_coefficients(α)
         out[i] = ρ1 * contract + ρ2 * mixed + ρ3 * quartic
-    end
-    return out
-end
-
-"""
-Quadrature of the same normalized overlap on `sky`. `weight` is `dΩ / 4π`.
-The closed form above is the production value; pass a sky sample only to
-compare a chosen quadrature.
-"""
-function isotropic_overlap_reduction_function(
-    first::Detector,
-    second::Detector,
-    frequencies::AbstractVector{<:Real},
-    sky::SkySample,
-)
-    plus_1, cross_1, delay_1 = _sky_antenna(first, sky)
-    plus_2, cross_2, delay_2 = _sky_antenna(second, sky)
-    geometric = @. plus_1 * plus_2 + cross_1 * cross_2
-    relative_delay = delay_1 .- delay_2
-    weight = sky.weight
-    out = Vector{Float64}(undef, length(frequencies))
-    for (i, frequency) in enumerate(frequencies)
-        acc = 0.0
-        @inbounds for k in eachindex(geometric)
-            acc += weight[k] * geometric[k] * cos(2π * frequency * relative_delay[k])
-        end
-        out[i] = NORMALIZED_ORF_SCALE * acc
     end
     return out
 end

@@ -81,9 +81,7 @@ end
 
 function _connected_stokes_overlap(network, frequencies)
     stokes = stokes_overlap_reduction_functions(network, frequencies)
-    connected = stokes.II
-    @. connected = connected + stokes.linear / 71 + (69 / 71) * stokes.VV
-    return connected
+    return @. stokes.II + stokes.linear / 71 + (69 / 71) * stokes.VV
 end
 
 function _catalog_covariance!(cov, index, nfreq, duration, overlap, moment)
