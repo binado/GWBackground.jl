@@ -1,6 +1,6 @@
 using Distributions: Uniform, logpdf
 using ForwardDiff: ForwardDiff
-using BackgroundCosmology: FlatLCDM, luminosity_distance
+using Hubble: FlatLCDM, luminosity_distance
 using GWBackground:
     AbstractBackground,
     CompactBinaryBackground,

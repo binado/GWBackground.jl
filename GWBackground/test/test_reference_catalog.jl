@@ -1,11 +1,10 @@
 using FrequencyDomainWaveforms: TaylorF2
 using ForwardDiff
-using BackgroundCosmology:
+using Hubble:
     E,
     FlatLCDM,
     FlatWCDM,
     comoving_volume_element,
-    distance_and_volume_grid,
     hubble_distance,
     luminosity_distance,
     solve
@@ -76,8 +75,8 @@ const _Λ = (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 100.0)
     @test total_merger_rate(matched, louder) ≈ 2 * total_merger_rate(matched, _Λ)
     farther = merge(_Λ, (; H₀ = 2 * _Λ.H₀))
     @test spectral_density(matched, _FREQS, farther) ≈ spectrum ./ 2
-    # Ξ(0) = 1 for any Ξ₀; a nonzero Ξₙ moves Ξ away from one across the window.
-    modified = merge(_Λ, (; Ξ₀ = 2.0, Ξₙ = 1.0))
+    # Ξ(0) = 1 for any xi_0; a nonzero xi_n moves Ξ away from one across the window.
+    modified = merge(_Λ, (; xi_0 = 2.0, xi_n = 1.0))
     @test all(spectral_density(matched, _FREQS, modified) .< spectrum)
     @test_throws ArgumentError CompactBinaryBackground(
         catalog;
@@ -283,12 +282,15 @@ end
 
 @testset "propagation distance ratio and Phinney kernel" begin
     z = [0.0, 0.5, 2.0]
-    # Without Ξ₀ the propagation is GR, so the ratio is one.
+    # Without xi_0 the propagation is GR, so the ratio is one.
     @test propagation_distance_ratio(z, (; H₀ = 70.0)) == ones(3)
-    Λ = (; Ξ₀ = 1.5, Ξₙ = 2.0)
+    @test_throws ArgumentError propagation_distance_ratio(z, (; Ξ₀ = 1.5, Ξₙ = 2.0))
+    @test_throws ArgumentError propagation_distance_ratio(z, (; xi_0 = 1.5))
+    @test_throws ArgumentError propagation_distance_ratio(z, (; xi_n = 2.0))
+    Λ = (; xi_0 = 1.5, xi_n = 2.0)
     @test propagation_distance_ratio(z, Λ) ≈ 1.5 .+ (1 - 1.5) ./ (1 .+ z).^2
-    # At z = 0 the ratio is exactly one for any Ξₙ.
-    @test propagation_distance_ratio([0.0], (; Ξ₀ = 1.7, Ξₙ = 3.0)) == [1.0]
+    # At z = 0 the ratio is exactly one for any xi_n.
+    @test propagation_distance_ratio([0.0], (; xi_0 = 1.7, xi_n = 3.0)) == [1.0]
     # The kernel is the documented closed form, linear in the rate.
     cosmology = FlatLCDM(67.66, 0.3)
     rate = [100.0, 200.0, 50.0]
@@ -312,7 +314,9 @@ end
     bg = _model(_catalog(fill(1.0e-46, 5), fill(2.0e-46, 5)))
     c = FlatLCDM(_Λ.H₀, _Λ.Ωₘ)
     sol = solve(c; grid = bg.redshift)
-    table = distance_and_volume_grid(sol)
+    table = GWBackground._redshift_distances(c, bg.redshift)
+    @test table.luminosity_distance == luminosity_distance(sol)
+    @test table.differential_comoving_volume == 4π .* comoving_volume_element(sol)
     @test table.luminosity_distance ≈
         luminosity_distance.(Ref(c), bg.redshift) rtol = 1.0e-6
     @test table.differential_comoving_volume ≈

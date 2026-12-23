@@ -1,6 +1,5 @@
 # LALConstants.h literals (LAL >= 7). Tabulated, not derived, so inspiral amplitudes
-# can match LAL. These are not the truncated IAU megaparsec in BackgroundCosmology.jl;
-# see https://github.com/binado/BackgroundCosmology.jl/issues/8.
+# can match LAL. Hubble.jl uses the same parsec convention.
 
 """Speed of light in m/s."""
 const SPEED_OF_LIGHT = 299792458.0
@@ -19,6 +18,9 @@ const PARSEC = 3.085677581491367278913937957796471611e16
 
 """Megaparsec in meters (`1e6 * PARSEC`)."""
 const MEGAPARSEC = 1.0e6 * PARSEC
+
+# H₀ in km/s/Mpc to inverse seconds, preserving numeric types for AD.
+_hubble_constant_si(H₀::Real) = H₀ * 1000 / MEGAPARSEC
 
 """ISCO frequency coefficient `1 / (π 6^{3/2})`. `f_isco = ISCO_ALPHA / (M_det * MTSUN)`."""
 const ISCO_ALPHA = 1 / (π * 6^1.5)

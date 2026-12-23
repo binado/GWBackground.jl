@@ -12,8 +12,8 @@ The root repository is organized as a monorepo comprised of different small pack
 |------|------|
 | [`GWBackground/`](GWBackground/) | Core library: redshift and spectral-density evaluation, detector PSDs/ORFs, `ReferenceIntensityCatalog` and `CompactBinaryBackground`, `InspiralBackground`, a shared observing setup (`CrossCorrelationEstimator`) for background simulation (`simulate_cbc_background_data` or its stages `draw_num_events_per_segment`, `split_events_into_segments`, `project_background`; `simulation` with `FixedSpectrumInjection`) and Gaussian pair likelihoods (`distribution`, `ShotNoise`, `likelihood`), a `ForwardDiff` AD hook via package extension, and Turing model construction |
 | [`GWPopulations/`](GWPopulations/) | Source populations, i.i.d. and QMC sampling, luminosity-distance conversion, and population catalog I/O |
-| [GWDistributions](https://github.com/binado/GravitationalWaves.jl/tree/main/packages/GWDistributions) | Population distributions from `packages/GWDistributions` in GravitationalWaves.jl, pinned at [GravitationalWaves.jl#179](https://github.com/binado/GravitationalWaves.jl/pull/179) (BackgroundCosmology v0.5). Not a workspace member. |
-| [BackgroundCosmology.jl](https://github.com/binado/BackgroundCosmology.jl) | FLRW cosmology (`FlatLCDM`, `FlatWCDM`, `FlatW0WaCDM`, `solve`). Not a workspace member; declared as a git source at v0.5.0. |
+| [GWDistributions](https://github.com/binado/GravitationalWaves.jl/tree/main/packages/GWDistributions) | Population distributions from `packages/GWDistributions` in GravitationalWaves.jl, pinned together with the waveform and source-parameter packages at [GravitationalWaves.jl#238](https://github.com/binado/GravitationalWaves.jl/pull/238). Not a workspace member. |
+| [Hubble.jl](https://github.com/binado/Hubble.jl) | FLRW cosmology (`FlatLCDM`, `FlatWCDM`, `FlatW0WaCDM`, `solve`). Not a workspace member; declared as a git source at v0.7. |
 | [`notebooks/`](notebooks/) | **Canonical MCMC workflows** (Pluto / Jupytext): model configuration, NUTS sampling, diagnostics. |
 | [`scripts/`](scripts/) | Developer utilities (chain tools, fixture generation, detector noise-curve sync). |
 
@@ -41,10 +41,12 @@ julia --project=GWPopulations -e 'using Pkg; Pkg.test()'
 
 Population distributions come from `packages/GWDistributions` in
 [GravitationalWaves.jl](https://github.com/binado/GravitationalWaves.jl). Cosmology is the separate
-[BackgroundCosmology.jl](https://github.com/binado/BackgroundCosmology.jl) package (`FlatLCDM`,
+[Hubble.jl](https://github.com/binado/Hubble.jl) package (`FlatLCDM`,
 `E(c, z)`, `luminosity_distance(c, z)`, and `solve(c; grid)` for a `CosmologySolution`).
 `GWBackground` does not re-export either package;
 import cosmology and distribution names from them directly.
+Use the GWDistributions keys `xi_0` and `xi_n` together for modified GW propagation;
+omit both for GR. Catalog waveform parameters are prepared by the upstream generator.
 
 ## Documentation
 

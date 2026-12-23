@@ -35,12 +35,21 @@ extrinsic(redshift_distribution::RedshiftDistribution) = Population(;
     with_luminosity_distance(events::NamedTuple, pop::Population) -> NamedTuple
 
 `events` with an extra `luminosity_distance` column: the gravitational-wave luminosity distance
-in Mpc of each `events.redshift` under the redshift law `pop[:redshift]`. `events` is a scalar
+in Mpc of each `events.redshift` under the redshift law `pop[:redshift]`. The electromagnetic
+distance is evaluated directly with Hubble and multiplied by the redshift law's GW-to-EM
+distance ratio. `events` is a scalar
 row, such as `rand(rng, pop)`, or columns, such as `rand(rng, pop, n)` or
 `QuasiMonteCarlo.sample(n, pop, alg)`. The result shares the existing columns of `events`.
 """
 function with_luminosity_distance(events::NamedTuple, pop::Population)
     z = pop[:redshift]
-    luminosity_distance = gw_luminosity_distance.(Ref(z), events.redshift)
+    params = z.params
+    (haskey(params, :Ξ₀) || haskey(params, :Ξₙ)) &&
+        throw(ArgumentError("use xi_0 and xi_n for modified propagation"))
+    haskey(params, :xi_0) == haskey(params, :xi_n) ||
+        throw(ArgumentError("xi_0 and xi_n must be supplied together"))
+    c = Hubble.ustrip(Hubble.cosmology(params))
+    luminosity_distance = Hubble.luminosity_distance.(Ref(c), events.redshift) .*
+        distance_ratio.(Ref(z), events.redshift)
     return (; events..., luminosity_distance)
 end

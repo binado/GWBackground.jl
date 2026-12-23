@@ -1,4 +1,4 @@
-using BackgroundCosmology: E, FlatLCDM, FlatWCDM, hubble_constant_si
+using Hubble: E, FlatLCDM, FlatWCDM
 using GWBackground:
     GRAVITATIONAL_CONSTANT,
     ISCO_ALPHA,
@@ -137,7 +137,7 @@ end
         2 *
             (GRAVITATIONAL_CONSTANT * SOLAR_MASS)^(5 / 3) /
             (3 * π^(1 / 3) * SPEED_OF_LIGHT^2 * gigaparsec^3 * JULIAN_YEAR_SEC) /
-            hubble_constant_si(Λ.H₀)
+            (Λ.H₀ * 1000 / MEGAPARSEC)
     end
     cosmology = FlatLCDM(Λ.H₀, Λ.Ωₘ)
     weights = let

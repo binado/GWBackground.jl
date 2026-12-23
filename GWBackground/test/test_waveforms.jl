@@ -1,6 +1,6 @@
-using AbstractWaveforms: AbstractWaveformGenerator, TimeDomain, polarizations
+using AbstractWaveforms: AbstractWaveformGenerator, TimeDomain, mode_angles, polarizations
 using FrequencyDomainWaveforms: IMRPhenomD, IMRPhenomXAS, IMRPhenomXAS_NRTidalv3, TaylorF2
-using BackgroundCosmology: FlatLCDM
+using Hubble: FlatLCDM, luminosity_distance
 using GWBackground:
     ReferenceIntensityCatalog,
     intensity,
@@ -49,8 +49,11 @@ end
     generator = TaylorF2()
     bare = (; mass_1 = 36.0, mass_2 = 29.0, luminosity_distance = 100.0)
     with_zeros = merge(bare, (; lambda_1 = 0.0, lambda_2 = 0.0))
-    @test waveform_parameters(bare, generator) == waveform_parameters(with_zeros, generator)
-    @test waveform_parameters(bare, generator).theta_jn == 0.0
+    bare_prepared = waveform_parameters(bare, generator)
+    @test polarizations(_FREQUENCIES, bare_prepared, generator) ==
+        polarizations(_FREQUENCIES, waveform_parameters(with_zeros, generator), generator)
+    @test first(mode_angles(bare_prepared, generator)) == 0.0
+    @test waveform_parameters(generator, bare_prepared) === bare_prepared
     face = intensity(_FREQUENCIES, (bare,), generator)
     edge = intensity(_FREQUENCIES, ((; bare..., theta_jn = π / 2),), generator)
     @test sum(face) > sum(edge)
@@ -85,7 +88,10 @@ end
         lambda_2 = 650.0,
     )
     @test supports_tidal_parameters(generator)
-    @test waveform_parameters(source, generator) == expected
+    prepared = waveform_parameters(source, generator)
+    @test polarizations(frequencies, prepared, generator) ≈
+        polarizations(frequencies, expected, generator)
+    @test waveform_parameters(generator, prepared) === prepared
     detector_frame = (;
         detector_frame_mass_1 = expected.mass_1,
         detector_frame_mass_2 = expected.mass_2,
@@ -97,7 +103,12 @@ end
         source.lambda_1,
         source.lambda_2,
     )
-    @test waveform_parameters(detector_frame, generator) == expected
+    @test polarizations(
+        frequencies,
+        waveform_parameters(detector_frame, generator),
+        generator,
+    ) ≈
+        polarizations(frequencies, expected, generator)
     tidal = polarizations(frequencies, waveform_parameters(source, generator), generator)
     untidal = polarizations(
         frequencies,
@@ -107,6 +118,29 @@ end
     @test all(isfinite, tidal)
     @test tidal ≉ untidal
     @test intensity(frequencies, (source,), generator) ≈ sum(abs2, tidal; dims = 2)
+end
+
+@testset "signed spin aliases and physical model validation" begin
+    generator = TaylorF2()
+    base = (;
+        mass_1 = 36.0,
+        mass_2 = 29.0,
+        luminosity_distance = 100.0,
+        theta_jn = 0.4,
+        phase = 0.2,
+    )
+    signed = (; base..., chi_1 = -0.08, chi_2 = 0.05)
+    catalog = (; base..., spin_1z = -0.08, spin_2z = 0.05)
+    expected = polarizations(_FREQUENCIES, signed, generator)
+    @test polarizations(_FREQUENCIES, waveform_parameters(signed, generator), generator) ≈
+        expected
+    @test polarizations(_FREQUENCIES, waveform_parameters(catalog, generator), generator) ≈
+        expected
+    @test_throws ArgumentError waveform_parameters(
+        (; catalog..., eccentricity = 0.1),
+        generator,
+    )
+    @test_throws ArgumentError waveform_parameters((; base..., chi_1 = 1.1), generator)
 end
 
 @testset "face-on reference catalog keeps source-frame draws" begin
@@ -146,6 +180,27 @@ end
     @test catalog.intensity ≈ intensity(_FREQUENCIES, (source,), generator)
     @test catalog.intrinsic == samples
     @test catalog.proposal_log_prob == proposal_log_prob
+    c = FlatLCDM(67.66, 0.3)
+    modified = ReferenceIntensityCatalog(
+        _FREQUENCIES,
+        generator,
+        samples;
+        proposal_log_prob,
+        reference_redshift = 1.0,
+        cosmology = c,
+        xi_0 = 1.2,
+        xi_n = 2.0,
+    )
+    @test modified.reference_distance ≈ 1.15 * luminosity_distance(c, 1.0)
+    @test_throws ArgumentError ReferenceIntensityCatalog(
+        _FREQUENCIES,
+        generator,
+        samples;
+        proposal_log_prob,
+        reference_redshift = 1.0,
+        cosmology = c,
+        xi_0 = 1.2,
+    )
 end
 
 struct _TimeDomainGenerator <: AbstractWaveformGenerator{TimeDomain} end

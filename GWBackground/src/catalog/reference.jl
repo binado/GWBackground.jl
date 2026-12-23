@@ -119,7 +119,8 @@ Generate face-on intensities with `intensity`. The waveform uses
 detector-frame masses. If `samples` supplies `detector_frame_mass_1/2` or `mass_1/2`
 instead, those masses must already be in the detector frame at `reference_redshift`.
 Waveforms are generated with `theta_jn = 0` at the gravitational-wave luminosity
-distance `Ξ(z) d_L(z)`. The catalog stores the original sample columns.
+distance `Ξ(z) d_L(z)`. Supply `xi_0` and `xi_n` together for modified propagation;
+omit both for GR. The catalog stores the original sample columns.
 """
 function ReferenceIntensityCatalog(
     frequencies::AbstractRange{<:Real},
@@ -128,15 +129,17 @@ function ReferenceIntensityCatalog(
     proposal_log_prob,
     reference_redshift::Real,
     cosmology::AbstractCosmology,
-    Ξ₀::Real = 1.0,
-    Ξₙ::Real = 0.0,
+    xi_0::Union{Nothing, Real} = nothing,
+    xi_n::Union{Nothing, Real} = nothing,
 )
     isempty(samples) && throw(ArgumentError("samples must contain at least one column"))
     nsource = length(first(samples))
     all(column -> length(column) == nsource, samples) ||
         throw(DimensionMismatch("all sample columns must have the same length"))
-    distance = luminosity_distance(cosmology, reference_redshift) *
-        _distance_ratio(reference_redshift, Ξ₀, Ξₙ)
+    isnothing(xi_0) == isnothing(xi_n) ||
+        throw(ArgumentError("xi_0 and xi_n must be supplied together"))
+    ratio = isnothing(xi_0) ? 1.0 : _distance_ratio(reference_redshift, xi_0, xi_n)
+    distance = luminosity_distance(cosmology, reference_redshift) * ratio
     sources = map(1:nsource) do index
         source = NamedTuple{keys(samples)}(ntuple(k -> samples[k][index], length(samples)))
         return merge(
@@ -158,14 +161,18 @@ function ReferenceIntensityCatalog(
     )
 end
 
-function _distance_ratio(redshift::Real, Ξ₀::Real, Ξₙ::Real)
-    return Ξ₀ + (1 - Ξ₀) / (1 + redshift)^Ξₙ
+function _distance_ratio(redshift::Real, xi_0::Real, xi_n::Real)
+    return xi_0 + (1 - xi_0) / (1 + redshift)^xi_n
 end
 
-"""`Ξ(z) = Ξ₀ + (1 − Ξ₀) / (1 + z)^Ξₙ`, or one when the hyperparameters omit `Ξ₀`."""
+"""GW-to-EM luminosity-distance ratio using GWDistributions keys `xi_0` and `xi_n`; one when both are absent."""
 function propagation_distance_ratio(redshift::AbstractVector{<:Real}, Λ::NamedTuple)
-    haskey(Λ, :Ξ₀) || return ones(length(redshift))
-    return [_distance_ratio(z, Λ.Ξ₀, Λ.Ξₙ) for z in redshift]
+    (haskey(Λ, :Ξ₀) || haskey(Λ, :Ξₙ)) &&
+        throw(ArgumentError("use xi_0 and xi_n for modified propagation"))
+    haskey(Λ, :xi_0) == haskey(Λ, :xi_n) ||
+        throw(ArgumentError("xi_0 and xi_n must be supplied together"))
+    haskey(Λ, :xi_0) || return ones(length(redshift))
+    return [_distance_ratio(z, Λ.xi_0, Λ.xi_n) for z in redshift]
 end
 
 """
@@ -518,7 +525,11 @@ end
 # One `CosmologySolution` shares the `1/E` integral across luminosity distance and
 # all-sky volume. `E` and `hubble_distance` stay exact on the cosmology.
 function _redshift_distances(cosmo::AbstractCosmology, redshift)
-    return distance_and_volume_grid(solve(cosmo; grid = redshift))
+    sol = solve(cosmo; grid = redshift)
+    return (;
+        luminosity_distance = luminosity_distance(sol),
+        differential_comoving_volume = 4π .* comoving_volume_element(sol),
+    )
 end
 
 function _total_merger_rate(

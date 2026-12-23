@@ -1,5 +1,5 @@
 using Distributions: Poisson, Uniform
-using AbstractWaveforms: AbstractWaveformGenerator, polarizations
+using AbstractWaveforms: AbstractWaveformGenerator, mode_angles, polarizations
 import AbstractWaveforms
 using FrequencyDomainWaveforms: FrequencyDomain, IMRPhenomXAS_NRTidalv3, TaylorF2
 using GWBackground:
@@ -112,9 +112,13 @@ function _reference_strains(event, network, grid)
 end
 
 struct _AllocatingTaylorF2 <: AbstractWaveformGenerator{FrequencyDomain} end
+AbstractWaveforms.waveform_parameters(
+    ::_AllocatingTaylorF2,
+    source,
+) = AbstractWaveforms.waveform_parameters(TaylorF2(), source)
 AbstractWaveforms.polarizations(
     grid::AbstractRange{Float64},
-    params::NamedTuple,
+    params,
     ::_AllocatingTaylorF2,
 ) = polarizations(grid, params, TaylorF2())
 
@@ -306,8 +310,11 @@ end
     using GWBackground: waveform_parameters
     source = (mass_1 = 30.0, mass_2 = 25.0, luminosity_distance = 500.0)
     generator = TaylorF2()
-    @test waveform_parameters(source, generator).theta_jn == 0.0
-    @test waveform_parameters(merge(source, (inclination = 0.7,)), generator).theta_jn ==
+    @test first(mode_angles(waveform_parameters(source, generator), generator)) == 0.0
+    @test first(mode_angles(
+        waveform_parameters(merge(source, (inclination = 0.7,)), generator),
+        generator,
+    )) ==
         0.7
     @test_throws ArgumentError GWBackground._event_sky(source)
 end

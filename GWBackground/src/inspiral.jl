@@ -12,7 +12,7 @@ const _ASTROPHYSICAL_STRAIN_COEFFICIENT = 2 *
             SPEED_OF_LIGHT^2 *
             _GIGAPARSEC^3 *
             JULIAN_YEAR_SEC *
-            hubble_constant_si(1.0)
+            _hubble_constant_si(1.0)
     )
 
 """`ϕ(M, x) = M^(11/3)/44 − (3/10) x² M^(5/3) + (1/2) x³ M^(2/3)`."""

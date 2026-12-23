@@ -10,13 +10,13 @@ on [`intensity`](@ref))
 and ``H_0`` is the Hubble constant in **s⁻¹**.
 
 ``H_0`` is passed in **km/s/Mpc** (matching hyperparameter `H₀` and `FlatLCDM`.`H₀`)
-and converted internally via `BackgroundCosmology.hubble_constant_si`.
+and converted internally to s⁻¹.
 
 `frequency` and `spectral_density` may be scalars or arrays; they broadcast together (e.g. same-length
 vectors for one spectrum per frequency bin).
 """
 function Ωgw(spectral_density, frequency, H₀::Real)
-    h0_si = BackgroundCosmology.hubble_constant_si(H₀)
+    h0_si = _hubble_constant_si(H₀)
     pre = 4 * pi^2 / (3 * h0_si^2)
     return @. pre * frequency^3 * spectral_density
 end
