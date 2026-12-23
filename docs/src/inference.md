@@ -41,7 +41,7 @@ pop = merge(intrinsic, extrinsic(redshifts))
 measurement = simulate_cbc_background_data(rng, estimator, pop, generator; detector_noise = true)
 
 # Inference: a callable Gaussian family of the counted vector.
-family = distribution(estimator, background; shot_noise = ShotNoise.Full(), sky)
+family = distribution(estimator, background; shot_noise = ShotNoise.Full())
 ℒ = likelihood(family, measurement)
 loglikelihood(ℒ, Λ)
 ```
@@ -64,7 +64,7 @@ low  = CrossCorrelationEstimator(network, 5.0:1.0:200.0; num_segments, segment_d
 high = CrossCorrelationEstimator(network, 203.0:5.0:1023.0; num_segments, segment_duration)
 e = vcat(low, high)
 m = simulate_cbc_background_data(rng, e, pop, generator; detector_noise = true)
-family = distribution(e, background; shot_noise = ShotNoise.Full(), sky)
+family = distribution(e, background; shot_noise = ShotNoise.Full())
 ℒ = likelihood(family, m)
 ```
 
@@ -123,7 +123,7 @@ measurement = project_background(rng, estimator, segments, generator;
 
 ## Shot-noise budget and amplitude weights
 
-[`shot_noise_components`](@ref)`(estimator, background, Λ; sky, mask = nothing)` returns `(; count, intensity, linear, circular)`, the physical split of the `ShotNoise.Full()` shot covariance on the same counted entries. It is computed on demand and adds nothing to regular families. [`amplitude_weights`](@ref)`(family, Λ)` (or `amplitude_weights(μ, Σ)` for a mean and covariance already in hand) returns the minimum-variance weights for an overall amplitude for every shot-noise strategy, with `amplitude_estimate` and `amplitude_variance` applying them.
+[`shot_noise_components`](@ref)`(estimator, background, Λ; mask = nothing)` returns `(; count, intensity, linear, circular)`, the physical split of the `ShotNoise.Full()` shot covariance on the same counted entries. It is computed on demand and adds nothing to regular families. [`amplitude_weights`](@ref)`(family, Λ)` (or `amplitude_weights(μ, Σ)` for a mean and covariance already in hand) returns the minimum-variance weights for an overall amplitude for every shot-noise strategy, with `amplitude_estimate` and `amplitude_variance` applying them.
 
 ## Migration from the single-grid layout
 
@@ -147,7 +147,7 @@ The same factory/callable pattern applies to a Gaussian family from [`distributi
 
 ## Pair-major counted mask ordering
 
-[`distribution`](@ref)`(estimator, background; mask = nothing, shot_noise = ShotNoise.None(), sky = nothing)` prepares the family once from the estimator's network, grid and exposure, an optional `mask`, a `shot_noise` strategy, and an optional `sky::SkySample`:
+[`distribution`](@ref)`(estimator, background; mask = nothing, shot_noise = ShotNoise.None())` prepares the family once from the estimator's network, grid and exposure, an optional `mask` and a `shot_noise` strategy:
 
 - `mask` may be `nothing`, a `Bool` vector of length `F`, or a `Bool` matrix of size `(P, F)` in [`detector_pairs`](@ref) order.
 - Counted entries are those kept by `mask` that also have finite detector noise. The noise in each counted bin must be positive.
@@ -156,7 +156,7 @@ The same factory/callable pattern applies to a Gaussian family from [`distributi
 
 ## Shot-noise variants and likelihoods
 
-The default `ShotNoise.None()` uses detector noise alone. `ShotNoise.Full()` is the reference for proposal-dependent shot covariance. `ShotNoise.Fixed(Λ₀)` and `ShotNoise.Projected(Λ₀; rank = 40)` approximate it. All three require a `SkySample` and a [`CompactBinaryBackground`](@ref). The projected variant also requires `UniformWeights()`.
+The default `ShotNoise.None()` uses detector noise alone. `ShotNoise.Full()` is the reference for proposal-dependent shot covariance. `ShotNoise.Fixed(Λ₀)` and `ShotNoise.Projected(Λ₀; rank = 40)` approximate it. All three require a [`CompactBinaryBackground`](@ref). The projected variant also requires `UniformWeights()`.
 
 Bind a measurement or a `(P, F)` cross-correlation matrix `X` to `family` with [`likelihood`](@ref)`(family, measurement)` or `likelihood(family, X)`, and score proposals with `loglikelihood(ℒ, Λ)`. See [Noise models and shot-noise variants](noise-models.md) for the mathematical details and automatic QR compression.
 
@@ -262,7 +262,7 @@ The table below maps removed transitional APIs to the current API. External call
 | `cross_correlation_estimator(X, net, freqs)` | [`network_spectral_density_estimator`](@ref)`(X, net, freqs)` | Combines detector pairs into a single spectrum. |
 | `pair_cross_power_std(net, freqs; ...)` | [`cross_correlation_standard_deviation`](@ref)`(net, freqs; ...)` | Returns detector-only standard deviations in `(P, F)` order. |
 | `DetectorNoise(net, freqs; ...)` | [`distribution`](@ref)`(estimator, bg; shot_noise = ShotNoise.None(), ...)` | `estimator = CrossCorrelationEstimator(net, freqs; num_segments, segment_duration)` supplies network, grid and exposure; the family binds background, mask, and shot-noise strategy. |
-| `DetectorAndShotNoise(net, freqs, sky; ...)` | [`distribution`](@ref)`(estimator, bg; sky, shot_noise = ShotNoise.Full(), ...)` | Pass `ShotNoise.Fixed(Λ₀)` or `ShotNoise.Projected(Λ₀; rank)` directly. |
+| `DetectorAndShotNoise(net, freqs, sky; ...)` | [`distribution`](@ref)`(estimator, bg; shot_noise = ShotNoise.Full(), ...)` | Pass `ShotNoise.Fixed(Λ₀)` or `ShotNoise.Projected(Λ₀; rank)` directly. |
 | `ShotNoise.Fixed(model, Λ₀)` | `ShotNoise.Fixed(Λ₀)` | The background is already bound by `distribution`. |
 | `ShotNoise.Projected(model, Λ₀; rank)` | `ShotNoise.Projected(Λ₀; rank)` | The background is already bound by `distribution`. |
 | `fix_shot_noise(obs, bg, Λ₀)` | `ShotNoise.Fixed(Λ₀)` in `distribution` | Precompute fixed shot covariance when preparing the family. |

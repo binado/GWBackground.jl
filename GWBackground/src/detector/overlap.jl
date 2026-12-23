@@ -1,17 +1,12 @@
 # Normalized isotropic ORF from the detector response tensors.
 # γ = 1 for co-located, co-aligned, L-shaped detectors. The closed form is the
 # tensor contraction of Allen & Romano, Phys. Rev. D 59, 102001 (1999), eq. (75).
-# A caller-supplied sky sample remains available for the same integral and for
-# the generalized (frequency–frequency) overlap.
-
 const NORMALIZED_ORF_SCALE = 5 / 2
 
 """
     SkySample(right_ascension, declination, weight)
 
-Isotropic sky directions in radians. `weight` sums to one and is the measure
-`dΩ / 4π`. Generalized overlaps are a function of this sample, so two calls
-with the same sample agree without sharing a random stream.
+Isotropic sky directions in radians. `weight` sums to one and represents `dΩ / 4π`.
 """
 struct SkySample
     right_ascension::Vector{Float64}
@@ -157,102 +152,6 @@ function isotropic_overlap_reduction_function(
         out[i] = NORMALIZED_ORF_SCALE * acc
     end
     return out
-end
-
-# Unit-Stokes cross power carries a factor of 1/2, which cancels the factor
-# of four multiplying the product of two responses in the generalized ORF.
-_stokes_pattern(::Val{:I}, plus_a, cross_a, plus_b, cross_b) = (
-    plus_a * plus_b + cross_a * cross_b,
-    cos,
-)
-_stokes_pattern(::Val{:Q}, plus_a, cross_a, plus_b, cross_b) = (
-    plus_a * plus_b - cross_a * cross_b,
-    cos,
-)
-_stokes_pattern(::Val{:U}, plus_a, cross_a, plus_b, cross_b) = (
-    plus_a * cross_b + cross_a * plus_b,
-    cos,
-)
-_stokes_pattern(::Val{:V}, plus_a, cross_a, plus_b, cross_b) = (
-    cross_a * plus_b - plus_a * cross_b,
-    sin,
-)
-
-function _stokes_overlap(antenna, pairs, frequencies, sqrt_weight, stokes)
-    npair, nfreq = length(pairs), length(frequencies)
-    entries = npair * nfreq
-    gram = zeros(entries, entries)
-    batch_size = min(length(sqrt_weight), 256)
-    response = Matrix{Float64}(undef, entries, batch_size)
-    for directions in Iterators.partition(eachindex(sqrt_weight), batch_size)
-        batch = @view response[:, 1:length(directions)]
-        for (pair, (first, second)) in enumerate(pairs)
-            plus_a, cross_a, delay_a = antenna[first]
-            plus_b, cross_b, delay_b = antenna[second]
-            @inbounds for (column, k) in enumerate(directions)
-                pattern, phase = _stokes_pattern(
-                    stokes,
-                    plus_a[k],
-                    cross_a[k],
-                    plus_b[k],
-                    cross_b[k],
-                )
-                amplitude = sqrt_weight[k] * pattern
-                delay = 2π * (delay_a[k] - delay_b[k])
-                for (bin, frequency) in enumerate(frequencies)
-                    batch[pair + (bin - 1) * npair, column] = amplitude *
-                        phase(delay * frequency)
-                end
-            end
-        end
-        BLAS.syrk!('U', 'N', 1.0, batch, 1.0, gram)
-    end
-    LinearAlgebra.copytri!(gram, 'U')
-    return reshape(gram, npair, nfreq, npair, nfreq)
-end
-
-function _stokes_overlaps(network, frequencies, sky, components)
-    antenna = Dict(
-        name => _sky_antenna(network[name].detector, sky)
-        for name in network.names
-    )
-    pairs = detector_pairs(network)
-    sqrt_weight = sqrt.(sky.weight)
-    return map(components) do stokes
-        _stokes_overlap(antenna, pairs, frequencies, sqrt_weight, stokes)
-    end
-end
-
-"""
-    stokes_overlap_reduction_functions(network, frequencies, sky)
-
-Generalized overlaps `(; II, QQ, UU, VV)` of the real pair cross powers.
-Each array has indices `[pair, bin, other_pair, other_bin]` in [`detector_pairs`](@ref)
-order and equals four times the sky average of the product of responses to unit
-Stokes power at zero polarization angle. For `V` the response contains the sine
-of the relative arrival phase. The other three responses contain its cosine.
-Multiply by `NORMALIZED_ORF_SCALE^2` for pair spectra with mean `γ_ab S_h`.
-"""
-function stokes_overlap_reduction_functions(
-    network::Network,
-    frequencies::AbstractVector{<:Real},
-    sky::SkySample,
-)
-    return _stokes_overlaps(
-        network,
-        frequencies,
-        sky,
-        (; II = Val(:I), QQ = Val(:Q), UU = Val(:U), VV = Val(:V)),
-    )
-end
-
-"""Intensity component `II` of [`stokes_overlap_reduction_functions`](@ref)."""
-function generalized_overlap_reduction_function(
-    network::Network,
-    frequencies::AbstractVector{<:Real},
-    sky::SkySample,
-)
-    return only(_stokes_overlaps(network, frequencies, sky, (Val(:I),)))
 end
 
 """

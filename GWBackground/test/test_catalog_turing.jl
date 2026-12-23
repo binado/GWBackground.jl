@@ -11,7 +11,6 @@ using GWBackground:
     ReferenceIntensityCatalog,
     Reweighting,
     ShotNoise,
-    SkySample,
     UniformWeights,
     cross_correlation_vector,
     distribution,
@@ -52,7 +51,6 @@ GWBackground.spectral_density(
 const _BAND = range(30.0; step = 30.0, length = 3)
 const _DETECTORS = Network([:H1, :L1, :V1])
 const _Λ = (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 30.0)
-const _SKY = SkySample([0.2, 1.4, 2.6, 4.0], [0.3, -0.4, 0.8, -0.2], fill(0.25, 4))
 
 # One effective segment spanning `observation_time` Julian years.
 function _turing_estimator(network, frequencies, observation_time)
@@ -123,13 +121,13 @@ end
     )
 
     configs = [
-        ("uniform + None", uniform_cbc, ShotNoise.None(), nothing),
-        ("uniform + Full", uniform_cbc, ShotNoise.Full(), _SKY),
-        ("uniform + Fixed", uniform_cbc, ShotNoise.Fixed(_Λ), _SKY),
-        ("uniform + Projected", uniform_cbc, ShotNoise.Projected(_Λ; rank = 3), _SKY),
-        ("reweighted + None", reweighted_cbc, ShotNoise.None(), nothing),
-        ("reweighted + Full", reweighted_cbc, ShotNoise.Full(), _SKY),
-        ("reweighted + Fixed", reweighted_cbc, ShotNoise.Fixed(_Λ), _SKY),
+        ("uniform + None", uniform_cbc, ShotNoise.None()),
+        ("uniform + Full", uniform_cbc, ShotNoise.Full()),
+        ("uniform + Fixed", uniform_cbc, ShotNoise.Fixed(_Λ)),
+        ("uniform + Projected", uniform_cbc, ShotNoise.Projected(_Λ; rank = 3)),
+        ("reweighted + None", reweighted_cbc, ShotNoise.None()),
+        ("reweighted + Full", reweighted_cbc, ShotNoise.Full()),
+        ("reweighted + Fixed", reweighted_cbc, ShotNoise.Fixed(_Λ)),
     ]
 
     x = [71.3, 0.33, 36.0]
@@ -137,14 +135,13 @@ end
     proposal = params(x)
     prior_val = _prior_density(proposal)
 
-    for (label, bg, shot_noise, sky) in configs
+    for (label, bg, shot_noise) in configs
         @testset "$label (masked)" begin
             corr = distribution(
                 _turing_estimator(_DETECTORS, frequencies, 1.0),
                 bg;
                 mask,
                 shot_noise,
-                sky,
             )
             X = _observed_matrix(corr, _Λ)
             ℒ = likelihood(corr, X)
@@ -251,12 +248,10 @@ end
         (intrinsic, Λ) -> Λ.R₀ > 40 ? [NaN, 0.0] : zeros(2),
     ))
     for shot_noise in (ShotNoise.None(), ShotNoise.Full(), ShotNoise.Fixed(_Λ))
-        sky = shot_noise isa ShotNoise.None ? nothing : _SKY
         corr = distribution(
             _turing_estimator(_DETECTORS, _BAND, 1.0),
             bad_reweighting;
             shot_noise,
-            sky,
         )
         X = _observed_matrix(corr, _Λ)
         ℒ = likelihood(corr, X)
@@ -277,7 +272,6 @@ end
         _turing_estimator(_DETECTORS, _BAND, 1.0),
         proj_bg;
         shot_noise = ShotNoise.Projected(_Λ; rank = 2),
-        sky = _SKY,
     )
     proj_tm = gwbackground_turing_model(
         likelihood(proj_corr, _observed_matrix(proj_corr, _Λ)),
@@ -303,7 +297,6 @@ end
         _turing_estimator(_DETECTORS, _BAND, 1.0),
         bg;
         shot_noise = ShotNoise.Full(),
-        sky = _SKY,
     )
     X = _observed_matrix(corr, _Λ)
     tm = gwbackground_turing_model(likelihood(corr, X), _full_prior()) | (; R₀ = _Λ.R₀)

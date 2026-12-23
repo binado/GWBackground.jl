@@ -56,15 +56,13 @@ struct _ProjectedShotNoise
     detector_logdet::Float64
 end
 
-_validate_shot_noise(::ShotNoise.None, ::AbstractBackground, ::Any, ::Int) = nothing
+_validate_shot_noise(::ShotNoise.None, ::AbstractBackground, ::Int) = nothing
 
 function _validate_shot_noise(
     strategy::Union{ShotNoise.Full, ShotNoise.Fixed, ShotNoise.Projected},
     background::AbstractBackground,
-    sky,
     n::Int,
 )
-    sky isa SkySample || throw(ArgumentError("shot noise requires a SkySample via `sky`"))
     background isa CompactBinaryBackground ||
         throw(ArgumentError(
             "shot noise requires a background supporting intensity_second_moment (CompactBinaryBackground)",
@@ -81,10 +79,10 @@ function _validate_shot_noise(
     return nothing
 end
 
-function _connected_stokes_overlap(network, frequencies, sky)
-    stokes = stokes_overlap_reduction_functions(network, frequencies, sky)
+function _connected_stokes_overlap(network, frequencies)
+    stokes = stokes_overlap_reduction_functions(network, frequencies)
     connected = stokes.II
-    @. connected = connected + (stokes.QQ + stokes.UU) / 71 + (69 / 71) * stokes.VV
+    @. connected = connected + stokes.linear / 71 + (69 / 71) * stokes.VV
     return connected
 end
 
@@ -114,13 +112,13 @@ end
 _prepare_shot_noise(::ShotNoise.None, prepared, observation) = _NoShotNoise()
 
 function _prepare_shot_noise(::ShotNoise.Full, prepared, observation)
-    (; network, frequencies, sky, duration) = observation
-    return _FullShotNoise(duration, _connected_stokes_overlap(network, frequencies, sky))
+    (; network, frequencies, duration) = observation
+    return _FullShotNoise(duration, _connected_stokes_overlap(network, frequencies))
 end
 
 function _prepare_shot_noise(strategy::ShotNoise.Fixed, prepared, observation)
-    (; network, frequencies, sky, duration, index, variance) = observation
-    overlap = _connected_stokes_overlap(network, frequencies, sky)
+    (; network, frequencies, duration, index, variance) = observation
+    overlap = _connected_stokes_overlap(network, frequencies)
     moment = intensity_second_moment(prepared, strategy.fiducials)
     shot_cov = _catalog_covariance(index, length(frequencies), duration, overlap, moment)
     shot_diagonal = diag(shot_cov)
@@ -130,12 +128,12 @@ function _prepare_shot_noise(strategy::ShotNoise.Fixed, prepared, observation)
 end
 
 function _prepare_shot_noise(strategy::ShotNoise.Projected, prepared, observation)
-    (; network, frequencies, sky, duration, index, variance) = observation
+    (; network, frequencies, duration, index, variance) = observation
     background = prepared.background
     n = length(index)
     r = strategy.rank
     nfreq = length(frequencies)
-    overlap = _connected_stokes_overlap(network, frequencies, sky)
+    overlap = _connected_stokes_overlap(network, frequencies)
     std = sqrt.(variance.diag)
     whitening = inv.(std)
 
@@ -183,11 +181,11 @@ function _prepare_shot_noise(strategy::ShotNoise.Projected, prepared, observatio
 end
 
 """
-    shot_noise_components(estimator, background, Λ::NamedTuple; sky, mask = nothing)
+    shot_noise_components(estimator, background, Λ::NamedTuple; mask = nothing)
         -> (; count, intensity, linear, circular)
 
 Physical split of the `ShotNoise.Full()` shot covariance of `distribution(estimator,
-background; mask, shot_noise = ShotNoise.Full(), sky)` at `Λ`, as `N × N` matrices over the
+background; mask, shot_noise = ShotNoise.Full())` at `Λ`, as `N × N` matrices over the
 same counted pair-major entries. The four terms sum to the shot component of
 [`covariance_components`](@ref):
 
@@ -199,13 +197,12 @@ same counted pair-major entries. The four terms sum to the shot component of
 
 Every matrix is zero when the merger rate is zero. The diagnostic is computed on demand
 and does not add work to regular families or likelihood evaluations. `background` must be
-a [`CompactBinaryBackground`](@ref) and `sky` a [`SkySample`](@ref).
+a [`CompactBinaryBackground`](@ref).
 """
 function shot_noise_components(
     e::CrossCorrelationEstimator,
     background::CompactBinaryBackground,
     Λ::NamedTuple;
-    sky,
     mask = nothing,
 )
     prepared, observation = _prepare_observation(
@@ -213,7 +210,6 @@ function shot_noise_components(
         background;
         mask,
         shot_noise = ShotNoise.Full(),
-        sky,
     )
     (; index, duration, frequencies, overlap) = observation
     moments = first(_catalog_moments(prepared, Λ, Val(true)))
@@ -230,12 +226,12 @@ function shot_noise_components(
         )
     end
     nfreq = length(frequencies)
-    stokes = stokes_overlap_reduction_functions(e.network, frequencies, sky)
+    stokes = stokes_overlap_reduction_functions(e.network, frequencies)
     weighted(term) = Symmetric(_catalog_covariance(index, nfreq, duration, term, moment))
     μ = _mean_cross_power(index, overlap, moments.spectral_density)
     count = Symmetric(μ * transpose(μ) ./ (rate * duration))
     intensity = Symmetric(weighted(stokes.II) - count)
-    linear = weighted((stokes.QQ .+ stokes.UU) ./ 71)
+    linear = weighted(stokes.linear ./ 71)
     circular = weighted((69 / 71) .* stokes.VV)
     return (; count, intensity, linear, circular)
 end

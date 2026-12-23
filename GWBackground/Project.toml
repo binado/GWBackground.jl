@@ -4,6 +4,9 @@ version = "0.4.0"
 authors = ["binado <bernardopveronese@gmail.com>"]
 
 [deps]
+Bessels = "0e736298-9ec6-45e8-9647-e4fc86a2fe38"
+SpheriCart = "5caf2b29-02d9-47a3-9434-5931c85ba645"
+StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
 AbstractWaveforms = "3fb2fa8e-f79f-4f1b-b19c-601ed048030f"
 Hubble = "2d447719-857e-46c1-9a42-11db63d1a3c6"
 Distributions = "31c24e10-a181-5473-b8eb-7969acd0382f"
@@ -43,6 +46,9 @@ GWBackgroundForwardDiffExt = "ForwardDiff"
 GWBackgroundTuringExt = "Turing"
 
 [compat]
+Bessels = "0.2.8"
+SpheriCart = "0.3.2"
+StaticArrays = "1.9.26"
 GWSourceParameters = "0.2"
 GWSeries = "0.3"
 AbstractWaveforms = "0.6"

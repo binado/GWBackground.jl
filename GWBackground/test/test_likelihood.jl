@@ -1,4 +1,5 @@
 using ForwardDiff
+isdefined((@__MODULE__), :gl_stokes) || include("stokes_reference.jl")
 using Hubble: FlatLCDM, luminosity_distance
 using GWBackground:
     AbstractBackground,
@@ -13,7 +14,6 @@ using GWBackground:
     ReferenceIntensityCatalog,
     Reweighting,
     ShotNoise,
-    SkySample,
     amplitude_estimate,
     amplitude_variance,
     amplitude_weights,
@@ -36,7 +36,6 @@ using GWBackground:
     simulation,
     spectral_density,
     split_events_into_segments,
-    stokes_overlap_reduction_functions,
     total_merger_rate,
     total_merger_rate
 using GWDistributions:
@@ -142,10 +141,6 @@ function _likelihood_estimator(network, frequencies, observation_time)
     )
 end
 
-function _sky(shift = 0.0)
-    return SkySample([0.2 + shift, 1.4, 2.6, 4.0], [0.3, -0.4, 0.8, -0.2], fill(0.25, 4))
-end
-
 # Nearby compact-binary population with an observer rate of about 0.47 Hz and no tides,
 # for TaylorF2 projections on short segments.
 function _likelihood_population()
@@ -230,7 +225,6 @@ end
     # Segmentations with equal total duration share noise, families, likelihoods and
     # noise-free fixed power; only the per-segment count metadata differs.
     model = _likelihood_model()
-    sky = _sky()
     seconds = 4.0e6
     segmentations = [
         CrossCorrelationEstimator(
@@ -250,8 +244,8 @@ end
         @test cross_correlation_standard_deviation(e) ≈
             cross_correlation_standard_deviation(reference) rtol = 1.0e-14
         for shot_noise in (ShotNoise.None(), ShotNoise.Full())
-            family = distribution(e, model; shot_noise, sky)
-            family_ref = distribution(reference, model; shot_noise, sky)
+            family = distribution(e, model; shot_noise)
+            family_ref = distribution(reference, model; shot_noise)
             @test covariance(family, _Λ) ≈ covariance(family_ref, _Λ) rtol = 1.0e-12
             @test loglikelihood(likelihood(family, X), _Λ) ≈
                 loglikelihood(likelihood(family_ref, X), _Λ) rtol = 1.0e-12
@@ -426,7 +420,6 @@ end
     model = _likelihood_model()
     frequencies = [30.0, 60.0]
     observation_time = 0.4
-    sky = _sky()
     none = distribution(
         _likelihood_estimator(_DETECTORS, frequencies, observation_time),
         model,
@@ -435,7 +428,6 @@ end
         _likelihood_estimator(_DETECTORS, frequencies, observation_time),
         model;
         shot_noise = ShotNoise.Full(),
-        sky,
     )
 
     expected_fn = expected_cross_correlation(none)
@@ -464,12 +456,10 @@ end
     @test cov_fn(_Λ) == covariance(full, _Λ)
 
     seconds = year_to_second(observation_time)
-    overlaps = stokes_overlap_reduction_functions(_DETECTORS, frequencies, sky)
+    overlaps = gl_stokes(_DETECTORS, frequencies, 64)
     moment = intensity_second_moment(model, frequencies, _Λ)
     indices = [(pair, bin) for pair in 1:3 for bin in 1:2]
-    connected = overlaps.II .+
-        (overlaps.QQ .+ overlaps.UU) ./ 71 .+
-        (69 / 71) .* overlaps.VV
+    connected = overlaps.II .+ overlaps.linear ./ 71 .+ (69 / 71) .* overlaps.VV
     expected_shot = [
         NORMALIZED_ORF_SCALE^2 /
             seconds *
@@ -487,13 +477,11 @@ end
 @testset "Gaussian family at Λ, amplitude weights, and ForwardDiff" begin
     model = _likelihood_model()
     frequencies = [30.0, 60.0]
-    sky = _sky()
     none = distribution(_likelihood_estimator(_DETECTORS, frequencies, 1.0), model)
     full = distribution(
         _likelihood_estimator(_DETECTORS, frequencies, 1.0),
         model;
         shot_noise = ShotNoise.Full(),
-        sky,
     )
     signal = cross_correlation_vector(none, expected_cross_correlation(none, _Λ))
 
@@ -537,7 +525,6 @@ end
             _likelihood_estimator(_DETECTORS, frequencies, 1.0),
             reweighted;
             shot_noise,
-            sky,
         )
         obs_vec = 0.8 .*
             cross_correlation_vector(
@@ -574,7 +561,6 @@ end
 @testset "masks, out-of-band bins, and irregular pair selections" begin
     model = _likelihood_model()
     frequencies = [30.0, 60.0]
-    sky = _sky()
     mask = Bool[1 0; 1 1; 0 1]
     counted = findall(vec(permutedims(mask)))
 
@@ -583,7 +569,6 @@ end
         _likelihood_estimator(_DETECTORS, frequencies, 1.0),
         model;
         shot_noise = ShotNoise.Full(),
-        sky,
     )
     masked_none = distribution(
         _likelihood_estimator(_DETECTORS, frequencies, 1.0),
@@ -595,7 +580,6 @@ end
         model;
         mask,
         shot_noise = ShotNoise.Full(),
-        sky,
     )
 
     @test analysis_mask(masked_none) == mask
@@ -649,21 +633,18 @@ end
     model = _likelihood_model()
     frequencies = [30.0, 60.0]
     mask = Bool[1 0; 1 1; 0 1]
-    sky = _sky()
     Λ₀ = merge(_Λ, (; R₀ = 3.0e6))
     variable = distribution(
         _likelihood_estimator(_DETECTORS, frequencies, 1.0),
         model;
         mask,
         shot_noise = ShotNoise.Full(),
-        sky,
     )
     fixed = distribution(
         _likelihood_estimator(_DETECTORS, frequencies, 1.0),
         model;
         mask,
         shot_noise = ShotNoise.Fixed(Λ₀),
-        sky,
     )
     @test analysis_mask(fixed) == mask
     @test cross_correlation_vector(fixed, [1.0 2.0; 3.0 4.0; 5.0 6.0]) ==
@@ -713,7 +694,6 @@ end
 @testset "ShotNoise.Projected on a pair-specific mask and full-rank equivalence" begin
     frequencies = [30.0, 60.0, 90.0]
     model = _projection_catalog()
-    sky = _sky()
     mask = Bool[1 0 1; 0 1 1; 1 1 0]
     Λ₀ = merge(_Λ, (; γ = 1.6, xi_0 = 1.0, xi_n = 2.0))
     Λ = merge(Λ₀, (; H₀ = 72.0, R₀ = 35.0, γ = 2.3, xi_0 = 0.92))
@@ -723,14 +703,12 @@ end
         model;
         mask,
         shot_noise = ShotNoise.Full(),
-        sky,
     )
     projected(rank) = distribution(
         _likelihood_estimator(_DETECTORS, frequencies, 1.0),
         model;
         mask,
         shot_noise = ShotNoise.Projected(Λ₀; rank),
-        sky,
     )
     corr = projected(2)
     @test corr.background.gram === nothing
@@ -791,7 +769,6 @@ end
         redshift_quadrature_order = 8,
     )
     frequencies = [30.0, 60.0]
-    sky = _sky()
     estimator = _likelihood_estimator(_DETECTORS, frequencies, 1.0)
 
     # Invalid mask (invalid networks and timing are rejected by CrossCorrelationEstimator)
@@ -799,23 +776,14 @@ end
     @test_throws DimensionMismatch distribution(estimator, model; mask = trues(2, 2))
     @test_throws ArgumentError distribution(estimator, model; mask = falses(2))
 
-    # Missing sky
-    for shot_noise in (
-            ShotNoise.Full(),
-            ShotNoise.Fixed(_Λ),
-            ShotNoise.Projected(_Λ; rank = 2),
-        )
-        @test_throws ArgumentError distribution(estimator, model; shot_noise)
-    end
-
     # Spectrum-only background + shot noise
     for shot_noise in (
             ShotNoise.Full(),
             ShotNoise.Fixed(_Λ),
             ShotNoise.Projected(_Λ; rank = 2),
         )
-        @test_throws ArgumentError distribution(estimator, inspiral; shot_noise, sky)
-        @test_throws ArgumentError distribution(estimator, _PowerLawToy(); shot_noise, sky)
+        @test_throws ArgumentError distribution(estimator, inspiral; shot_noise)
+        @test_throws ArgumentError distribution(estimator, _PowerLawToy(); shot_noise)
     end
 
     # Reweighted catalog + ShotNoise.Projected
@@ -823,7 +791,6 @@ end
         estimator,
         reweighted;
         shot_noise = ShotNoise.Projected(_Λ; rank = 2),
-        sky,
     )
 
     # Invalid rank (< 1, > N, non-integer)
@@ -832,22 +799,19 @@ end
         estimator,
         model;
         shot_noise = ShotNoise.Projected(_Λ; rank = 0),
-        sky,
     )
     @test_throws ArgumentError distribution(
         estimator,
         model;
         shot_noise = ShotNoise.Projected(_Λ; rank = 7),
-        sky,
     )
 end
 
 @testset "reusing one Gaussian family across multiple simulated datasets" begin
     model = _likelihood_model()
     frequencies = [30.0, 60.0]
-    sky = _sky()
     estimator = _likelihood_estimator(_DETECTORS, frequencies, 1.0)
-    corr = distribution(estimator, model; shot_noise = ShotNoise.Fixed(_Λ), sky)
+    corr = distribution(estimator, model; shot_noise = ShotNoise.Fixed(_Λ))
     spectrum_1 = spectral_density(model, frequencies, _Λ)
     spectrum_2 = spectral_density(model, frequencies, merge(_Λ, (; R₀ = 60.0)))
     m1 = rand(
@@ -875,7 +839,6 @@ end
 
 @testset "likelihood and loglikelihood match family logpdf and gradients" begin
     frequencies = [20.0, 45.0, 70.0]
-    sky = _sky()
     observation_time = 0.5
     mask = [true, false, true]
     pair_mask = Bool[true false true; true true false; false true true]
@@ -907,7 +870,7 @@ end
             ("Projected", ShotNoise.Projected(Λ_uniform; rank = 2), pair_mask),
         )
         estimator = _likelihood_estimator(_DETECTORS, frequencies, observation_time)
-        corr = distribution(estimator, uniform_bg; mask = active_mask, shot_noise, sky)
+        corr = distribution(estimator, uniform_bg; mask = active_mask, shot_noise)
         injection = FixedSpectrumInjection(spectral_density(
             uniform_bg,
             frequencies,
@@ -947,7 +910,7 @@ end
     rew_freqs = [20.0, 40.0, 60.0]
     for shot_noise in (ShotNoise.None(), ShotNoise.Full(), ShotNoise.Fixed(Λ_reweighted))
         estimator = _likelihood_estimator(_DETECTORS, rew_freqs, observation_time)
-        corr = distribution(estimator, reweighted_bg; mask = pair_mask, shot_noise, sky)
+        corr = distribution(estimator, reweighted_bg; mask = pair_mask, shot_noise)
         injection = FixedSpectrumInjection(spectral_density(
             reweighted_bg,
             rew_freqs,
@@ -1015,7 +978,6 @@ end
 
 @testset "single-pass population evaluation per proposal" begin
     frequencies = [20.0, 40.0, 60.0]
-    sky = _sky()
     observation_time = 0.5
     num_nodes = 6
     rate_calls = Ref(0)
@@ -1057,7 +1019,6 @@ end
             _likelihood_estimator(_DETECTORS, frequencies, observation_time),
             counted_reweighted;
             shot_noise,
-            sky,
         )
         ℒ = likelihood(corr, X)
 
@@ -1078,7 +1039,6 @@ end
         _likelihood_estimator(_DETECTORS, frequencies, observation_time),
         counted_uniform;
         shot_noise = ShotNoise.Projected(_Λ; rank = 2),
-        sky,
     )
     ℒ_proj = likelihood(corr_proj, X)
     rate_calls[] = 0
@@ -1091,7 +1051,6 @@ end
 
 @testset "likelihood rejection semantics, error propagation, and data validation" begin
     frequencies = [20.0, 45.0, 70.0]
-    sky = _sky()
     observation_time = 0.5
     X = zeros(3, 3)
 
@@ -1112,7 +1071,6 @@ end
             _likelihood_estimator(_DETECTORS, frequencies, observation_time),
             uniform_bg;
             shot_noise,
-            sky,
         )
         ℒ = likelihood(corr, X)
         @test loglikelihood(ℒ, (; H₀ = 67.66, Ωₘ = 0.3, R₀ = -1.0e30, γ = 2.0)) == -Inf
@@ -1145,7 +1103,6 @@ end
             _likelihood_estimator(_DETECTORS, rew_freqs, observation_time),
             flagged_bg;
             shot_noise,
-            sky,
         )
         ℒ = likelihood(corr, X)
         @test loglikelihood(ℒ, (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 30.0, w = NaN)) == -Inf
@@ -1268,7 +1225,6 @@ end
 @testset "amplitude weights solve the dense system for every strategy" begin
     frequencies = [30.0, 60.0, 90.0]
     model = _projection_catalog()
-    sky = _sky()
     mask = Bool[1 0 1; 0 1 1; 1 1 0]
     Λ₀ = merge(_Λ, (; γ = 1.6, xi_0 = 1.0, xi_n = 2.0))
     Λ = merge(Λ₀, (; H₀ = 72.0, R₀ = 35.0, γ = 2.3, xi_0 = 0.92))
@@ -1284,7 +1240,6 @@ end
             model;
             mask,
             shot_noise,
-            sky,
         )
         μ = cross_correlation_vector(family, expected_cross_correlation(family, Λ))
         Σ = Matrix(covariance(family, Λ))
@@ -1306,7 +1261,6 @@ end
 
 @testset "joint Gaussian over composed bands" begin
     model = _projection_catalog()
-    sky = _sky()
     Λ₀ = merge(_Λ, (; γ = 1.6, xi_0 = 1.0, xi_n = 2.0))
     Λ = merge(Λ₀, (; H₀ = 72.0, R₀ = 35.0, γ = 2.3, xi_0 = 0.92))
     kwargs = (; num_segments = 1, segment_duration = year_to_second(0.4))
@@ -1323,8 +1277,8 @@ end
         ShotNoise.Projected(Λ₀; rank = 3),
     )
     for shot_noise in strategies
-        a = distribution(whole, model; mask, shot_noise, sky)
-        b = distribution(split, model; mask, shot_noise, sky)
+        a = distribution(whole, model; mask, shot_noise)
+        b = distribution(split, model; mask, shot_noise)
         @test mean(a(Λ)) ≈ mean(b(Λ)) rtol = 1.0e-12
         @test Matrix(covariance(a, Λ)) ≈ Matrix(covariance(b, Λ)) rtol = 1.0e-10
         x = mean(a(Λ)) .+ 1.0e-48 .* collect(1.0:count(mask))
@@ -1342,7 +1296,7 @@ end
         CrossCorrelationEstimator(_DETECTORS, [60.0, 80.0]; kwargs...),
     )
     freqs = GWBackground.frequencies(wide)
-    family = distribution(wide, model; shot_noise = ShotNoise.Full(), sky)
+    family = distribution(wide, model; shot_noise = ShotNoise.Full())
     T = kwargs.segment_duration
     components = covariance_components(family, Λ)
     widths = [10.0, 10.0, 20.0, 20.0]
@@ -1353,8 +1307,8 @@ end
         @test components.detector[(p - 1) * 4 + i, (p - 1) * 4 + i] ≈
             expected rtol = 1.0e-10
     end
-    stokes = stokes_overlap_reduction_functions(_DETECTORS, freqs, sky)
-    K = @. stokes.II + (stokes.QQ + stokes.UU) / 71 + (69 / 71) * stokes.VV
+    stokes = gl_stokes(_DETECTORS, freqs, 64)
+    K = @. stokes.II + stokes.linear / 71 + (69 / 71) * stokes.VV
     M = intensity_second_moment(model, freqs, Λ)
     # pair 1 at the first band's bin 2 versus pair 2 at the second band's bin 3
     row, column = (1 - 1) * 4 + 2, (2 - 1) * 4 + 3
@@ -1366,7 +1320,6 @@ end
 
 @testset "physical shot-noise components" begin
     model = _projection_catalog()
-    sky = _sky()
     Λ = merge(_Λ, (; γ = 2.3, xi_0 = 0.92, xi_n = 2.0))
     kwargs = (; num_segments = 1, segment_duration = year_to_second(0.4))
     wide = vcat(
@@ -1375,14 +1328,8 @@ end
     )
     mask = Bool[1 0 1 1; 1 1 0 1; 0 1 1 1]
     for mask_choice in (nothing, mask)
-        full = distribution(
-            wide,
-            model;
-            mask = mask_choice,
-            shot_noise = ShotNoise.Full(),
-            sky,
-        )
-        parts = shot_noise_components(wide, model, Λ; sky, mask = mask_choice)
+        full = distribution(wide, model; mask = mask_choice, shot_noise = ShotNoise.Full())
+        parts = shot_noise_components(wide, model, Λ; mask = mask_choice)
         @test keys(parts) == (:count, :intensity, :linear, :circular)
         shot = Matrix(covariance_components(full, Λ).shot)
         total = Matrix(parts.count) +
@@ -1398,10 +1345,21 @@ end
         # Analytic terms for a cross-band entry.
         freqs = GWBackground.frequencies(wide)
         T = kwargs.segment_duration
-        stokes = stokes_overlap_reduction_functions(_DETECTORS, freqs, sky)
+        stokes = gl_stokes(_DETECTORS, freqs, 64)
         M = intensity_second_moment(model, freqs, Λ)
         rate = total_merger_rate(model, Λ)
         μ = cross_correlation_vector(full, expected_cross_correlation(full, Λ))
+        # Build an independent dense Gaussian from direct angular integration.
+        entries = [fldmod1(i, length(freqs)) for i in full.index]
+        K = @. stokes.II + stokes.linear / 71 + (69 / 71) * stokes.VV
+        direct = [
+            NORMALIZED_ORF_SCALE^2 / T * K[p, i, r, j] * M[i, j]
+            for (p, i) in entries, (r, j) in entries
+        ]
+        @test shot ≈ direct rtol = 1.0e-11
+        reference = MvNormal(μ, Symmetric(covariance_components(full, Λ).detector + direct))
+        data = rand(MersenneTwister(190), reference)
+        @test logpdf(full(Λ), data) ≈ logpdf(reference, data) atol = 1.0e-10 rtol = 0
         flat_index = full.index
         row = findfirst(==(6), flat_index)     # pair 2, frequency 2
         column = findfirst(==(11), flat_index) # pair 3, frequency 3 (second band)
@@ -1412,18 +1370,13 @@ end
         @test parts.intensity[row, column] ≈
             direct_ii - μ[row] * μ[column] / (rate * T) rtol = 1.0e-8
         @test parts.linear[row, column] ≈
-            scale *
-                (stokes.QQ[2, 2, 3, 3] + stokes.UU[2, 2, 3, 3]) /
-                71 *
-                M[2, 3] rtol = 1.0e-10
+            scale * stokes.linear[2, 2, 3, 3] / 71 * M[2, 3] rtol = 1.0e-10
         @test parts.circular[row, column] ≈
             scale * (69 / 71) * stokes.VV[2, 2, 3, 3] * M[2, 3] rtol = 1.0e-10
         @test parts.count[row, column] != 0
     end
 
-    @test_throws ArgumentError shot_noise_components(wide, model, Λ; sky = nothing)
-
-    none = shot_noise_components(wide, model, merge(Λ, (; R₀ = 0.0)); sky, mask)
+    none = shot_noise_components(wide, model, merge(Λ, (; R₀ = 0.0)); mask)
     @test all(iszero, Matrix(none.count)) && all(iszero, Matrix(none.intensity))
     @test all(iszero, Matrix(none.linear)) && all(iszero, Matrix(none.circular))
     @test size(none.count) == (count(mask), count(mask))

@@ -379,7 +379,7 @@ weights and want to include shot noise, use `Full` or `Fixed`.
 
 ## Physical shot-noise budget
 
-`ShotNoise.Full()` is a sum of physical terms, and [`shot_noise_components`](@ref)`(estimator, background, Λ; sky, mask = nothing)` returns them without adding work to ordinary likelihood evaluations. For the counted vector with exposure ``T`` (seconds), total merger rate ``\mathcal{R}`` and mean ``\mu``, it returns `(; count, intensity, linear, circular)` with
+`ShotNoise.Full()` is a sum of physical terms, and [`shot_noise_components`](@ref)`(estimator, background, Λ; mask = nothing)` returns them without adding work to ordinary likelihood evaluations. For the counted vector with exposure ``T`` (seconds), total merger rate ``\mathcal{R}`` and mean ``\mu``, it returns `(; count, intensity, linear, circular)` with
 
 ```math
 \text{count}_{ij} = \frac{\mu_i\mu_j}{\mathcal{R}T},\qquad
@@ -391,7 +391,7 @@ weights and want to include shot noise, use `Full` or `Fixed`.
 \text{circular}_{ij} = \frac{(5/2)^2}{T}\frac{69}{71} VV_{ij} M_{ij},
 ```
 
-where ``M`` is the raw intensity second moment per unit time and the Stokes overlaps are those of the sky sample. The four matrices sum to the shot component of `covariance_components(family, Λ)` for the same mask and sky, cross-band blocks included, and are all zero when the merger rate is zero. The total Fisher correction already includes the mixed terms, so the split attributes the budget but is not a sum of separate Fisher terms.
+where ``M`` is the raw intensity second moment per unit time and the Stokes overlaps use the isotropic sky average computed by [`stokes_overlap_reduction_functions`](@ref). The four matrices sum to the shot component of `covariance_components(family, Λ)` for the same mask, cross-band blocks included, and are all zero when the merger rate is zero. The total Fisher correction already includes the mixed terms, so the split attributes the budget but is not a sum of separate Fisher terms.
 
 ## Optimal amplitude weights
 

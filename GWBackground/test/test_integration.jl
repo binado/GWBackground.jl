@@ -187,7 +187,6 @@ end
 
 @testset "combined-network workflow: simulate, reload, select and score" begin
     model = _projection_catalog()
-    sky = _sky()
     Λ₀ = merge(_Λ, (; γ = 1.6, xi_0 = 1.0, xi_n = 2.0))
     Λ = merge(Λ₀, (; H₀ = 72.0, R₀ = 35.0, γ = 2.3, xi_0 = 0.92))
     network = Network([:H1, :L1, :V1])
@@ -241,7 +240,7 @@ end
         (sub_estimator, masks.sub, selected),
     )
     for (estimator, mask, data) in scored, shot_noise in strategies
-        family = distribution(estimator, model; mask, shot_noise, sky)
+        family = distribution(estimator, model; mask, shot_noise)
         x = cross_correlation_vector(family, data.cross_correlation_estimator)
         μ = cross_correlation_vector(family, expected_cross_correlation(family, Λ))
         Σ = Matrix(covariance(family, Λ))
@@ -267,8 +266,8 @@ end
 
     # The physical shot-noise budget reconstructs the Full shot covariance on both networks.
     for (estimator, mask, _) in scored
-        full = distribution(estimator, model; mask, shot_noise = ShotNoise.Full(), sky)
-        parts = shot_noise_components(estimator, model, Λ; sky, mask)
+        full = distribution(estimator, model; mask, shot_noise = ShotNoise.Full())
+        parts = shot_noise_components(estimator, model, Λ; mask)
         total = sum(Matrix, values(parts))
         @test total ≈ Matrix(covariance_components(full, Λ).shot) rtol = 1.0e-10
     end
