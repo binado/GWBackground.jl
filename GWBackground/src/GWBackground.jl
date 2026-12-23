@@ -13,6 +13,9 @@ Inference state is a flat hyperparameter `NamedTuple`.
 """
 module GWBackground
 
+using SpheriCart: SphericalHarmonics
+using StaticArrays: SVector
+using Bessels: sphericalbesselj
 using Distributions
 import Distributions: loglikelihood
 using FastGaussQuadrature: gausslegendre
@@ -41,6 +44,7 @@ include("moments.jl")
 include("catalog/reference.jl")
 include("detector/network.jl")
 include("detector/overlap.jl")
+include("detector/stokes.jl")
 include("detector/effective_psd.jl")
 include("detector/observation.jl")
 include("inspiral.jl")
@@ -109,8 +113,6 @@ export Network,
     overlap_reduction_function,
     pairwise_overlap_reduction_function,
     NORMALIZED_ORF_SCALE,
-    SkySample,
-    generalized_overlap_reduction_function,
     stokes_overlap_reduction_functions,
     select_network,
     detector_pairs,

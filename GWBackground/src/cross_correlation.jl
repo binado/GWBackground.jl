@@ -4,7 +4,6 @@
         background::AbstractBackground;
         mask = nothing,
         shot_noise = ShotNoise.None(),
-        sky = nothing,
     )
 
 Prepare the Gaussian family of the counted cross-correlation vector for `background`
@@ -26,8 +25,8 @@ innermost). Convert a `(P, F)` data matrix to a counted vector with
 [`cross_correlation_vector`](@ref).
 
 `shot_noise` selects `ShotNoise.None()`, `ShotNoise.Full()`, `ShotNoise.Fixed(Λ₀)`, or
-`ShotNoise.Projected(Λ₀; rank = 40)`. All non-`None` options require `sky isa SkySample`
-and a background supporting [`intensity_second_moment`](@ref)
+`ShotNoise.Projected(Λ₀; rank = 40)`. All non-`None` options require a
+background supporting [`intensity_second_moment`](@ref)
 ([`CompactBinaryBackground`](@ref)); `ShotNoise.Projected` additionally requires
 [`UniformWeights`](@ref) and `1 <= rank <= N`. For `ShotNoise.Projected`, `logpdf` and
 `rand` on `family(Λ)` work in the reduced representation without rebuilding the dense
@@ -38,9 +37,8 @@ function distribution(
     background::AbstractBackground;
     mask = nothing,
     shot_noise = ShotNoise.None(),
-    sky = nothing,
 )
-    prepared, observation = _prepare_observation(e, background; mask, shot_noise, sky)
+    prepared, observation = _prepare_observation(e, background; mask, shot_noise)
     shot = _prepare_shot_noise(shot_noise, prepared, observation)
     (; frequencies, overlap, counted, index, variance) = observation
     return _CrossCorrelationFamily(
@@ -89,7 +87,6 @@ function _prepare_observation(
     background::AbstractBackground;
     mask,
     shot_noise,
-    sky,
 )
     network = e.network
     freq_vec = frequencies(e)
@@ -110,7 +107,7 @@ function _prepare_observation(
     index = findall(vec(permutedims(counted)))
     variance = Diagonal(vec(permutedims(sigma))[index].^2)
 
-    _validate_shot_noise(shot_noise, background, sky, length(index))
+    _validate_shot_noise(shot_noise, background, length(index))
     prepared = _prepare_background(
         background,
         freq_vec;
@@ -120,7 +117,6 @@ function _prepare_observation(
     observation = (;
         network,
         frequencies = freq_vec,
-        sky,
         duration,
         index,
         variance,

@@ -56,7 +56,6 @@ begin
         Network,
         ReferenceIntensityCatalog,
         ShotNoise,
-        SkySample,
         UniformWeights,
         distribution,
         effective_psd,
@@ -105,8 +104,6 @@ begin
     # (3 * length(frequencies))-square covariance at every leapfrog step, so the
     # `frequencies` step below sets the cost. :diagonal keeps detector noise only.
     likelihood_variant = :dense
-    response_draws = 32_768
-    response_seed = 0
 
     sample_only = (:z_peak, :γ, :κ)
 
@@ -188,7 +185,7 @@ end
 md"""
 ## Model definitions
 
-The merger-rate history follows the Madau–Dickinson parameterization, normalized to the local merger rate at zero redshift. We also define the isotropic sky quadrature used for shot-noise covariance and the hyperparameter prior model.
+The merger-rate history follows the Madau–Dickinson parameterization, normalized to the local merger rate at zero redshift. We also define the hyperparameter prior model.
 """
 
 # ╔═╡ 1a2b3c4d-0006-4a00-8000-000000000006
@@ -209,14 +206,6 @@ function resolve_adtype(name::AbstractString)
             "unsupported ad_backend $(repr(name)); supported: \"ForwardDiff\", \"Enzyme\"",
         ))
     end
-end
-
-# ╔═╡ 1a2b3c4d-0008-4a00-8000-000000000008
-function isotropic_sky(n::Integer, sky_seed::Integer)
-    rng = MersenneTwister(sky_seed)
-    ra = 2π .* rand(rng, n)
-    dec = asin.(2 .* rand(rng, n) .- 1)
-    return SkySample(ra, dec, fill(1 / n, n))
 end
 
 # ╔═╡ 1a2b3c4d-0009-4a00-8000-000000000009
@@ -288,12 +277,7 @@ begin
     family = if likelihood_variant === :diagonal
         distribution(estimator, model; shot_noise = ShotNoise.None())
     elseif likelihood_variant === :dense
-        distribution(
-            estimator,
-            model;
-            shot_noise = ShotNoise.Full(),
-            sky = isotropic_sky(response_draws, response_seed),
-        )
+        distribution(estimator, model; shot_noise = ShotNoise.Full())
     else
         throw(ArgumentError("unsupported likelihood_variant $(repr(likelihood_variant))"))
     end
@@ -509,7 +493,6 @@ end
 # ╟─1a2b3c4d-0005-4a00-8000-000000000005
 # ╠═1a2b3c4d-0006-4a00-8000-000000000006
 # ╠═1a2b3c4d-0007-4a00-8000-000000000007
-# ╠═1a2b3c4d-0008-4a00-8000-000000000008
 # ╠═1a2b3c4d-0009-4a00-8000-000000000009
 # ╟─1a2b3c4d-0010-4a00-8000-000000000010
 # ╠═1a2b3c4d-0011-4a00-8000-000000000011

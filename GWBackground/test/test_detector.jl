@@ -1,15 +1,12 @@
-using FastGaussQuadrature: gausslegendre
 using GWBackground
 using GWBackground:
     Detector,
     Network,
-    SkySample,
     cross_correlation_standard_deviation,
     detector_pairs,
     effective_psd,
     frequency_bin_width,
     gaussian_bin_scale,
-    generalized_overlap_reduction_function,
     isotropic_overlap_reduction_function,
     network_cross_power_std,
     network_spectral_density_estimator,
@@ -147,28 +144,9 @@ end
             GWBackground._overlap_coefficients(big(α))
         @test collect(got) ≈ collect(Float64.(exact)) atol = 1.0e-10
     end
-    @test_throws ArgumentError SkySample([0.0, 1.0], [0.0, 0.0], [-0.5, 1.5])
 end
 
-function _gauss_sky(n_mu, n_phi)
-    cosine, cosine_weight = gausslegendre(n_mu)
-    n = n_mu * n_phi
-    right_ascension = Vector{Float64}(undef, n)
-    declination = Vector{Float64}(undef, n)
-    weight = Vector{Float64}(undef, n)
-    dφ = 2π / n_phi
-    k = 1
-    for i in 1:n_mu
-        declination_i = asin(clamp(cosine[i], -1, 1))
-        for j in 1:n_phi
-            right_ascension[k] = (j - 0.5) * dφ
-            declination[k] = declination_i
-            weight[k] = cosine_weight[i] * dφ / (4π)
-            k += 1
-        end
-    end
-    return SkySample(right_ascension, declination, weight)
-end
+include("stokes_reference.jl")
 
 @testset "closed-form overlap matches a resolved sky integral" begin
     network = Network([:H1, :L1, :V1])
@@ -177,7 +155,7 @@ end
     sky = _gauss_sky(64, 128)
     for (first, second) in ((h1, l1), (h1, v1), (l1, v1))
         analytic = isotropic_overlap_reduction_function(first, second, frequencies)
-        numeric = isotropic_overlap_reduction_function(first, second, frequencies, sky)
+        numeric = sampled_orf(first, second, frequencies, sky)
         @test analytic ≈ numeric atol = 1.0e-10
         d1 = GWBackground.detector_tensor(first)
         d2 = GWBackground.detector_tensor(second)
@@ -338,55 +316,34 @@ end
     @test isfinite(estimate[3])
 end
 
-@testset "generalized overlaps follow the sky sample" begin
-    detectors = Network([:H1, :L1, :V1])
-    frequencies = [30.0, 60.0]
-    sky_0 = SkySample([0.2, 1.4, 2.6, 4.0], [0.3, -0.4, 0.8, -0.2], fill(0.25, 4))
-    sky_shifted = SkySample([0.9, 1.4, 2.6, 4.0], [0.3, -0.4, 0.8, -0.2], fill(0.25, 4))
-    first = generalized_overlap_reduction_function(detectors, frequencies, sky_0)
-    second = generalized_overlap_reduction_function(detectors, frequencies, sky_0)
-    other = generalized_overlap_reduction_function(detectors, frequencies, sky_shifted)
-    @test first == second
-    @test first != other
+@testset "finite Stokes expansion vs direct sky integral" begin
+    for (names, f, n) in (
+            ([:E1, :E2, :E3], [0.0, 0.001, 2.0, 200.0], 24),
+            ([:H1, :L1, :V1], [0.0, 30.0, 30.000001, 200.0], 96),
+            ([:E1, :E2, :E3, :C1], [2.0, 2044.5], 576),
+            ([:H1, :C1, :L1], [0.0, 30.0, 200.0], 96),
+        )
+        net = Network(names)
+        actual = stokes_overlap_reduction_functions(net, f)
+        ref = gl_stokes(net, f, n)
+        for key in (:II, :linear, :VV)
+            a = actual[key]
+            @test a ≈ ref[key] rtol = 1.0e-10 atol = 1.0e-15
+            @test a == permutedims(a, (3, 4, 1, 2))
+        end
+        if iszero(first(f))
+            @test iszero(actual.VV[:, 1, :, :])
+        end
+    end
 end
 
-@testset "generalized Stokes overlaps match astrogwb" begin
-    network = Network([:V1, :H1, :L1])
-    frequencies = [0.0, 30.0, 60.0]
-    sky = SkySample([0.2, 1.4, 2.6, 4.0], [0.3, -0.4, 0.8, -0.2], [0.1, 0.2, 0.3, 0.4])
-    overlaps = stokes_overlap_reduction_functions(network, frequencies, sky)
-    # Four times the weighted products from Python's stokes_cross_power with
-    # unit I, Q, U and V at ψ = 0, in pair order H1–L1, H1–V1, L1–V1.
-    reference = (;
-        II = [0.00540930095676, 0.035489106932881, 0.109753784382115],
-        QQ = [0.035592205379943, 0.026833530408754, 0.023474054531568],
-        UU = [-0.01932359080298, 0.016200306305298, 0.098486936069121],
-        VV = [-0.003517240723199, 0.008603966060387, 0.005202052361395],
-    )
-    @test keys(overlaps) == keys(reference)
-    for (overlap, expected) in zip(overlaps, reference)
-        @test size(overlap) == (3, 3, 3, 3)
-        @test overlap == permutedims(overlap, (3, 4, 1, 2))
-        @test [overlap[1, 2, 2, 3], overlap[2, 3, 3, 2], overlap[1, 3, 1, 3]] ≈
-            expected atol = 1.0e-10 rtol = 0
-    end
-    @test iszero(overlaps.VV[:, 1, :, :])
-    @test overlaps.II == generalized_overlap_reduction_function(network, frequencies, sky)
-
-    repetitions = 65
-    repeated_sky = SkySample(
-        repeat(sky.right_ascension, repetitions),
-        repeat(sky.declination, repetitions),
-        repeat(sky.weight, repetitions) ./ repetitions,
-    )
-    repeated_overlaps = stokes_overlap_reduction_functions(
-        network,
-        frequencies,
-        repeated_sky,
-    )
-    for (overlap, repeated) in zip(overlaps, repeated_overlaps)
-        @test overlap ≈ repeated rtol = 1.0e-13
-    end
+@testset "coincident detector pair" begin
+    net = Network([:H1, :C1, :L1])
+    @test net[:H1].detector.vertex == net[:C1].detector.vertex
+    coincident = findfirst(pair -> issetequal(pair, (:H1, :C1)), detector_pairs(net))
+    # A zero baseline has no relative delay, so its sine (V) response vanishes.
+    actual = stokes_overlap_reduction_functions(net, [30.0, 200.0])
+    @test maximum(abs, actual.VV[coincident, :, :, :]) < 1.0e-15
 end
 
 @testset "estimators compose into ordered uniform bands" begin
