@@ -63,9 +63,9 @@ begin
         frequency_bin_width,
         gwbackground_turing_model,
         likelihood,
-        simulate_cbc_background_data,
+        simulate,
+        snr,
         spectral_density,
-        spectral_snr,
         Ωgw
     using GWDistributions:
         MadauDickinson,
@@ -223,7 +223,7 @@ end
 md"""
 ## Reference catalog and likelihood
 
-The model rescales a face-on reference catalog across Gauss–Legendre redshift nodes. The mock observation draws its events from the same fiducial merger history and redshift window: `simulate_cbc_background_data` draws Poisson counts per segment from the redshift law's total merger rate, then samples exactly that many events from the merged intrinsic and extrinsic population.
+The model rescales a face-on reference catalog across Gauss–Legendre redshift nodes. The mock observation draws its events from the same fiducial merger history and redshift window: `simulate` draws Poisson counts per segment from the redshift law's total merger rate, then samples exactly that many events from the merged intrinsic and extrinsic population.
 """
 
 # ╔═╡ 1a2b3c4d-0011-4a00-8000-000000000011
@@ -290,7 +290,7 @@ begin
             maximum_redshift,
         )
         _event_population = merge(_population, extrinsic(redshifts))
-        draw = simulate_cbc_background_data(
+        draw = simulate(
             rng,
             estimator,
             _event_population,
@@ -319,7 +319,7 @@ function plot_fiducial_omega_gw(model, fiducials, frequencies, eff_psd, observat
     Sh0 = spectral_density(model, frequencies, fiducials)
     f = frequencies
     df = frequency_bin_width(f)
-    snr = spectral_snr(Sh0, eff_psd, observation_time, df)
+    ρ = snr(Sh0, eff_psd, observation_time, df)
 
     Ωgw_plot = Ωgw(Sh0, f, fiducials.H₀)
     mask = Ωgw_plot .> 0.0
@@ -335,7 +335,7 @@ function plot_fiducial_omega_gw(model, fiducials, frequencies, eff_psd, observat
         limits = (nothing, nothing, 1.0e-15, nothing),
     )
     if !isempty(Ωgw_pos)
-        label = @sprintf "SNR = %.1f" snr
+        label = @sprintf "SNR = %.1f" ρ
         lines!(ax, fm, Ωgw_pos; label = label)
         axislegend(ax; position = :rt)
     end

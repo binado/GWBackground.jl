@@ -11,7 +11,7 @@ end
 
 function benchmark(names, frequencies, order)
     net = Network(names)
-    b = measure(() -> stokes_overlap_reduction_functions(net, frequencies))
+    b = measure(() -> orf(Stokes(), net, frequencies))
     g = measure(() -> gl_stokes(net, frequencies, order))
     ref = connected_stokes(g.value)
     err = norm(connected_stokes(b.value) - ref) / norm(ref)

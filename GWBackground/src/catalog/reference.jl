@@ -449,10 +449,10 @@ _prepare_gram(::Val{true}, ::Reweighting, ::CompactBinaryBackground) = nothing
 
 function _prepare_background(
     bg::CompactBinaryBackground,
-    frequencies::AbstractVector{<:Real};
+    f::AbstractVector{<:Real};
     need_gram::Val = Val(false),
 )
-    observed = Float64.(collect(frequencies))
+    observed = Float64.(collect(f))
     !isempty(observed) && all(>(0), observed) ||
         throw(ArgumentError("observed frequencies must be non-empty and positive"))
     minimum(observed) >= bg.reference_frequencies[1] ||
@@ -744,17 +744,17 @@ function spectral_density(prepared::_PreparedCompactBinaryBackground, Λ::NamedT
     return _spectrum(prepared, kernel, _importance(prepared.background, Λ).weights)
 end
 
-function spectral_density(bg::CompactBinaryBackground, frequencies::AbstractVector{<:Real})
-    prepared = _prepare_background(bg, frequencies)
+function spectral_density(bg::CompactBinaryBackground, f::AbstractVector{<:Real})
+    prepared = _prepare_background(bg, f)
     return Λ -> spectral_density(prepared, Λ)
 end
 
 function spectral_density(
     bg::CompactBinaryBackground,
-    frequencies::AbstractVector{<:Real},
+    f::AbstractVector{<:Real},
     Λ::NamedTuple,
 )
-    return spectral_density(_prepare_background(bg, frequencies), Λ)
+    return spectral_density(_prepare_background(bg, f), Λ)
 end
 
 function intensity_second_moment(prepared::_PreparedCompactBinaryBackground, Λ::NamedTuple)
@@ -771,46 +771,34 @@ function intensity_second_moment(prepared::_PreparedCompactBinaryBackground, Λ:
     )
 end
 
-function intensity_second_moment(
-    bg::CompactBinaryBackground,
-    frequencies::AbstractVector{<:Real},
-)
-    prepared = _prepare_background(bg, frequencies; need_gram = Val(true))
+function intensity_second_moment(bg::CompactBinaryBackground, f::AbstractVector{<:Real})
+    prepared = _prepare_background(bg, f; need_gram = Val(true))
     return Λ -> intensity_second_moment(prepared, Λ)
 end
 
 function intensity_second_moment(
     bg::CompactBinaryBackground,
-    frequencies::AbstractVector{<:Real},
+    f::AbstractVector{<:Real},
     Λ::NamedTuple,
 )
-    return intensity_second_moment(
-        _prepare_background(bg, frequencies; need_gram = Val(true)),
-        Λ,
-    )
+    return intensity_second_moment(_prepare_background(bg, f; need_gram = Val(true)), Λ)
 end
 
 background_moments(prepared::_PreparedCompactBinaryBackground, Λ::NamedTuple) = first(
     _catalog_moments(prepared, Λ, Val(true)),
 )
 
-function background_moments(
-    bg::CompactBinaryBackground,
-    frequencies::AbstractVector{<:Real},
-)
-    prepared = _prepare_background(bg, frequencies; need_gram = Val(true))
+function background_moments(bg::CompactBinaryBackground, f::AbstractVector{<:Real})
+    prepared = _prepare_background(bg, f; need_gram = Val(true))
     return Λ -> background_moments(prepared, Λ)
 end
 
 function background_moments(
     bg::CompactBinaryBackground,
-    frequencies::AbstractVector{<:Real},
+    f::AbstractVector{<:Real},
     Λ::NamedTuple,
 )
-    return background_moments(
-        _prepare_background(bg, frequencies; need_gram = Val(true)),
-        Λ,
-    )
+    return background_moments(_prepare_background(bg, f; need_gram = Val(true)), Λ)
 end
 
 function total_merger_rate(bg::CompactBinaryBackground, Λ::NamedTuple)

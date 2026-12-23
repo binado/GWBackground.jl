@@ -4,11 +4,11 @@
 const _PAIR_RESPONSE_SCALE = 2 * NORMALIZED_ORF_SCALE
 
 """
-    CrossCorrelationMeasurement(estimator, cross_correlation_estimator, segment_counts)
+    CrossCorrelationMeasurement(estimator, X, segment_counts)
 
 One realized cross-correlation measurement on a detector network.
 
-`cross_correlation_estimator` holds the unnormalized per-pair estimator
+`X` holds the unnormalized per-pair estimator
 ``X_{ab}(f) = \\Gamma_{ab}(f)\\,\\bar{C}^{\\mathrm{draft}}_{ab}(f)`` in the order of
 [`detector_pairs`](@ref)`(measurement)` with shape `(npair, nfreq)`, columns in band order,
 where ``\\mathbb{E}[X_{ab}(f)\\mid\\Lambda] = \\Gamma_{ab}(f) S_h(f\\mid\\Lambda)``.
@@ -21,12 +21,12 @@ vector of bin centers and [`select_network`](@ref) to take the rows of a sub-net
 struct CrossCorrelationMeasurement{B <: Tuple}
     bands::B
     pairs::Vector{Tuple{Symbol, Symbol}}
-    cross_correlation_estimator::Matrix{Float64}
+    X::Matrix{Float64}
     segment_counts::Vector{Int}
     function CrossCorrelationMeasurement(
         bands::Tuple,
         pairs::Vector{Tuple{Symbol, Symbol}},
-        cross_correlation_estimator::Matrix{Float64},
+        X::Matrix{Float64},
         segment_counts::Vector{Int},
     )
         checked = _normalize_bands(bands)
@@ -35,20 +35,11 @@ struct CrossCorrelationMeasurement{B <: Tuple}
             throw(ArgumentError(
                 "detector pairs must name two distinct detectors in sorted order",
             ))
-        size(cross_correlation_estimator, 1) == length(pairs) ||
-            throw(DimensionMismatch(
-                "cross_correlation_estimator must have one row per detector pair",
-            ))
-        size(cross_correlation_estimator, 2) == sum(length, checked) ||
-            throw(DimensionMismatch(
-                "cross_correlation_estimator must have one column per frequency center",
-            ))
-        return new{typeof(checked)}(
-            checked,
-            pairs,
-            cross_correlation_estimator,
-            segment_counts,
-        )
+        size(X, 1) == length(pairs) ||
+            throw(DimensionMismatch("X must have one row per detector pair"))
+        size(X, 2) == sum(length, checked) ||
+            throw(DimensionMismatch("X must have one column per frequency center"))
+        return new{typeof(checked)}(checked, pairs, X, segment_counts)
     end
 end
 
@@ -92,7 +83,7 @@ function select_network(m::CrossCorrelationMeasurement, network::Network)
     return CrossCorrelationMeasurement(
         m.bands,
         targets,
-        m.cross_correlation_estimator[rows, :],
+        m.X[rows, :],
         copy(m.segment_counts),
     )
 end
@@ -427,7 +418,7 @@ stores settings and input references only: it consumes no random numbers and eva
 detector response or PSD. Compact-binary events are projected with
 [`project_background`](@ref) instead.
 
-Each measurement's `cross_correlation_estimator` holds the unnormalized per-pair estimator
+Each measurement's `X` holds the unnormalized per-pair estimator
 ``X_{ab}(f) = \\Gamma_{ab}(f)\\,\\bar{C}^{\\mathrm{draft}}_{ab}(f)`` with shape
 `(npair, nfreq)` in [`detector_pairs`](@ref) order and
 ``\\mathbb{E}[X_{ab}(f)\\mid\\Lambda] = \\Gamma_{ab}(f) S_h(f\\mid\\Lambda)``, retaining
@@ -439,7 +430,7 @@ measurement.
 The noise-free estimator is ``\\Gamma_{ab}(f) S_h(f)``. `segment_counts` is Poisson
 metadata with mean `expected_count` per estimator segment and never scales the power.
 With `detector_noise` set, each entry gains independent normal noise with the
-[`cross_correlation_standard_deviation`](@ref) of the estimator, which is infinite outside
+[`σ`](@ref) of the estimator, which is infinite outside
 PSD coverage.
 """
 function simulation(
@@ -460,7 +451,7 @@ function _draw(rng::AbstractRNG, i::FixedSpectrumInjection, s::_Simulation)
     counts = rand(rng, Poisson(s.settings.expected_count), e.num_segments)
     spectrum = _pair_overlap_matrix(e) .* permutedims(i.spectrum)
     if s.detector_noise
-        spectrum .+= cross_correlation_standard_deviation(e) .* randn(rng, size(spectrum))
+        spectrum .+= σ(e) .* randn(rng, size(spectrum))
     end
     return CrossCorrelationMeasurement(e, spectrum, counts)
 end
@@ -573,7 +564,7 @@ function with_luminosity_distance(events::StructVector, redshifts::RedshiftDistr
 end
 
 """
-    simulate_cbc_background_data(rng, estimator, pop, generator;
+    simulate(rng, estimator, pop, generator;
                                  detector_noise=false, outside=:error)
         -> CrossCorrelationMeasurement
 
@@ -593,7 +584,7 @@ Simulate a compact-binary background measurement on `estimator` from the `GWDist
 Every random stage draws from `rng` in that order, so the measurement replays from an equal
 RNG state.
 """
-function simulate_cbc_background_data(
+function simulate(
     rng::AbstractRNG,
     estimator::CrossCorrelationEstimator,
     pop::Population,

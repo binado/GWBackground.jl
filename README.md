@@ -10,7 +10,7 @@ The root repository is organized as a monorepo comprised of different small pack
 
 | Path | Role |
 |------|------|
-| [`GWBackground/`](GWBackground/) | Core library: redshift and spectral-density evaluation, detector PSDs/ORFs, `ReferenceIntensityCatalog` and `CompactBinaryBackground`, `InspiralBackground`, a shared observing setup (`CrossCorrelationEstimator`) for background simulation (`simulate_cbc_background_data` or its stages `draw_num_events_per_segment`, `split_events_into_segments`, `project_background`; `simulation` with `FixedSpectrumInjection`) and Gaussian pair likelihoods (`distribution`, `ShotNoise`, `likelihood`), a `ForwardDiff` AD hook via package extension, and Turing model construction |
+| [`GWBackground/`](GWBackground/) | Core library: redshift and spectral-density evaluation, detector PSDs/ORFs, `ReferenceIntensityCatalog` and `CompactBinaryBackground`, `InspiralBackground`, a shared observing setup (`CrossCorrelationEstimator`) for background simulation (`simulate` or its stages `draw_num_events_per_segment`, `split_events_into_segments`, `project_background`; `simulation` with `FixedSpectrumInjection`) and Gaussian pair likelihoods (`distribution`, `ShotNoise`, `likelihood`), a `ForwardDiff` AD hook via package extension, and Turing model construction |
 | [GWDistributions](https://github.com/binado/GravitationalWaves.jl/tree/main/packages/GWDistributions) | Population distributions from `packages/GWDistributions` in GravitationalWaves.jl, pinned together with the waveform and source-parameter packages at [GravitationalWaves.jl#268](https://github.com/binado/GravitationalWaves.jl/pull/268). Not a workspace member. |
 | [Hubble.jl](https://github.com/binado/Hubble.jl) | FLRW cosmology (`FlatLCDM`, `FlatWCDM`, `FlatW0WaCDM`, `solve`). Not a workspace member; declared as a git source at v0.7. |
 | [`notebooks/`](notebooks/) | **Canonical MCMC workflows** (Pluto / Jupytext): model configuration, NUTS sampling, diagnostics. |
@@ -80,14 +80,14 @@ and version aliases when releases are published.
 4. Prepare the Gaussian family with `family = distribution(estimator, bg; mask = nothing, shot_noise = ShotNoise.None())`. Set `shot_noise` to `ShotNoise.None()`, `ShotNoise.Full()`, `ShotNoise.Fixed(Λ₀)` for a fiducial covariance, or `ShotNoise.Projected(Λ₀; rank = 40)` for a varying covariance in a fixed subspace with uniform catalog weights. Spectrum-only models such as `InspiralBackground` support `ShotNoise.None()`.
 5. Bind a full `CrossCorrelationMeasurement` or a `(P, F)` cross-correlation matrix `X` with `ℒ = likelihood(family, measurement)` or `likelihood(family, X)` (supporting `loglikelihood(ℒ, Λ)`).
 6. The prior `@model` declares every hyperparameter and returns them as a `NamedTuple`. Fixing one is conditioning, `model | (; R₀ = fiducials.R₀)`.
-7. Build `gwbackground_turing_model(ℒ, prior)` with the bound likelihood `ℒ`. Each catalog evaluation records `total_merger_rate` (observer-frame Hz) and `importance_relative_ess`. There is no explicit `data` site: for predictive workflows draw a counted pair-major vector from `family(Λ)`, or a full measurement with `simulate_cbc_background_data` (see below).
+7. Build `gwbackground_turing_model(ℒ, prior)` with the bound likelihood `ℒ`. Each catalog evaluation records `total_merger_rate` (observer-frame Hz) and `importance_relative_ess`. There is no explicit `data` site: for predictive workflows draw a counted pair-major vector from `family(Λ)`, or a full measurement with `simulate` (see below).
 8. Sample with Turing NUTS and save chains to netCDF via `InferenceObjects.convert_to_inference_data(chain)` + `InferenceObjects.to_netcdf`.
 
 ### Simulated BNS observations
 
 A `GWDistributions.Population` merges intrinsic and extrinsic laws, `pop = merge(intrinsic,
 extrinsic(redshifts))`.
-`simulate_cbc_background_data(rng, estimator, pop, generator; detector_noise)`
+`simulate(rng, estimator, pop, generator; detector_noise)`
 draws one Poisson count per segment from `total_merger_rate(pop[:redshift])`,
 samples exactly that many events, and projects them onto the estimator's network
 and bands. It returns a full `CrossCorrelationMeasurement`: the `(P, F)` matrix

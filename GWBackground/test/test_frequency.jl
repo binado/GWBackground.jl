@@ -55,7 +55,7 @@ end
     @test hn ≈ @. sqrt(2 * f * noise) / (2 * T * f)^0.25
 
     Δf = 20.0
-    per_bin = per_bin_snr_squared(S, noise, T, Δf)
-    @test sum(per_bin) ≈ spectral_snr_squared(S, noise, T, Δf)
-    @test per_bin_snr_squared(S, noise, T, bin_widths(f)) ≈ per_bin
+    per_bin = snr²_per_bin(S, noise, T, Δf)
+    @test sum(per_bin) ≈ snr²(S, noise, T, Δf)
+    @test snr²_per_bin(S, noise, T, bin_widths(f)) ≈ per_bin
 end

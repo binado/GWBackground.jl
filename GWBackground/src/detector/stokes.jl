@@ -63,15 +63,22 @@ function _stokes_transform(C, p, r, q, basis)
 end
 
 """
-    stokes_overlap_reduction_functions(network, frequencies)
+    Stokes()
+
+Selects the Stokes-resolved overlaps in [`orf`](@ref)`(Stokes(), network, f)`.
+"""
+struct Stokes end
+
+"""
+    orf(Stokes(), network, f)
 
 Isotropic real cross-power overlaps `(; II, linear, VV)` of the detector pairs, with
-`frequencies` in Hz. Arrays are indexed by `[pair, bin, other_pair, other_bin]` in
+`f` in Hz. Arrays are indexed by `[pair, bin, other_pair, other_bin]` in
 [`detector_pairs`](@ref) order.
 
 For pair `(a, b)`, let `F₊` and `F×` be the antenna patterns at zero polarization
 angle and `Δτ` the arrival-time difference between `a` and `b`. The pair responses
-to unit Stokes power at frequency `f` are
+to unit Stokes power at a frequency `f` are
 
 - `I`: `(F₊ᵃF₊ᵇ + F×ᵃF×ᵇ) cos(2πfΔτ)`
 - `Q`: `(F₊ᵃF₊ᵇ - F×ᵃF×ᵇ) cos(2πfΔτ)`
@@ -91,10 +98,7 @@ pairs' baseline phase vectors `2πf (x_a - x_b) / c`. Cosine products add the tw
 transforms, while the sine product for `VV` subtracts them. The projection grid is
 independent of frequency.
 """
-function stokes_overlap_reduction_functions(
-    network::Network,
-    frequencies::AbstractVector{<:Real},
-)
+function orf(::Stokes, network::Network, f::AbstractVector{<:Real})
     pairs = detector_pairs(network)
     basis = SphericalHarmonics(_STOKES_LMAX; static = true)
     C = _stokes_expansion(network, pairs, basis)
@@ -104,14 +108,14 @@ function stokes_overlap_reduction_functions(
             SVector{3, Float64}(network[a].detector.vertex - network[b].detector.vertex)
         for (a, b) in pairs
     ]
-    P, F = length(pairs), length(frequencies)
+    P, F = length(pairs), length(f)
     II, linear, VV = (Matrix{Float64}(undef, P * F, P * F) for _ in 1:3)
     Threads.@threads :greedy for col in 1:(P * F)
         j, r = fldmod1(col, P)
-        kr = frequencies[j] * k[r]
+        kr = f[j] * k[r]
         for row in 1:col
             i, p = fldmod1(row, P)
-            kp = frequencies[i] * k[p]
+            kp = f[i] * k[p]
             minus = _stokes_transform(C, p, r, kp - kr, basis)
             plus = _stokes_transform(C, p, r, kp + kr, basis)
             II[row, col] = II[col, row] = (minus[1] + plus[1]) / 2

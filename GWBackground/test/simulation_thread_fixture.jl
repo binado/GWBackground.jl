@@ -39,6 +39,6 @@ JLD2.jldsave(
     output;
     nthreads = Threads.nthreads(),
     segment_counts = noisy.segment_counts,
-    quiet = quiet.cross_correlation_estimator,
-    noisy = noisy.cross_correlation_estimator,
+    quiet = quiet.X,
+    noisy = noisy.X,
 )

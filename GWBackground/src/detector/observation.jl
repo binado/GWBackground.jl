@@ -11,88 +11,69 @@ function frequency_bin_width(frequencies::AbstractVector{<:Real})
     for k in 2:length(f)
         d = f[k] - f[k - 1]
         tol = 1.0e-6 * max(abs(df), 1.0)
-        abs(d - df) > tol &&
-            throw(ArgumentError(
-                "frequencies must be uniformly spaced for gaussian_bin_scale",
-            ))
+        abs(d - df) > tol && throw(ArgumentError("frequencies must be uniformly spaced"))
     end
     return df
 end
 
-"""
-    gaussian_bin_scale(; effective_psd, frequencies, observation_time) -> Vector{Float64}
-
-``\\sigma_i = S_{\\mathrm{eff}, i} / \\sqrt{2 T \\Delta f}``. `observation_time` is in
-seconds (or a quantity).
-"""
-function gaussian_bin_scale(;
-    effective_psd::AbstractVector{<:Real},
-    frequencies::AbstractVector{<:Real},
-    observation_time::_RealOrQuantity,
-)
-    duration = _seconds(observation_time)
-    duration > 0 || throw(ArgumentError("observation_time must be positive"))
-    df = frequency_bin_width(frequencies)
-    # S_eff / sqrt(2 T Δf), with T in seconds.
-    return effective_psd ./ sqrt(2.0 * duration * df)
+# √(2 T Δf) for a uniform grid and an observation time in seconds or as a quantity.
+function _bin_scale(f, observation_time)
+    T = _seconds(observation_time)
+    T > 0 || throw(ArgumentError("observation_time must be positive"))
+    return sqrt(2 * T * frequency_bin_width(f))
 end
 
 """
-    cross_correlation_standard_deviation(psd_a, psd_b, frequencies; observation_time) -> Vector{Float64}
+    σ(Sₑ, f; observation_time) -> Vector{Float64}
 
-Detector-only cross-correlation noise standard deviation
-``\\sigma_{ab,i} = \\sqrt{S_a S_b} / ((2/5) \\sqrt{2 T \\Delta f})``. `observation_time` is in
-seconds (or a quantity).
+Per-bin noise standard deviation ``\\sigma_i = S_{\\mathrm{eff}, i} / \\sqrt{2 T \\Delta f}`` of
+the network estimate of ``S_h``, from the network [`effective_psd`](@ref) `Sₑ` on the uniform
+grid `f` in Hz. `observation_time` is in seconds (or a quantity).
 """
-function cross_correlation_standard_deviation(
-    psd_a::AbstractVector{<:Real},
-    psd_b::AbstractVector{<:Real},
-    frequencies::AbstractVector{<:Real};
+function σ(
+    Sₑ::AbstractVector{<:Real},
+    f::AbstractVector{<:Real};
     observation_time::_RealOrQuantity,
 )
-    duration = _seconds(observation_time)
-    duration > 0 || throw(ArgumentError("observation_time must be positive"))
-    df = frequency_bin_width(frequencies)
-    scale = (2 / 5) * sqrt(2 * duration * df)
-    return @. sqrt(psd_a * psd_b) / scale
+    return Sₑ ./ _bin_scale(f, observation_time)
 end
 
 """
-    cross_correlation_standard_deviation(network, frequencies; observation_time) -> Matrix{Float64}
+    σ(S₁, S₂, f; observation_time) -> Vector{Float64}
+
+Detector-only cross-correlation noise standard deviation of one detector pair with noise
+PSDs `S₁` and `S₂`, ``\\sigma_i = \\sqrt{S_1 S_2} / ((2/5) \\sqrt{2 T \\Delta f})``.
+"""
+function σ(
+    S₁::AbstractVector{<:Real},
+    S₂::AbstractVector{<:Real},
+    f::AbstractVector{<:Real};
+    observation_time::_RealOrQuantity,
+)
+    scale = (2 / 5) * _bin_scale(f, observation_time)
+    return @. sqrt(S₁ * S₂) / scale
+end
+
+"""
+    σ(network, f; observation_time) -> Matrix{Float64}
 
 Detector-only per-pair cross-correlation noise standard deviations with shape
-`(npair, nfreq)` in [`detector_pairs`](@ref) order. `observation_time` is in
-seconds (or a quantity).
+`(npair, nfreq)` in [`detector_pairs`](@ref) order.
 """
-function cross_correlation_standard_deviation(
-    network::Network,
-    frequencies::AbstractVector{<:Real};
-    observation_time::_RealOrQuantity,
-)
-    duration = _seconds(observation_time)
-    duration > 0 || throw(ArgumentError("observation_time must be positive"))
-    pair_list = detector_pairs(network)
-    isempty(pair_list) &&
-        throw(ArgumentError(
-            "cross_correlation_standard_deviation requires at least two detectors",
-        ))
-    f = Float64.(collect(frequencies))
-    sigma = Matrix{Float64}(undef, length(pair_list), length(f))
-    for (index, (first, second)) in enumerate(pair_list)
-        detector_1 = network[first]
-        detector_2 = network[second]
-        sigma[index, :] = cross_correlation_standard_deviation(
-            psd.(f, detector_1.psd; outside = :inf),
-            psd.(f, detector_2.psd; outside = :inf),
-            f;
-            observation_time = duration,
-        )
+function σ(network::Network, f::AbstractVector{<:Real}; observation_time::_RealOrQuantity)
+    pairs = detector_pairs(network)
+    isempty(pairs) && throw(ArgumentError("σ requires at least two detectors"))
+    out = Matrix{Float64}(undef, length(pairs), length(f))
+    for (p, (a, b)) in enumerate(pairs)
+        S₁ = psd.(f, network[a].psd; outside = :inf)
+        S₂ = psd.(f, network[b].psd; outside = :inf)
+        out[p, :] = σ(S₁, S₂, f; observation_time)
     end
-    return sigma
+    return out
 end
 
 """
-    network_spectral_density_estimator(cross_correlation_estimator, network, frequencies) -> Vector{Float64}
+    network_spectral_density_estimator(X, network, f) -> Vector{Float64}
 
 Inverse-variance combination of per-pair cross-correlation estimators
 ``X_{ab}(f) = \\Gamma_{ab}(f)\\,\\bar{C}^{\\mathrm{draft}}_{ab}(f)``. Its mean is
@@ -101,62 +82,29 @@ Only pairs with finite noise PSDs and nonzero overlap contribute. Bins with
 no contributing pairs return `0.0`.
 """
 function network_spectral_density_estimator(
-    cross_correlation_estimator::AbstractMatrix{<:Real},
+    X::AbstractMatrix{<:Real},
     network::Network,
-    frequencies::AbstractVector{<:Real},
+    f::AbstractVector{<:Real},
 )
-    pair_list = detector_pairs(network)
-    isempty(pair_list) &&
+    pairs = detector_pairs(network)
+    isempty(pairs) &&
         throw(ArgumentError(
             "network_spectral_density_estimator requires at least two detectors",
         ))
-    frequencies = Float64.(collect(frequencies))
-    size(cross_correlation_estimator) == (length(pair_list), length(frequencies)) ||
-        throw(DimensionMismatch(
-            "cross_correlation_estimator must have shape (npair, nfreq)",
-        ))
-    numerator = zeros(length(frequencies))
-    denominator = zeros(length(frequencies))
-    for (index, (first, second)) in enumerate(pair_list)
-        detector_1 = network[first]
-        detector_2 = network[second]
-        overlap = overlap_reduction_function(
-            detector_1.detector,
-            detector_2.detector,
-            frequencies,
-        )
-        product = psd.(frequencies, detector_1.psd; outside = :inf) .*
-            psd.(frequencies, detector_2.psd; outside = :inf)
-        for bin in eachindex(frequencies)
-            weight = overlap[bin] / product[bin]
-            iszero(weight) && continue
-            numerator[bin] += weight * cross_correlation_estimator[index, bin]
-            denominator[bin] += weight * overlap[bin]
+    size(X) == (length(pairs), length(f)) ||
+        throw(DimensionMismatch("X must have shape (npair, nfreq)"))
+    numerator = zeros(length(f))
+    denominator = zeros(length(f))
+    for (p, (a, b)) in enumerate(pairs)
+        first, second = network[a], network[b]
+        γ = orf(first.detector, second.detector, f)
+        S₁S₂ = psd.(f, first.psd; outside = :inf) .* psd.(f, second.psd; outside = :inf)
+        for i in eachindex(f)
+            w = γ[i] / S₁S₂[i]
+            iszero(w) && continue
+            numerator[i] += w * X[p, i]
+            denominator[i] += w * γ[i]
         end
     end
-    spectrum = zeros(length(frequencies))
-    for bin in eachindex(spectrum)
-        if denominator[bin] > 0
-            spectrum[bin] = numerator[bin] / denominator[bin]
-        end
-    end
-    return spectrum
-end
-
-"""
-    network_cross_power_std(effective_psd, frequencies; observation_time) -> Vector{Float64}
-
-``\\sigma_i = S_{\\mathrm{eff}} / \\sqrt{2 T \\Delta f}``. `observation_time` is in
-seconds (or a quantity).
-"""
-function network_cross_power_std(
-    effective_psd::AbstractVector{<:Real},
-    frequencies::AbstractVector{<:Real};
-    observation_time::_RealOrQuantity,
-)
-    return gaussian_bin_scale(;
-        effective_psd = effective_psd,
-        frequencies = frequencies,
-        observation_time = observation_time,
-    )
+    return [d > 0 ? n / d : 0.0 for (n, d) in zip(numerator, denominator)]
 end

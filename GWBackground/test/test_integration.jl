@@ -28,7 +28,7 @@ using GWBackground:
     loglikelihood,
     select_network,
     shot_noise_components,
-    simulate_cbc_background_data,
+    simulate,
     spectral_density,
     total_merger_rate
 using JLD2: JLD2
@@ -112,7 +112,7 @@ using Turing: DynamicPPL
             ),
         )
         measurement = JLD2.load_object(tmp_h5)
-        X = measurement.cross_correlation_estimator
+        X = measurement.X
         x = [70.0, 0.31, 35.0]
         params(v) = (; H₀ = v[1], Ωₘ = v[2], R₀ = v[3])
 
@@ -198,7 +198,7 @@ end
     )
     union_estimator, sub_estimator = bands(network), bands(sub)
 
-    drawn = simulate_cbc_background_data(
+    drawn = simulate(
         Xoshiro(11),
         union_estimator,
         _likelihood_population(),
@@ -206,7 +206,7 @@ end
         detector_noise = true,
     )
     @test sum(drawn.segment_counts) > 0
-    @test size(drawn.cross_correlation_estimator) == (3, 6)
+    @test size(drawn.X) == (3, 6)
 
     # A JLD2 reload keeps the bands, labels and data.
     path = tempname() * ".jld2"
@@ -215,13 +215,12 @@ end
     rm(path)
     @test reloaded.bands == drawn.bands
     @test detector_pairs(reloaded) == detector_pairs(drawn)
-    @test reloaded.cross_correlation_estimator == drawn.cross_correlation_estimator
+    @test reloaded.X == drawn.X
 
     # The combined draw scores on the full network and, after selection, on a subnetwork.
     selected = select_network(reloaded, sub)
     @test detector_pairs(selected) == [(:H1, :L1)]
-    @test selected.cross_correlation_estimator ==
-        reloaded.cross_correlation_estimator[1:1, :]
+    @test selected.X == reloaded.X[1:1, :]
     @test_throws ArgumentError likelihood(distribution(sub_estimator, model), reloaded)
     @test_throws ArgumentError likelihood(distribution(union_estimator, model), selected)
 
@@ -241,22 +240,16 @@ end
     )
     for (estimator, mask, data) in scored, shot_noise in strategies
         family = distribution(estimator, model; mask, shot_noise)
-        x = cross_correlation_vector(family, data.cross_correlation_estimator)
+        x = cross_correlation_vector(family, data.X)
         μ = cross_correlation_vector(family, expected_cross_correlation(family, Λ))
         Σ = Matrix(covariance(family, Λ))
         direct = -(length(x) * log(2π) + logdet(Symmetric(Σ)) + dot(x - μ, Σ \ (x - μ))) / 2
         ℒ = likelihood(family, data)
         @test loglikelihood(ℒ, Λ) ≈ direct rtol = 1.0e-8
         @test loglikelihood(ℒ, Λ) ≈
-            loglikelihood(
-                _direct_likelihood(family, data.cross_correlation_estimator),
-                Λ,
-            ) rtol = 1.0e-8
+            loglikelihood(_direct_likelihood(family, data.X), Λ) rtol = 1.0e-8
         @test loglikelihood(ℒ, Λ) ≈
-            loglikelihood(
-                likelihood(family, data.cross_correlation_estimator),
-                Λ,
-            ) rtol = 1.0e-12
+            loglikelihood(likelihood(family, data.X), Λ) rtol = 1.0e-12
 
         # Optimal amplitude weights agree with the dense solve.
         w = amplitude_weights(family, Λ)

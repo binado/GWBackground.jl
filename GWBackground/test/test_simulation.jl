@@ -10,20 +10,20 @@ using GWBackground:
     GWBackground,
     NORMALIZED_ORF_SCALE,
     Network,
-    cross_correlation_standard_deviation,
     detector_pairs,
     draw_num_events_per_segment,
     frequencies,
-    overlap_reduction_function,
+    orf,
     project_background,
     psd,
     select_network,
-    simulate_cbc_background_data,
+    simulate,
     simulation,
     split_events_into_segments,
     total_merger_rate,
     waveform_parameters,
-    with_luminosity_distance
+    with_luminosity_distance,
+    σ
 using GWDistributions:
     MadauDickinson,
     OrderedUniformSourceMassPair,
@@ -166,18 +166,14 @@ const _ONE_YEAR = (; num_segments = 1, segment_duration = year_to_second(1.0))
     other = rand(Xoshiro(2), experiment)
     @test quiet isa CrossCorrelationMeasurement
     @test GWBackground.frequencies(quiet) == collect(frequencies)
-    @test quiet.cross_correlation_estimator == other.cross_correlation_estimator
+    @test quiet.X == other.X
     for (index, (first, second)) in enumerate(((:H1, :L1), (:H1, :V1), (:L1, :V1)))
-        overlap = overlap_reduction_function(
-            detectors[first].detector,
-            detectors[second].detector,
-            frequencies,
-        )
+        overlap = orf(detectors[first].detector, detectors[second].detector, frequencies)
         @test all(!=(1.0), overlap)
-        @test quiet.cross_correlation_estimator[index, :] ≈ overlap .* spectrum
+        @test quiet.X[index, :] ≈ overlap .* spectrum
     end
     default_rng_draw = rand(experiment)
-    @test default_rng_draw.cross_correlation_estimator ≈ quiet.cross_correlation_estimator
+    @test default_rng_draw.X ≈ quiet.X
     noisy_experiment = simulation(
         estimator,
         FixedSpectrumInjection(spectrum);
@@ -185,11 +181,10 @@ const _ONE_YEAR = (; num_segments = 1, segment_duration = year_to_second(1.0))
     )
     noisy = rand(Xoshiro(1), noisy_experiment)
     again = rand(Xoshiro(1), noisy_experiment)
-    @test noisy.cross_correlation_estimator == again.cross_correlation_estimator
+    @test noisy.X == again.X
     @test noisy.segment_counts == again.segment_counts
-    @test noisy.cross_correlation_estimator != quiet.cross_correlation_estimator
-    @test rand(Xoshiro(2), noisy_experiment).cross_correlation_estimator !=
-        noisy.cross_correlation_estimator
+    @test noisy.X != quiet.X
+    @test rand(Xoshiro(2), noisy_experiment).X != noisy.X
 end
 
 @testset "fixed simulation noise follows the estimator standard deviation" begin
@@ -208,18 +203,10 @@ end
         detector_noise = true,
     )
     rng = Xoshiro(11)
-    trials = reduce(
-        vcat,
-        [rand(rng, experiment).cross_correlation_estimator for _ in 1:2000],
-    )
-    sigma = cross_correlation_standard_deviation(estimator)
+    trials = reduce(vcat, [rand(rng, experiment).X for _ in 1:2000])
+    sigma = σ(estimator)
     @test std(trials; dims = 1) ≈ sigma rtol = 0.1 atol = 0
-    @test sigma ≈
-        cross_correlation_standard_deviation(
-            network,
-            frequencies;
-            observation_time = 5000.0,
-        )
+    @test sigma ≈ σ(network, frequencies; observation_time = 5000.0)
 end
 
 @testset "fixed counts are metadata following the estimator segmentation" begin
@@ -246,13 +233,13 @@ end
     @test length(sparse.segment_counts) == 2
     @test length(dense.segment_counts) == 400
     @test mean(dense.segment_counts) ≈ 7.0 rtol = 0.1
-    @test dense.cross_correlation_estimator == sparse.cross_correlation_estimator
+    @test dense.X == sparse.X
     none = rand(
         Xoshiro(3),
         simulation(many, FixedSpectrumInjection(spectrum); expected_count = 0),
     )
     @test iszero(none.segment_counts)
-    @test none.cross_correlation_estimator == sparse.cross_correlation_estimator
+    @test none.X == sparse.X
 end
 
 @testset "fixed simulation binding and borrowed spectrum" begin
@@ -281,13 +268,13 @@ end
     first = rand(Xoshiro(1), experiment)
     spectrum .*= 2
     second = rand(Xoshiro(1), experiment)
-    @test second.cross_correlation_estimator ≈ 2 .* first.cross_correlation_estimator
-    @test first.cross_correlation_estimator !== second.cross_correlation_estimator
+    @test second.X ≈ 2 .* first.X
+    @test first.X !== second.X
     @test first.segment_counts !== second.segment_counts
-    first.cross_correlation_estimator .= 0
+    first.X .= 0
     first.segment_counts .= -1
     third = rand(Xoshiro(1), experiment)
-    @test third.cross_correlation_estimator == second.cross_correlation_estimator
+    @test third.X == second.X
     @test third.segment_counts == second.segment_counts
 end
 
@@ -314,14 +301,14 @@ end
     spectrum = [1.0e-48, 4.0e-49, 1.0e-49]
     estimator = CrossCorrelationEstimator(orthogonal, frequencies; _ONE_YEAR...)
     quiet = rand(Xoshiro(1), simulation(estimator, FixedSpectrumInjection(spectrum)))
-    @test all(isfinite, quiet.cross_correlation_estimator)
-    @test isapprox(quiet.cross_correlation_estimator, zeros(1, 3); atol = 1.0e-60)
+    @test all(isfinite, quiet.X)
+    @test isapprox(quiet.X, zeros(1, 3); atol = 1.0e-60)
     noisy = rand(
         Xoshiro(1),
         simulation(estimator, FixedSpectrumInjection(spectrum); detector_noise = true),
     )
-    @test all(isfinite, noisy.cross_correlation_estimator)
-    @test all(!iszero, noisy.cross_correlation_estimator)
+    @test all(isfinite, noisy.X)
+    @test all(!iszero, noisy.X)
 end
 
 @testset "missing source columns are errors, not defaults" begin
@@ -460,17 +447,16 @@ end
             NORMALIZED_ORF_SCALE .*
             _pair_power(strains, index[a], index[b]) ./
             (3 * T)
-        @test measurement.cross_correlation_estimator[row, :] ≈ expected rtol = 1.0e-12
+        @test measurement.X[row, :] ≈ expected rtol = 1.0e-12
     end
-    @test all(!iszero, measurement.cross_correlation_estimator)
+    @test all(!iszero, measurement.X)
     at_center = project_background(
         Xoshiro(1),
         estimator,
         [_segment(_event()), _segment(), _segment()],
         TaylorF2(),
     )
-    @test at_center.cross_correlation_estimator ≈
-        measurement.cross_correlation_estimator rtol = 1.0e-12
+    @test at_center.X ≈ measurement.X rtol = 1.0e-12
 
     # Doubling every distance quarters the power; segment order does not matter.
     far = [
@@ -478,13 +464,8 @@ end
         _segment(_event(; luminosity_distance = 800.0, arrival_time = 1.3)),
         _segment(),
     ]
-    @test project_background(
-        Xoshiro(1),
-        estimator,
-        far,
-        TaylorF2(),
-    ).cross_correlation_estimator ≈
-        measurement.cross_correlation_estimator ./ 4 rtol = 1.0e-12
+    @test project_background(Xoshiro(1), estimator, far, TaylorF2()).X ≈
+        measurement.X ./ 4 rtol = 1.0e-12
 end
 
 @testset "two events interfere within a segment" begin
@@ -510,7 +491,7 @@ end
     measurement = project_background(Xoshiro(1), estimator, segments, TaylorF2())
     @test measurement.segment_counts == [2, 0]
     allocating = project_background(Xoshiro(1), estimator, segments, _AllocatingTaylorF2())
-    @test allocating.cross_correlation_estimator == measurement.cross_correlation_estimator
+    @test allocating.X == measurement.X
 
     first_strain = _reference_strains(first_event, network, _FREQUENCIES)
     second_strain = _reference_strains(second_event, network, _FREQUENCIES)
@@ -521,7 +502,7 @@ end
         NORMALIZED_ORF_SCALE .*
         ((1 - r) .* incoherent .+ r .* coherent) ./
         (2 * T)
-    @test vec(measurement.cross_correlation_estimator) ≈ expected rtol = 1.0e-10
+    @test vec(measurement.X) ≈ expected rtol = 1.0e-10
     # The cross term is material, and separate segments do not interfere.
     @test maximum(abs, coherent .- incoherent) > 1.0e-2 * maximum(abs, incoherent)
     apart = project_background(
@@ -530,8 +511,7 @@ end
         [_segment(first_event), _segment(second_event)],
         TaylorF2(),
     )
-    @test vec(apart.cross_correlation_estimator) ≈
-        2 * NORMALIZED_ORF_SCALE .* incoherent ./ (2 * T) rtol = 1.0e-10
+    @test vec(apart.X) ≈ 2 * NORMALIZED_ORF_SCALE .* incoherent ./ (2 * T) rtol = 1.0e-10
 end
 
 @testset "tidal projection replaces reused polarizations" begin
@@ -574,18 +554,12 @@ end
     @test rng == before
     @test quiet.segment_counts == [1, 0, 2]
     again = project_background(Xoshiro(10), estimator, segments, TaylorF2())
-    @test again.cross_correlation_estimator == quiet.cross_correlation_estimator
-    @test again.cross_correlation_estimator !== quiet.cross_correlation_estimator
+    @test again.X == quiet.X
+    @test again.X !== quiet.X
     @test again.segment_counts !== quiet.segment_counts
-    quiet.cross_correlation_estimator .= 0
+    quiet.X .= 0
     quiet.segment_counts .= -1
-    @test project_background(
-        rng,
-        estimator,
-        segments,
-        TaylorF2(),
-    ).cross_correlation_estimator ==
-        again.cross_correlation_estimator
+    @test project_background(rng, estimator, segments, TaylorF2()).X == again.X
 
     # Noisy projection draws one seed per segment and replays from an equal state.
     noisy = project_background(rng, estimator, segments, TaylorF2(); detector_noise = true)
@@ -596,21 +570,16 @@ end
         TaylorF2();
         detector_noise = true,
     )
-    @test noisy.cross_correlation_estimator == replay.cross_correlation_estimator
-    @test noisy.cross_correlation_estimator != again.cross_correlation_estimator
+    @test noisy.X == replay.X
+    @test noisy.X != again.X
     advanced = copy(before)
     foreach(_ -> rand(advanced, UInt64), 1:3)
     @test rng == advanced
 
     # Segments are borrowed views: changing the flat events changes the next projection.
     events.luminosity_distance .*= 2
-    @test project_background(
-        rng,
-        estimator,
-        segments,
-        TaylorF2(),
-    ).cross_correlation_estimator ≈
-        again.cross_correlation_estimator ./ 4 rtol = 1.0e-12
+    @test project_background(rng, estimator, segments, TaylorF2()).X ≈
+        again.X ./ 4 rtol = 1.0e-12
 end
 
 @testset "projection input validation" begin
@@ -627,8 +596,7 @@ end
     @test project(estimator, [_segment(), _segment()]).segment_counts == [0, 0]
     @test_throws DimensionMismatch project(estimator, segments[1:1])
     @test_throws DimensionMismatch project(estimator, [segments; segments])
-    @test project(estimator, StructArray.(segments)).cross_correlation_estimator ==
-        project(estimator, segments).cross_correlation_estimator
+    @test project(estimator, StructArray.(segments)).X == project(estimator, segments).X
     @test_throws ArgumentError project(estimator, segments; outside = :inf)
     # Sky fields are required; other missing fields use Julia's normal lookup errors.
     # Worker failures propagate through threaded exception handling.
@@ -654,8 +622,7 @@ end
         num_segments = 2,
         segment_duration = 4.0,
     )
-    @test project(vector_grid, segments).cross_correlation_estimator ≈
-        project(estimator, segments).cross_correlation_estimator rtol = 1.0e-12
+    @test project(vector_grid, segments).X ≈ project(estimator, segments).X rtol = 1.0e-12
     ragged = vcat(
         estimator,
         CrossCorrelationEstimator(
@@ -681,7 +648,7 @@ end
     rng = Xoshiro(195)
     quiet = project_background(rng, estimator, segments, TaylorF2())
     @test quiet.segment_counts == zeros(Int, num_segments)
-    @test iszero(quiet.cross_correlation_estimator)
+    @test iszero(quiet.X)
 
     trials = reduce(
         vcat,
@@ -692,11 +659,11 @@ end
                 segments,
                 TaylorF2();
                 detector_noise = true,
-            ).cross_correlation_estimator
+            ).X
             for _ in 1:1000
         ],
     )
-    expected = cross_correlation_standard_deviation(estimator)
+    expected = σ(estimator)
     @test all(abs.(mean(trials; dims = 1)) .< 0.12 .* expected)
     @test std(trials; dims = 1) ≈ expected rtol = 0.1 atol = 0
 end
@@ -712,14 +679,7 @@ end
     )
     segments = [_segment(), _segment()]
     # Quiet projection evaluates no PSD.
-    @test iszero(
-        project_background(
-            Xoshiro(7),
-            estimator,
-            segments,
-            TaylorF2(),
-        ).cross_correlation_estimator,
-    )
+    @test iszero(project_background(Xoshiro(7), estimator, segments, TaylorF2()).X)
     rng = Xoshiro(7)
     @test_throws DomainError project_background(
         rng,
@@ -737,7 +697,7 @@ end
         TaylorF2();
         detector_noise = true,
         outside = :zero,
-    ).cross_correlation_estimator
+    ).X
     covered = [
         all(curve -> isfinite(psd(f, curve; outside = :inf)), network.psds)
         for f in grid
@@ -776,7 +736,7 @@ end
     )
     a, b = project(whole), project(split)
     @test a.segment_counts == b.segment_counts == counts
-    @test b.cross_correlation_estimator ≈ a.cross_correlation_estimator rtol = 1.0e-12
+    @test b.X ≈ a.X rtol = 1.0e-12
     @test frequencies(b) == frequencies(a)
 
     # Unequal widths: every band keeps the shared events and gets its own mode count.
@@ -786,11 +746,9 @@ end
     )
     c = project(unequal)
     d = project(CrossCorrelationEstimator(network, 80.0:20.0:120.0; kwargs...))
-    @test size(c.cross_correlation_estimator) == (3, 6)
-    @test c.cross_correlation_estimator[:, 1:3] ≈
-        a.cross_correlation_estimator[:, 1:3] rtol = 1.0e-12
-    @test c.cross_correlation_estimator[:, 4:6] ≈
-        d.cross_correlation_estimator rtol = 1.0e-12
+    @test size(c.X) == (3, 6)
+    @test c.X[:, 1:3] ≈ a.X[:, 1:3] rtol = 1.0e-12
+    @test c.X[:, 4:6] ≈ d.X rtol = 1.0e-12
 
     # Quiet sub-networks equal separate projections of the same events.
     sub = Network([:H1, :V1])
@@ -800,8 +758,7 @@ end
     )
     selected = select_network(c, sub)
     separate = project(sub_estimator)
-    @test selected.cross_correlation_estimator ≈
-        separate.cross_correlation_estimator rtol = 1.0e-12
+    @test selected.X ≈ separate.X rtol = 1.0e-12
     @test selected.segment_counts == separate.segment_counts
     @test selected.bands == separate.bands
 
@@ -809,14 +766,13 @@ end
     # are projected with detector noise on or off.
     noisy = project(unequal; detector_noise = true)
     @test noisy.segment_counts == c.segment_counts
-    @test noisy.cross_correlation_estimator != c.cross_correlation_estimator
+    @test noisy.X != c.X
     noisy_selected = select_network(noisy, sub)
-    @test noisy_selected.cross_correlation_estimator ==
-        noisy.cross_correlation_estimator[[2], :]
-    @test noisy_selected.cross_correlation_estimator != selected.cross_correlation_estimator
+    @test noisy_selected.X == noisy.X[[2], :]
+    @test noisy_selected.X != selected.X
 end
 
-@testset "simulate_cbc_background_data matches the staged calls" begin
+@testset "simulate matches the staged calls" begin
     network = Network([:H1, :L1])
     T = 4.0
     estimator = CrossCorrelationEstimator(
@@ -844,45 +800,27 @@ end
             (; detector_noise = true, outside = :zero),
         )
         direct_rng, staged_rng = Xoshiro(21), Xoshiro(21)
-        direct = simulate_cbc_background_data(
-            direct_rng,
-            estimator,
-            pop,
-            TaylorF2();
-            options...,
-        )
+        direct = simulate(direct_rng, estimator, pop, TaylorF2(); options...)
         expected, events = staged(staged_rng, uniform; options...)
         @test direct isa CrossCorrelationMeasurement
         @test direct.segment_counts == expected.segment_counts
-        @test direct.cross_correlation_estimator == expected.cross_correlation_estimator
+        @test direct.X == expected.X
         @test direct_rng == staged_rng
         @test sum(direct.segment_counts) == length(events.arrival_time) > 0
         @test all(t -> -T / 2 <= t <= T / 2, events.arrival_time)
     end
-    quiet = simulate_cbc_background_data(Xoshiro(21), estimator, pop, TaylorF2())
-    noisy = simulate_cbc_background_data(
-        Xoshiro(21),
-        estimator,
-        pop,
-        TaylorF2();
-        detector_noise = true,
-    )
+    quiet = simulate(Xoshiro(21), estimator, pop, TaylorF2())
+    noisy = simulate(Xoshiro(21), estimator, pop, TaylorF2(); detector_noise = true)
     @test noisy.segment_counts == quiet.segment_counts
-    @test noisy.cross_correlation_estimator != quiet.cross_correlation_estimator
+    @test noisy.X != quiet.X
 
     # A supplied arrival law is used unchanged.
     early = merge(pop, Population(; arrival_time = Uniform(-T / 2, -T / 4)))
-    direct = simulate_cbc_background_data(Xoshiro(22), estimator, early, TaylorF2())
+    direct = simulate(Xoshiro(22), estimator, early, TaylorF2())
     expected, events = staged(Xoshiro(22), early)
-    @test direct.cross_correlation_estimator == expected.cross_correlation_estimator
+    @test direct.X == expected.X
     @test all(t -> -T / 2 <= t <= -T / 4, events.arrival_time)
-    @test direct.cross_correlation_estimator !=
-        simulate_cbc_background_data(
-            Xoshiro(22),
-            estimator,
-            pop,
-            TaylorF2(),
-        ).cross_correlation_estimator
+    @test direct.X != simulate(Xoshiro(22), estimator, pop, TaylorF2()).X
 
     # Counts follow the derived exposure and the population rate.
     long = CrossCorrelationEstimator(
@@ -891,34 +829,28 @@ end
         num_segments = 400,
         segment_duration = T,
     )
-    many = simulate_cbc_background_data(Xoshiro(23), long, pop, TaylorF2())
+    many = simulate(Xoshiro(23), long, pop, TaylorF2())
     @test many.segment_counts ==
         draw_num_events_per_segment(Xoshiro(23), long.observation_time, rate, T)
     @test mean(many.segment_counts) ≈ rate * T rtol = 0.1
 
     # A zero rate gives a full observation of empty segments.
     silent = _cbc_population(; R₀ = 0.0)
-    none = simulate_cbc_background_data(Xoshiro(24), estimator, silent, TaylorF2())
+    none = simulate(Xoshiro(24), estimator, silent, TaylorF2())
     @test none.segment_counts == zeros(Int, estimator.num_segments)
-    @test iszero(none.cross_correlation_estimator)
-    noise_only = simulate_cbc_background_data(
-        Xoshiro(24),
-        estimator,
-        silent,
-        TaylorF2();
-        detector_noise = true,
-    )
-    @test all(!iszero, noise_only.cross_correlation_estimator)
+    @test iszero(none.X)
+    noise_only = simulate(Xoshiro(24), estimator, silent, TaylorF2(); detector_noise = true)
+    @test all(!iszero, noise_only.X)
 
     # Options are forwarded to the projection.
-    @test_throws ArgumentError simulate_cbc_background_data(
+    @test_throws ArgumentError simulate(
         Xoshiro(1),
         estimator,
         pop,
         TaylorF2();
         outside = :inf,
     )
-    @test_throws FieldError simulate_cbc_background_data(
+    @test_throws FieldError simulate(
         Xoshiro(1),
         estimator,
         pop[(:source_frame_mass,)],
@@ -935,12 +867,7 @@ end
     )
     for propagation in ((; Ξ₀ = 1.2, Ξₙ = 2.0), (; xi_n = 2.0), (; xi_0 = 1.2))
         pop = _cbc_population(; propagation)
-        @test_throws ArgumentError simulate_cbc_background_data(
-            Xoshiro(1),
-            estimator,
-            pop,
-            TaylorF2(),
-        )
+        @test_throws ArgumentError simulate(Xoshiro(1), estimator, pop, TaylorF2())
     end
     redshifts = RedshiftDistribution(
         MadauDickinson();
@@ -961,12 +888,7 @@ end
     # A distance that is already there is rejected rather than overwritten.
     @test_throws ArgumentError with_luminosity_distance(events, redshifts)
     pop = merge(_cbc_population(), Population(; luminosity_distance = Uniform(1.0, 2.0)))
-    @test_throws ArgumentError simulate_cbc_background_data(
-        Xoshiro(1),
-        estimator,
-        pop,
-        TaylorF2(),
-    )
+    @test_throws ArgumentError simulate(Xoshiro(1), estimator, pop, TaylorF2())
 end
 
 # Seeded fixture: about 280 events over 150 segments of 4 s on three detectors, drawn in
@@ -1031,7 +953,7 @@ end
             detector_noise = true,
         )
         @test replay.segment_counts == counts
-        @test replay.cross_correlation_estimator == noisy.cross_correlation_estimator
+        @test replay.X == noisy.X
         # Another projection seed draws other noise on the same events.
         other = project_background(
             Xoshiro(32),
@@ -1041,7 +963,7 @@ end
             detector_noise = true,
         )
         @test other.segment_counts == counts
-        @test other.cross_correlation_estimator != noisy.cross_correlation_estimator
+        @test other.X != noisy.X
     end
 end
 
@@ -1079,11 +1001,11 @@ end
             TaylorF2();
             detector_noise = true,
         )
-        @test noisy.cross_correlation_estimator != quiet.cross_correlation_estimator
+        @test noisy.X != quiet.X
         for result in outputs
             @test result["segment_counts"] == counts
-            @test result["quiet"] ≈ quiet.cross_correlation_estimator rtol = 1.0e-12
-            @test result["noisy"] ≈ noisy.cross_correlation_estimator rtol = 1.0e-12
+            @test result["quiet"] ≈ quiet.X rtol = 1.0e-12
+            @test result["noisy"] ≈ noisy.X rtol = 1.0e-12
         end
         @test one["quiet"] ≈ four["quiet"] rtol = 1.0e-12
         @test one["noisy"] ≈ four["noisy"] rtol = 1.0e-12
@@ -1113,8 +1035,7 @@ end
     end
     for output in outputs
         @test output.segment_counts == counts
-        @test output.cross_correlation_estimator ≈
-            expected.cross_correlation_estimator rtol = 1.0e-12
+        @test output.X ≈ expected.X rtol = 1.0e-12
     end
 end
 
@@ -1147,22 +1068,13 @@ end
         CrossCorrelationEstimator(Network([:H1, :L1]), 80.0:20.0:120.0; long...),
     )
     quiet = rand(Xoshiro(1), simulation(fixed, FixedSpectrumInjection(spectrum)))
-    overlap = overlap_reduction_function(
-        network[:H1].detector,
-        network[:L1].detector,
-        frequencies(fixed),
-    )
-    @test vec(quiet.cross_correlation_estimator) ≈ overlap .* spectrum
+    overlap = orf(network[:H1].detector, network[:L1].detector, frequencies(fixed))
+    @test vec(quiet.X) ≈ overlap .* spectrum
     @test_throws DimensionMismatch simulation(fixed, FixedSpectrumInjection(spectrum[1:5]))
     noisy = simulation(fixed, FixedSpectrumInjection(spectrum); detector_noise = true)
     rng = Xoshiro(3)
-    trials = reduce(vcat, [rand(rng, noisy).cross_correlation_estimator for _ in 1:2000])
-    sigma = cross_correlation_standard_deviation(fixed)
+    trials = reduce(vcat, [rand(rng, noisy).X for _ in 1:2000])
+    sigma = σ(fixed)
     @test std(trials; dims = 1) ≈ sigma rtol = 0.1 atol = 0
-    @test sigma[:, 4:6] ≈
-        cross_correlation_standard_deviation(
-            Network([:H1, :L1]),
-            80.0:20.0:120.0;
-            observation_time = 5000.0,
-        )
+    @test sigma[:, 4:6] ≈ σ(Network([:H1, :L1]), 80.0:20.0:120.0; observation_time = 5000.0)
 end

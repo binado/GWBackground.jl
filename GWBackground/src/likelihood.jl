@@ -44,7 +44,7 @@ function likelihood(family::_CrossCorrelationFamily, m::CrossCorrelationMeasurem
         ))
     m.bands == family.bands ||
         throw(ArgumentError("measurement frequency bands must match the estimator's bands"))
-    return likelihood(family, m.cross_correlation_estimator)
+    return likelihood(family, m.X)
 end
 
 likelihood(family::_CrossCorrelationFamily, X::AbstractMatrix{<:Real}) = _build_likelihood(

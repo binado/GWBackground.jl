@@ -2,8 +2,8 @@
 
 """
 Spectral background model. A subtype implements
-`spectral_density(background, frequencies, Λ)`, the mean one-sided strain spectral
-density in Hz⁻¹ on `frequencies`.
+`spectral_density(background, f, Λ)`, the mean one-sided strain spectral
+density in Hz⁻¹ on `f`.
 """
 abstract type AbstractBackground end
 
@@ -43,17 +43,18 @@ _merger_rate(bg::AbstractBackground, Λ::NamedTuple) = map(
 )
 
 """
-    spectral_density(background, frequencies, Λ)
-    spectral_density(background, frequencies)
+    spectral_density(background, f, Λ)
+    spectral_density(background, f)
 
-Mean one-sided strain spectral density in Hz⁻¹ on `frequencies` at hyperparameters `Λ`.
+Mean one-sided strain spectral density in Hz⁻¹ on `f` at hyperparameters `Λ`.
 The two-argument form returns a reusable callable `Λ -> ...` (binding any grid-dependent
 preparation for built-in backgrounds).
 """
-spectral_density(
-    bg::AbstractBackground,
-    frequencies::AbstractVector{<:Real},
-) = Λ -> spectral_density(bg, frequencies, Λ)
+spectral_density(bg::AbstractBackground, f::AbstractVector{<:Real}) = Λ -> spectral_density(
+    bg,
+    f,
+    Λ,
+)
 
 struct _PreparedBackground{B <: AbstractBackground}
     background::B
@@ -62,9 +63,9 @@ end
 
 _prepare_background(
     bg::AbstractBackground,
-    frequencies::AbstractVector{<:Real};
+    f::AbstractVector{<:Real};
     need_gram = Val(false),
-) = _PreparedBackground(bg, Float64.(collect(frequencies)))
+) = _PreparedBackground(bg, Float64.(collect(f)))
 
 spectral_density(prepared::_PreparedBackground, Λ::NamedTuple) = spectral_density(
     prepared.background,
@@ -73,34 +74,34 @@ spectral_density(prepared::_PreparedBackground, Λ::NamedTuple) = spectral_densi
 )
 
 """
-    background_moments(background, frequencies, Λ)
-    background_moments(background, frequencies)
+    background_moments(background, f, Λ)
+    background_moments(background, f)
 
-Evaluate the physical moments of a background on `frequencies`. Catalogs supply all three
+Evaluate the physical moments of a background on `f`. Catalogs supply all three
 fields. A spectrum-only model supplies just the mean spectral density. The two-argument
 form returns a reusable callable `Λ -> ...`.
 """
 background_moments(
     bg::AbstractBackground,
-    frequencies::AbstractVector{<:Real},
+    f::AbstractVector{<:Real},
     Λ::NamedTuple,
-) = BackgroundMoments(spectral_density(bg, frequencies, Λ), nothing, nothing)
+) = BackgroundMoments(spectral_density(bg, f, Λ), nothing, nothing)
 background_moments(
     bg::AbstractBackground,
-    frequencies::AbstractVector{<:Real},
-) = Λ -> background_moments(bg, frequencies, Λ)
+    f::AbstractVector{<:Real},
+) = Λ -> background_moments(bg, f, Λ)
 
 """
-    intensity_second_moment(background, frequencies, Λ)
-    intensity_second_moment(background, frequencies)
+    intensity_second_moment(background, f, Λ)
+    intensity_second_moment(background, f)
 
-Intensity second moment on `frequencies`, per unit time. The two-argument form returns a
+Intensity second moment on `f`, per unit time. The two-argument form returns a
 reusable callable `Λ -> ...`.
 """
 intensity_second_moment(
     bg::AbstractBackground,
-    frequencies::AbstractVector{<:Real},
-) = Λ -> intensity_second_moment(bg, frequencies, Λ)
+    f::AbstractVector{<:Real},
+) = Λ -> intensity_second_moment(bg, f, Λ)
 
 """
     total_merger_rate(background, Λ)

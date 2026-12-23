@@ -1,10 +1,3 @@
-"""
-    supports_tidal_parameters(generator) -> Bool
-
-Whether `polarizations` accepts `lambda_1` and `lambda_2` for the generator.
-"""
-supports_tidal_parameters(generator::AbstractWaveformGenerator) = supports_tides(generator)
-
 function _waveform_masses(source::NamedTuple)
     if haskey(source, :detector_frame_mass_1)
         return source.detector_frame_mass_1, source.detector_frame_mass_2
