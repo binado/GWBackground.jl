@@ -22,16 +22,17 @@ end
 """
     gaussian_bin_scale(; effective_psd, frequencies, observation_time) -> Vector{Float64}
 
-``\\sigma_i = S_{\\mathrm{eff}, i} / \\sqrt{2 T \\Delta f}``. `observation_time` is in years.
+``\\sigma_i = S_{\\mathrm{eff}, i} / \\sqrt{2 T \\Delta f}``. `observation_time` is in
+seconds (or a quantity).
 """
 function gaussian_bin_scale(;
     effective_psd::AbstractVector{<:Real},
     frequencies::AbstractVector{<:Real},
-    observation_time::Real,
+    observation_time::_RealOrQuantity,
 )
-    observation_time > 0 || throw(ArgumentError("observation_time must be positive"))
+    duration = _seconds(observation_time)
+    duration > 0 || throw(ArgumentError("observation_time must be positive"))
     df = frequency_bin_width(frequencies)
-    duration = year_to_second(observation_time)
     # S_eff / sqrt(2 T Δf), with T in seconds.
     return effective_psd ./ sqrt(2.0 * duration * df)
 end
@@ -40,17 +41,18 @@ end
     cross_correlation_standard_deviation(psd_a, psd_b, frequencies; observation_time) -> Vector{Float64}
 
 Detector-only cross-correlation noise standard deviation
-``\\sigma_{ab,i} = \\sqrt{S_a S_b} / ((2/5) \\sqrt{2 T \\Delta f})``. `observation_time` is in years.
+``\\sigma_{ab,i} = \\sqrt{S_a S_b} / ((2/5) \\sqrt{2 T \\Delta f})``. `observation_time` is in
+seconds (or a quantity).
 """
 function cross_correlation_standard_deviation(
     psd_a::AbstractVector{<:Real},
     psd_b::AbstractVector{<:Real},
     frequencies::AbstractVector{<:Real};
-    observation_time::Real,
+    observation_time::_RealOrQuantity,
 )
-    observation_time > 0 || throw(ArgumentError("observation_time must be positive"))
+    duration = _seconds(observation_time)
+    duration > 0 || throw(ArgumentError("observation_time must be positive"))
     df = frequency_bin_width(frequencies)
-    duration = year_to_second(observation_time)
     scale = (2 / 5) * sqrt(2 * duration * df)
     return @. sqrt(psd_a * psd_b) / scale
 end
@@ -59,14 +61,16 @@ end
     cross_correlation_standard_deviation(network, frequencies; observation_time) -> Matrix{Float64}
 
 Detector-only per-pair cross-correlation noise standard deviations with shape
-`(npair, nfreq)` in [`detector_pairs`](@ref) order. `observation_time` is in years.
+`(npair, nfreq)` in [`detector_pairs`](@ref) order. `observation_time` is in
+seconds (or a quantity).
 """
 function cross_correlation_standard_deviation(
     network::Network,
     frequencies::AbstractVector{<:Real};
-    observation_time::Real,
+    observation_time::_RealOrQuantity,
 )
-    observation_time > 0 || throw(ArgumentError("observation_time must be positive"))
+    duration = _seconds(observation_time)
+    duration > 0 || throw(ArgumentError("observation_time must be positive"))
     pair_list = detector_pairs(network)
     isempty(pair_list) &&
         throw(ArgumentError(
@@ -81,7 +85,7 @@ function cross_correlation_standard_deviation(
             psd.(f, detector_1.psd; outside = :inf),
             psd.(f, detector_2.psd; outside = :inf),
             f;
-            observation_time,
+            observation_time = duration,
         )
     end
     return sigma
@@ -142,12 +146,13 @@ end
 """
     network_cross_power_std(effective_psd, frequencies; observation_time) -> Vector{Float64}
 
-``\\sigma_i = S_{\\mathrm{eff}} / \\sqrt{2 T \\Delta f}``. `observation_time` is in years.
+``\\sigma_i = S_{\\mathrm{eff}} / \\sqrt{2 T \\Delta f}``. `observation_time` is in
+seconds (or a quantity).
 """
 function network_cross_power_std(
     effective_psd::AbstractVector{<:Real},
     frequencies::AbstractVector{<:Real};
-    observation_time::Real,
+    observation_time::_RealOrQuantity,
 )
     return gaussian_bin_scale(;
         effective_psd = effective_psd,

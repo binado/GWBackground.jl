@@ -29,8 +29,11 @@ end
 _cosmology_map(C::Type{<:AbstractCosmology}) = Base.Fix1(cosmology, C)
 _cosmology_map(f) = f
 
-# The assertion rejects a callable that does not return a cosmology.
-_cosmology(bg::AbstractBackground, Λ::NamedTuple) = bg.cosmology(Λ)::AbstractCosmology
+# The assertion rejects a callable that does not return a cosmology. `ustrip` drops the units of
+# a quantity-valued `H₀`, so the kernels only see plain numbers.
+_cosmology(bg::AbstractBackground, Λ::NamedTuple) = ustrip(
+    bg.cosmology(Λ)::AbstractCosmology,
+)
 
 # `merger_rate(z, Λ)` on every redshift node of a background. The rate is a scalar per node;
 # the assertion rejects a vector-valued callable here rather than as a broadcasting error later.

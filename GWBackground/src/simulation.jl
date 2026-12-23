@@ -473,8 +473,8 @@ end
 
 Independent Poisson event counts, one per segment in segment order, drawn from `rng`.
 
-`observation_time` is in Julian years, `observer_rate_hz` is the observer-frame merger rate
-in Hz and `segment_duration` is in seconds. The exposure `year_to_second(observation_time)`
+`observation_time` and `segment_duration` are plain numbers in seconds or DynamicQuantities
+quantities, and `observer_rate_hz` is the observer-frame merger rate in Hz. The exposure
 must divide into a whole, positive number of segments: the ratio to `segment_duration` is
 compared to its nearest integer with absolute tolerance `8eps(Float64(ratio))` and zero
 relative tolerance. Each count has mean `observer_rate_hz * segment_duration`; a zero rate
@@ -485,15 +485,17 @@ rate, or a fractional or zero number of segments.
 """
 function draw_num_events_per_segment(
     rng::AbstractRNG,
-    observation_time::Real,
+    observation_time::_RealOrQuantity,
     observer_rate_hz::Real,
-    segment_duration::Real,
+    segment_duration::_RealOrQuantity,
 )::Vector{Int}
-    isfinite(observation_time) && observation_time > 0 ||
+    exposure = _seconds(observation_time)
+    duration = _seconds(segment_duration)
+    isfinite(exposure) && exposure > 0 ||
         throw(ArgumentError(
             "observation_time must be positive and finite, got $observation_time",
         ))
-    isfinite(segment_duration) && segment_duration > 0 ||
+    isfinite(duration) && duration > 0 ||
         throw(ArgumentError(
             "segment_duration must be positive and finite, got $segment_duration",
         ))
@@ -501,7 +503,7 @@ function draw_num_events_per_segment(
         throw(ArgumentError(
             "observer_rate_hz must be nonnegative and finite, got $observer_rate_hz",
         ))
-    ratio = year_to_second(observation_time) / segment_duration
+    ratio = exposure / duration
     isfinite(ratio) ||
         throw(ArgumentError(
             "observation_time / segment_duration must be finite, got $ratio",
@@ -510,11 +512,11 @@ function draw_num_events_per_segment(
     isapprox(ratio, num_segments; atol = 8eps(Float64(ratio)), rtol = 0) ||
         throw(ArgumentError(
             "observation_time must be a whole number of segments; got $ratio segments of " *
-                "$segment_duration s",
+                "$duration s",
         ))
     num_segments >= 1 ||
         throw(ArgumentError("observation_time must contain at least one segment"))
-    return rand(rng, Poisson(observer_rate_hz * segment_duration), Int(num_segments))
+    return rand(rng, Poisson(observer_rate_hz * duration), Int(num_segments))
 end
 
 """

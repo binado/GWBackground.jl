@@ -45,7 +45,6 @@ using GWDistributions:
     RedshiftDistribution,
     UniformCosine,
     extrinsic,
-    second_to_year,
     year_to_second
 using Distributions: MvNormal, cov, logpdf, mean, var
 using LinearAlgebra: Diagonal, I, Symmetric, diag, eigen, logdet
@@ -167,7 +166,7 @@ function _likelihood_population()
     return merge(intrinsic, extrinsic(redshifts))
 end
 
-@testset "CrossCorrelationEstimator timing, derived years, and equal-exposure segmentations" begin
+@testset "CrossCorrelationEstimator timing, derived exposure, and equal-exposure segmentations" begin
     frequencies = [30.0, 60.0]
 
     # Invalid timing and networks raise ArgumentError; both timing keywords are required.
@@ -203,7 +202,7 @@ end
         segment_duration = 4.0,
     )
 
-    # The sole derived time field is the total exposure in Julian years.
+    # The sole derived time field is the total exposure in seconds.
     estimator = CrossCorrelationEstimator(
         _DETECTORS,
         frequencies;
@@ -212,9 +211,9 @@ end
     )
     @test estimator.num_segments === 250
     @test estimator.segment_duration === 4.0
-    @test estimator.observation_time ≈ second_to_year(1000.0) rtol = 1.0e-15
+    @test estimator.observation_time === 1000.0
     @test _likelihood_estimator(_DETECTORS, frequencies, 0.4).observation_time ≈
-        0.4 rtol = 1.0e-15
+        year_to_second(0.4) rtol = 1.0e-15
     @test cross_correlation_standard_deviation(estimator) ==
         cross_correlation_standard_deviation(
             _DETECTORS,
@@ -615,7 +614,7 @@ end
     sigma = cross_correlation_standard_deviation(
         _DETECTORS,
         oob_freqs;
-        observation_time = 1.0,
+        observation_time = year_to_second(1.0),
     )
     in_band = isfinite.(sigma)
     @test any(in_band) && !all(in_band)

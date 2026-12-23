@@ -17,6 +17,15 @@ using SpheriCart: SphericalHarmonics
 using StaticArrays: SVector
 using Bessels: sphericalbesselj
 using Distributions
+using DynamicQuantities:
+    @u_str,
+    @us_str,
+    AbstractQuantity,
+    AbstractRealQuantity,
+    Constants,
+    uconvert,
+    uexpand,
+    ustrip
 import Distributions: loglikelihood
 using FastGaussQuadrature: gausslegendre
 using LinearAlgebra
@@ -36,6 +45,7 @@ import GWDistributions: total_merger_rate
 using Hubble
 
 include("redshift.jl")
+include("units.jl")
 include("constants.jl")
 include("frequency.jl")
 include("waveform.jl")

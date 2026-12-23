@@ -31,7 +31,6 @@ using GWDistributions:
     RedshiftDistribution,
     UniformCosine,
     extrinsic,
-    second_to_year,
     year_to_second
 using Hubble: FlatLCDM, luminosity_distance
 using JLD2: JLD2
@@ -219,7 +218,7 @@ end
         cross_correlation_standard_deviation(
             network,
             frequencies;
-            observation_time = second_to_year(5000.0),
+            observation_time = 5000.0,
         )
 end
 
@@ -340,14 +339,14 @@ end
 
 @testset "Poisson counts per segment" begin
     T = 4.0
-    observation_time = second_to_year(5 * T)
+    observation_time = 5 * T
     counts = draw_num_events_per_segment(Xoshiro(1), observation_time, 0.5, T)
     @test counts isa Vector{Int}
     @test counts == rand(Xoshiro(1), Poisson(0.5 * T), 5)
     @test draw_num_events_per_segment(Xoshiro(1), observation_time, 0.5, T) == counts
     @test draw_num_events_per_segment(Xoshiro(2), observation_time, 0.5, T) != counts
 
-    many = draw_num_events_per_segment(Xoshiro(3), second_to_year(20_000 * T), 0.75, T)
+    many = draw_num_events_per_segment(Xoshiro(3), 20_000 * T, 0.75, T)
     @test length(many) == 20_000
     @test mean(many) ≈ 0.75 * T rtol = 0.02
     @test std(many) ≈ sqrt(0.75 * T) rtol = 0.02
@@ -356,13 +355,7 @@ end
     @test draw_num_events_per_segment(Xoshiro(1), observation_time, 0.0, T) == zeros(Int, 5)
     @test draw_num_events_per_segment(Xoshiro(1), observation_time, 0, T) == zeros(Int, 5)
 
-    # Year conversions round off; the segment count is still exact.
-    year_scale = draw_num_events_per_segment(
-        Xoshiro(1),
-        second_to_year(15_409 * 2048),
-        1.0e-3,
-        2048,
-    )
+    year_scale = draw_num_events_per_segment(Xoshiro(1), 15_409 * 2048, 1.0e-3, 2048)
     @test length(year_scale) == 15_409
     estimator = CrossCorrelationEstimator(
         Network([:H1, :L1]),
@@ -378,19 +371,14 @@ end
     )) ==
         777
     # One Julian year is not a whole number of 2048 s segments.
-    @test_throws ArgumentError draw_num_events_per_segment(Xoshiro(1), 1.0, 1.0e-3, 2048)
     @test_throws ArgumentError draw_num_events_per_segment(
         Xoshiro(1),
-        second_to_year(10.5 * T),
-        0.5,
-        T,
+        year_to_second(1.0),
+        1.0e-3,
+        2048,
     )
-    @test_throws ArgumentError draw_num_events_per_segment(
-        Xoshiro(1),
-        second_to_year(T / 2),
-        0.5,
-        T,
-    )
+    @test_throws ArgumentError draw_num_events_per_segment(Xoshiro(1), 10.5 * T, 0.5, T)
+    @test_throws ArgumentError draw_num_events_per_segment(Xoshiro(1), T / 2, 0.5, T)
 
     for bad in (0.0, -1.0, Inf, NaN)
         @test_throws ArgumentError draw_num_events_per_segment(Xoshiro(1), bad, 0.5, T)
@@ -765,7 +753,7 @@ end
     pop = _cbc_population()
     counts = draw_num_events_per_segment(
         Xoshiro(5),
-        second_to_year(16.0),
+        16.0,
         total_merger_rate(pop[:redshift]),
         4.0,
     )
@@ -1175,6 +1163,6 @@ end
         cross_correlation_standard_deviation(
             Network([:H1, :L1]),
             80.0:20.0:120.0;
-            observation_time = second_to_year(5000.0),
+            observation_time = 5000.0,
         )
 end
