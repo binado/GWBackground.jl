@@ -2,6 +2,7 @@ using Test
 using GWBackground
 
 @test Base.get_extension(GWBackground, :GWBackgroundTuringExt) === nothing
+include("test_units.jl")
 include("test_detector.jl")
 include("test_spectral_density.jl")
 include("test_snr.jl")

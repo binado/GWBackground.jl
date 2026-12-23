@@ -7,7 +7,8 @@ CurrentModule = GWBackground
 ## Physical units and normalization
 
 - `frequencies` are in Hz. Each frequency band is uniformly spaced; [`frequencies`](@ref)`(x)` returns the flat `Vector{Float64}` of bin centers in band order for an estimator or a measurement.
-- A [`CrossCorrelationEstimator`](@ref) fixes the [`Network`](@ref), one or more uniform frequency bands (stored in `bands`) and the segmentation: `num_segments` segments of `segment_duration` seconds. Its derived field `observation_time` is the total exposure `num_segments * segment_duration` in Julian years; there is no independent time override.
+- A [`CrossCorrelationEstimator`](@ref) fixes the [`Network`](@ref), one or more uniform frequency bands (stored in `bands`) and the segmentation: `num_segments` segments of `segment_duration` seconds. Its derived field `observation_time` is the total exposure `num_segments * segment_duration` in seconds; there is no independent time override.
+- Observation times, segment durations and Hubble constants may be plain numbers in seconds and km/s/Mpc, or [DynamicQuantities](https://github.com/JuliaPhysics/DynamicQuantities.jl) quantities such as `1u"yr"`. Quantities are converted where they enter and wrong dimensions throw a `DimensionError`; results are always plain numbers. For quantities in `Λ`, only `H₀` is converted.
 - `total_merger_rate(bg, Λ)` returns the observer-frame merger rate in Hz ($\mathrm{s}^{-1}$).
 
 A [`CrossCorrelationMeasurement`](@ref) stores the segment-averaged pair statistic $X_{ab}(f)$ in Hz$^{-1}$. Where the overlap reduction function is nonzero, it relates to the draft's overlap-normalized estimator by
@@ -53,7 +54,7 @@ A draw from a simulation and a draw from a family are different objects:
 
 [`likelihood`](@ref)`(family, measurement)` checks that the measurement carries exactly the estimator's pair labels and bands and binds its matrix; `likelihood(family, X)` binds a `(P, F)` matrix directly. Segment counts are metadata and do not enter the likelihood. The matrix form cannot check detector identities or bands, so external matrices must already follow the estimator's [`detector_pairs`](@ref) order and band layout; prefer a labeled measurement.
 
-For analyses specified by a total observing time only, use one effective segment, for example `num_segments = 1, segment_duration = year_to_second(1.0)` (`year_to_second` from GWDistributions) for one Julian year.
+For analyses specified by a total observing time only, use one effective segment, for example `num_segments = 1, segment_duration = 1u"yr"` (`u"..."` from DynamicQuantities) for one Julian year.
 
 ## Single and multiband analyses
 
@@ -95,12 +96,12 @@ et_data = select_network(m, et)        # the ET rows of the same draw
 
 ```julia
 using Distributions: Uniform
-using GWDistributions: Population, second_to_year, total_merger_rate
+using GWDistributions: Population, total_merger_rate
 
 T = 2048.0                                     # seconds
 estimator = CrossCorrelationEstimator(network, 2.0:1.0:200.0;
     num_segments = 15_409, segment_duration = T)
-estimator.observation_time == second_to_year(15_409 * 2048)  # about one year
+estimator.observation_time == 15_409 * 2048  # seconds, about one year
 
 rate = total_merger_rate(pop[:redshift])       # observer-frame Hz
 counts = draw_num_events_per_segment(rng, estimator.observation_time, rate, T)
@@ -113,7 +114,7 @@ measurement = project_background(rng, estimator, segments, generator;
 ```
 
 - The 2–200 Hz grid extends below the noise tables for C1 and C2. With `outside = :zero`, those detectors contribute signal but no noise in uncovered bins. The default `outside = :error` rejects uncovered frequencies.
-- The observation time must be a whole number of segments: one Julian year (`year_to_second(1.0)`) is not a multiple of 2048 s, so use `second_to_year(15_409 * 2048)` or set `num_segments` directly.
+- The observation time must be a whole number of segments: one Julian year (`1u"yr"`) is not a multiple of 2048 s, so use `15_409 * 2048` or set `num_segments` directly.
 - Counts are drawn once over the whole exposure and exactly `sum(counts)` events are sampled, so no pool size is guessed. A population with its own `arrival_time` law (seconds from the segment center) is used unchanged; otherwise the direct call adds the uniform law above.
 - Cache `counts`, the flat `events` and `T` together (for example with JLD2). `split_events_into_segments(events, counts)` rebuilds the per-segment views without copying, and [`project_background`](@ref) derives the counts from their lengths.
 - Projection replays exactly from the same RNG state at its entry: keep a copy (`copy(rng)`) or a seed to redraw the same detector noise with other settings. Quiet projection draws no random numbers. Results do not depend on the thread count beyond summation roundoff, and peak projection memory is bounded by the thread count rather than the number of segments.
@@ -269,7 +270,7 @@ The table below maps removed transitional APIs to the current API. External call
 | `observation_vector(obs, X)` | [`cross_correlation_vector`](@ref)`(family, X)` | Extracts counted `(P, F)` entries in pair-major order. |
 | `mean_cross_power(obs, m)` | [`expected_cross_correlation`](@ref)`(family, Λ)` | Returns the `(P, F)` matrix; `cross_correlation_vector` extracts counted entries. |
 | `covariance(obs, m)` / `distribution(obs, m)` | [`covariance`](@ref)`(family, Λ)` / `family(Λ)` | Parameterized directly by `Λ` rather than `BackgroundMoments`; `family(Λ)` is the Gaussian law of the counted vector. |
-| `CrossCorrelationModel(bg, net, freqs; observation_time, ...)` | [`distribution`](@ref)`(`[`CrossCorrelationEstimator`](@ref)`(net, freqs; num_segments, segment_duration), bg; ...)` | Exposure comes from the estimator's segmentation. For a total-time-only analysis use one effective segment of `year_to_second(observation_time)` seconds. |
+| `CrossCorrelationModel(bg, net, freqs; observation_time, ...)` | [`distribution`](@ref)`(`[`CrossCorrelationEstimator`](@ref)`(net, freqs; num_segments, segment_duration), bg; ...)` | Exposure comes from the estimator's segmentation. For a total-time-only analysis use one effective segment of that duration. |
 | `distribution(correlation, Λ)` | `family(Λ)` | Call the family returned by `distribution(estimator, bg; ...)`. |
 | `simulate_cross_correlation(rng, ...; simulate_detector_noise)` | [`simulate_cbc_background_data`](@ref)`(rng, estimator, pop, generator; detector_noise)` | Strain spectra become `rand(rng, `[`simulation`](@ref)`(estimator, `[`FixedSpectrumInjection`](@ref)`(Sₕ)))`. |
 | `draw_event_pool(sampler, intrinsic, redshifts, n)` | `rand(rng, pop, n)` or `QuasiMonteCarlo.sample(n, pop, alg)`, with `pop = merge(intrinsic, extrinsic(redshifts))`, then [`with_luminosity_distance`](@ref)`(events, redshifts)` | The draws themselves carry no `luminosity_distance`. Observer rate: `total_merger_rate(pop[:redshift])`. Simulations no longer take a pool; regenerate cached pools and draws. |

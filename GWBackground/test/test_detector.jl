@@ -84,7 +84,7 @@ end
     scale = gaussian_bin_scale(;
         effective_psd = eff,
         frequencies = f,
-        observation_time = 1.0,
+        observation_time = year_to_second(1.0),
     )
     @test length(scale) == length(f)
     @test all(isfinite, scale) && all(scale .> 0)
@@ -205,18 +205,26 @@ end
         GWBackground.psd.(f, h1.psd; outside = :inf),
         GWBackground.psd.(f, l1.psd; outside = :inf),
         f;
-        observation_time = 1.0,
+        observation_time = year_to_second(1.0),
     )
-    σ_network = network_cross_power_std(effective_psd(pair, f), f; observation_time = 1.0)
+    σ_network = network_cross_power_std(
+        effective_psd(pair, f),
+        f;
+        observation_time = year_to_second(1.0),
+    )
     @test σ_network ≈ σ_pair ./ abs.(γ) rtol = 1.0e-10
     @test σ_network ≈
         gaussian_bin_scale(;
             effective_psd = effective_psd(pair, f),
             frequencies = f,
-            observation_time = 1.0,
+            observation_time = year_to_second(1.0),
         )
 
-    sigma_matrix = cross_correlation_standard_deviation(network, f; observation_time = 1.0)
+    sigma_matrix = cross_correlation_standard_deviation(
+        network,
+        f;
+        observation_time = year_to_second(1.0),
+    )
     @test size(sigma_matrix) == (3, length(f))
     for (idx, (first, second)) in enumerate(detector_pairs(network))
         @test sigma_matrix[idx, :] ≈
@@ -224,13 +232,13 @@ end
                 GWBackground.psd.(f, network[first].psd; outside = :inf),
                 GWBackground.psd.(f, network[second].psd; outside = :inf),
                 f;
-                observation_time = 1.0,
+                observation_time = year_to_second(1.0),
             )
     end
     @test_throws ArgumentError cross_correlation_standard_deviation(
         Network([:H1]),
         f;
-        observation_time = 1.0,
+        observation_time = year_to_second(1.0),
     )
 
     spectrum = [1.0e-48, 4.0e-49, 1.0e-49]

@@ -1,26 +1,33 @@
-# LALConstants.h literals (LAL >= 7). Tabulated, not derived, so inspiral amplitudes
-# can match LAL. Hubble.jl uses the same parsec convention.
+# Plain SI values. The solar mass is the LAL literal (LALConstants.h, LAL >= 7) so inspiral
+# amplitudes match LAL and the waveform generators; DynamicQuantities rounds it at 3.5e-10.
+# The other constants agree with LAL to the last digit.
 
 """Speed of light in m/s."""
-const SPEED_OF_LIGHT = 299792458.0
+const SPEED_OF_LIGHT = ustrip(u"m/s", Constants.c)
 
-"""Newtonian constant in m³ kg⁻¹ s⁻² (LAL)."""
-const GRAVITATIONAL_CONSTANT = 6.6743e-11
+"""Newtonian constant in m³ kg⁻¹ s⁻²."""
+const GRAVITATIONAL_CONSTANT = ustrip(u"m^3/kg/s^2", Constants.G)
 
 """Solar mass in kg (LAL `MSUN_SI`)."""
 const SOLAR_MASS = 1.988409870698050731911960804878414216e30
 
 """`G M_sun / c^3` in seconds (LAL `MTSUN_SI`)."""
-const SOLAR_MASS_IN_SECONDS = 4.925490947641266978197229498498379006e-6
+const SOLAR_MASS_IN_SECONDS = ustrip(u"s", Constants.G * SOLAR_MASS * u"kg" / Constants.c^3)
 
-"""Parsec in meters (LAL `PC_SI`)."""
-const PARSEC = 3.085677581491367278913937957796471611e16
+"""Parsec in meters."""
+const PARSEC = ustrip(u"m", Constants.pc)
 
-"""Megaparsec in meters (`1e6 * PARSEC`)."""
-const MEGAPARSEC = 1.0e6 * PARSEC
+"""Megaparsec in meters."""
+const MEGAPARSEC = ustrip(u"m", Constants.Mpc)
 
-# H₀ in km/s/Mpc to inverse seconds, preserving numeric types for AD.
-_hubble_constant_si(H₀::Real) = H₀ * 1000 / MEGAPARSEC
+# One km/s/Mpc in s⁻¹.
+const _HUBBLE_UNIT_IN_HZ = ustrip(u"s^-1", u"km/s/Constants.Mpc")
+
+# One merger Gpc⁻³ yr⁻¹ in Mpc⁻³ s⁻¹: rates are per Gpc³ and distances are in Mpc.
+const _RATE_UNIT_IN_MPC3_HZ = ustrip(
+    u"Constants.Mpc^-3 * s^-1",
+    u"Constants.Gpc^-3 * yr^-1",
+)
 
 """ISCO frequency coefficient `1 / (π 6^{3/2})`. `f_isco = ISCO_ALPHA / (M_det * MTSUN)`."""
 const ISCO_ALPHA = 1 / (π * 6^1.5)

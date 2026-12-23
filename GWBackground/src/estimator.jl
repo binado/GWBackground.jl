@@ -74,7 +74,8 @@ _flatten_bands(bands::Tuple) = Float64[f for band in bands for f in band]
 
 Shared observing setup for the per-pair cross-correlation statistic: a detector
 [`Network`](@ref) with at least two detectors, one or more uniform frequency bands in Hz,
-and a segmentation of `num_segments` segments of `segment_duration` seconds each.
+and a segmentation of `num_segments` segments of `segment_duration` each, a plain
+number of seconds or a DynamicQuantities quantity such as `2048u"s"`.
 
 `frequencies` is a uniform ascending vector or range of at least two bin centers and
 becomes the single band. Estimators over the same network and segmentation compose with
@@ -83,7 +84,7 @@ becomes the single band. Estimators over the same network and segmentation compo
 
 The estimator borrows `network` and does no PSD or waveform work at construction. Its
 derived field `observation_time` is the total exposure `num_segments * segment_duration`
-in Julian years; there is no independent time override. Rows of every pair-indexed
+in seconds; there is no independent time override. Rows of every pair-indexed
 quantity follow [`detector_pairs`](@ref)`(network)`.
 """
 struct CrossCorrelationEstimator{B <: Tuple}
@@ -96,12 +97,12 @@ struct CrossCorrelationEstimator{B <: Tuple}
         network::Network,
         bands::Tuple;
         num_segments::Integer,
-        segment_duration::Real,
+        segment_duration::_RealOrQuantity,
     )
         length(network.names) >= 2 ||
             throw(ArgumentError("at least two detectors required"))
         num_segments > 0 || throw(ArgumentError("num_segments must be positive"))
-        seconds = Float64(segment_duration)
+        seconds = Float64(_seconds(segment_duration))
         isfinite(seconds) && seconds > 0 || throw(ArgumentError("invalid segment duration"))
         checked = _normalize_bands(bands)
         return new{typeof(checked)}(
@@ -109,7 +110,7 @@ struct CrossCorrelationEstimator{B <: Tuple}
             checked,
             num_segments,
             seconds,
-            second_to_year(num_segments * seconds),
+            num_segments * seconds,
         )
     end
 end
@@ -118,7 +119,7 @@ function CrossCorrelationEstimator(
     network::Network,
     frequencies::AbstractVector{<:Real};
     num_segments::Integer,
-    segment_duration::Real,
+    segment_duration::_RealOrQuantity,
 )
     return CrossCorrelationEstimator(
         network,
@@ -188,7 +189,7 @@ frequencies(e::CrossCorrelationEstimator) = _flatten_bands(e.bands)
 
 Detector-only per-pair noise standard deviations over the estimator's bands, with shape
 `(npair, nfreq)` in [`detector_pairs`](@ref) order, at the estimator's derived
-`observation_time` in Julian years.
+`observation_time`.
 """
 function cross_correlation_standard_deviation(e::CrossCorrelationEstimator)
     return reduce(

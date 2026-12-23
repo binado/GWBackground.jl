@@ -1,6 +1,6 @@
 using Test
 using GWBackground
-using GWDistributions: JULIAN_YEAR_SEC, second_to_year
+using GWDistributions: JULIAN_YEAR_SEC
 
 @testset "LAL constants" begin
     @test SPEED_OF_LIGHT == 299792458.0
@@ -49,14 +49,13 @@ end
     @test S ≈ @. Ω * 3 * h0^2 / (4 * π^2 * f^3)
 
     @test characteristic_strain(S, f).^2 ≈ @. 2 * f * S
-    T_sec = 3600.0
-    T_yr = second_to_year(T_sec)
+    T = 3600.0
     noise = [1.0e-48, 1.0e-48, 2.0e-48]
-    hn = characteristic_noise(noise, f, T_yr)
-    @test hn ≈ @. sqrt(2 * f * noise) / (2 * T_sec * f)^0.25
+    hn = characteristic_noise(noise, f, T)
+    @test hn ≈ @. sqrt(2 * f * noise) / (2 * T * f)^0.25
 
     Δf = 20.0
-    per_bin = per_bin_snr_squared(S, noise, T_yr, Δf)
-    @test sum(per_bin) ≈ spectral_snr_squared(S, noise, T_yr, Δf)
-    @test per_bin_snr_squared(S, noise, T_yr, bin_widths(f)) ≈ per_bin
+    per_bin = per_bin_snr_squared(S, noise, T, Δf)
+    @test sum(per_bin) ≈ spectral_snr_squared(S, noise, T, Δf)
+    @test per_bin_snr_squared(S, noise, T, bin_widths(f)) ≈ per_bin
 end

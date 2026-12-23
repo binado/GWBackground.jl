@@ -2,18 +2,16 @@
 # the mass moment of a uniform ordered component-mass density is elementary, and
 # the redshift integral is Gauss–Legendre in redshift.
 
-const _GIGAPARSEC = 1000 * MEGAPARSEC
-
-const _ASTROPHYSICAL_STRAIN_COEFFICIENT = 2 *
-    (GRAVITATIONAL_CONSTANT * SOLAR_MASS)^(5 / 3) /
-    (
-        3 *
-            π^(1 / 3) *
-            SPEED_OF_LIGHT^2 *
-            _GIGAPARSEC^3 *
-            JULIAN_YEAR_SEC *
-            _hubble_constant_si(1.0)
-    )
+# `S_h(f) H₀ f^(7/3)` per unit mass moment and redshift integral, for rates in Gpc⁻³ yr⁻¹,
+# masses in M_sun and `H₀` in km/s/Mpc. The unit conversion checks its dimensions.
+const _ASTROPHYSICAL_STRAIN_COEFFICIENT = ustrip(
+    u"s^(-4//3)",
+    2 *
+        (Constants.G * SOLAR_MASS * u"kg")^(5 // 3) /
+        (3 * π^(1 / 3) * Constants.c^2) *
+        u"Constants.Gpc^-3 * yr^-1" /
+        u"km/s/Constants.Mpc",
+)
 
 """`ϕ(M, x) = M^(11/3)/44 − (3/10) x² M^(5/3) + (1/2) x³ M^(2/3)`."""
 function _uniform_phi(total_mass::Real, component_mass::Real)

@@ -203,15 +203,12 @@ function phinney_kernel(
     cosmology::AbstractCosmology,
     reference_distance::Real,
 )
-    prefactor = 1.0e-9 /
-        JULIAN_YEAR_SEC *
-        4π *
-        hubble_distance(cosmology) *
-        reference_distance^2
+    cosmo = ustrip(cosmology)
+    prefactor = _RATE_UNIT_IN_MPC3_HZ * 4π * hubble_distance(cosmo) * reference_distance^2
     return [
         prefactor *
             merger_rate[i] /
-            ((1 + redshift[i])^3 * E(cosmology, redshift[i]) * distance_ratio[i]^2)
+            ((1 + redshift[i])^3 * E(cosmo, redshift[i]) * distance_ratio[i]^2)
         for i in eachindex(redshift)
     ]
 end
@@ -552,10 +549,10 @@ function _total_merger_rate(
     differential_comoving_volume::AbstractVector{<:Real},
     rate::AbstractVector{<:Real},
 )
-    differential = @. 1.0e-9 *
+    differential = @. _RATE_UNIT_IN_MPC3_HZ *
         rate *
         differential_comoving_volume /
-        ((1 + bg.redshift) * JULIAN_YEAR_SEC)
+        (1 + bg.redshift)
     return sum(bg.redshift_weights .* differential)
 end
 
