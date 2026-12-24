@@ -1,29 +1,18 @@
-# Physical moments shared by spectral models and observations.
-
-"""
-Spectral background model. A subtype implements
-`spectral_density(background, f, Λ)`, the mean one-sided strain spectral
-density in Hz⁻¹ on `f`.
-"""
-abstract type AbstractBackground end
+# Prediction problems, the moments they return, and the generic solver interface.
 
 """
     BackgroundMoments(spectral_density, intensity_second_moment, total_merger_rate)
 
-Mean strain spectrum, raw intensity second moment per unit time and observer-frame
-merger rate in Hz. Unavailable or unrequested quantities are `nothing`.
+Mean strain spectrum in Hz⁻¹, raw intensity second moment per unit time and observer-frame
+merger rate in Hz. This is the solution of a [`CBCBackgroundMomentsProblem`](@ref).
 """
-struct BackgroundMoments{
-    S <: AbstractVector,
-    M <: Union{Nothing, AbstractMatrix},
-    R <: Union{Nothing, Real},
-}
+struct BackgroundMoments{S <: AbstractVector, M <: AbstractMatrix, R <: Real}
     spectral_density::S
     intensity_second_moment::M
     total_merger_rate::R
 end
 
-# A model's `cosmology` maps `Λ` to an `AbstractCosmology`. A cosmology type is shorthand for
+# A problem's `cosmology` maps `Λ` to an `AbstractCosmology`. A cosmology type is shorthand for
 # building that type from `Λ`; `Fix1` keeps the type in the callable's type parameters, so
 # the call stays type-stable (a bare `FlatLCDM` field would be a `UnionAll`).
 _cosmology_map(C::Type{<:AbstractCosmology}) = Base.Fix1(cosmology, C)
@@ -31,92 +20,136 @@ _cosmology_map(f) = f
 
 # The assertion rejects a callable that does not return a cosmology. `ustrip` drops the units of
 # a quantity-valued `H₀`, so the kernels only see plain numbers.
-_cosmology(bg::AbstractBackground, Λ::NamedTuple) = ustrip(
-    bg.cosmology(Λ)::AbstractCosmology,
-)
-
-# `merger_rate(z, Λ)` on every redshift node of a background. The rate is a scalar per node;
-# the assertion rejects a vector-valued callable here rather than as a broadcasting error later.
-_merger_rate(bg::AbstractBackground, Λ::NamedTuple) = map(
-    z -> bg.merger_rate(z, Λ)::Real,
-    bg.redshift,
-)
+_cosmology(cosmology_map, Λ::NamedTuple) = ustrip(cosmology_map(Λ)::AbstractCosmology)
 
 """
-    spectral_density(background, f, Λ)
-    spectral_density(background, f)
+    CBCBackgroundSpectrumProblem(merger_rate, frequencies; intrinsic = nothing, cosmology = FlatLCDM)
 
-Mean one-sided strain spectral density in Hz⁻¹ on `f` at hyperparameters `Λ`.
-The two-argument form returns a reusable callable `Λ -> ...` (binding any grid-dependent
-preparation for built-in backgrounds).
+Mean one-sided strain spectral density in Hz⁻¹ of a population of mergers on `frequencies`
+(Hz). Solve it once with `solve(problem, algorithm; Λ)`, or prepare the work that does not
+depend on `Λ` with `solver = init(problem, algorithm)` and call `solver(Λ)`. A solver is
+read-only, so threads and chains can share it.
+
+- `merger_rate` is a `GWDistributions.AbstractSourceFrameDensity`, such as
+  `MadauDickinson()`: the source-frame rate density in Gpc⁻³ yr⁻¹.
+- `intrinsic` maps `Λ` to the target `GWDistributions.Population` of intrinsic parameters,
+  without a redshift column. [`ImportanceSampling`](@ref) and
+  [`InspiralApproximation`](@ref) require it. [`MonteCarlo`](@ref) rejects it, because its
+  intrinsic population is the catalog proposal.
+- `cosmology` maps `Λ` to an `AbstractCosmology`. A cosmology type builds itself from the
+  matching fields of `Λ` (`FlatWCDM` reads `H₀`, `Ωₘ`, `w0`), and any other callable
+  reparametrises, e.g. `Λ -> FlatLCDM(100 * Λ.h, Λ.Ωₘ)`.
+
+`Λ` may hold `xi_0` and `xi_n` together for modified propagation.
+
+To add an algorithm, define its type and a method
+`CommonSolve.init(problem::CBCBackgroundSpectrumProblem, algorithm::MyAlgorithm)` that returns a
+callable `Λ -> spectrum`. A background without a merger rate needs its own problem type.
 """
-spectral_density(bg::AbstractBackground, f::AbstractVector{<:Real}) = Λ -> spectral_density(
-    bg,
-    f,
-    Λ,
-)
-
-struct _PreparedBackground{B <: AbstractBackground}
-    background::B
-    frequencies::Vector{Float64}
+struct CBCBackgroundSpectrumProblem{
+    R <: AbstractSourceFrameDensity,
+    F <: AbstractVector,
+    I,
+    C,
+}
+    merger_rate::R
+    frequencies::F
+    intrinsic::I
+    cosmology::C
+    function CBCBackgroundSpectrumProblem(
+        merger_rate::R,
+        frequencies::F;
+        intrinsic::I = nothing,
+        cosmology = FlatLCDM,
+    ) where {R <: AbstractSourceFrameDensity, F <: AbstractVector, I}
+        cosmology_map = _cosmology_map(cosmology)
+        return new{R, F, I, typeof(cosmology_map)}(
+            merger_rate,
+            frequencies,
+            intrinsic,
+            cosmology_map,
+        )
+    end
 end
 
-_prepare_background(
-    bg::AbstractBackground,
-    f::AbstractVector{<:Real};
-    need_gram = Val(false),
-) = _PreparedBackground(bg, Float64.(collect(f)))
+"""
+    CBCBackgroundMomentsProblem(merger_rate, frequencies; intrinsic = nothing, cosmology = FlatLCDM)
 
-spectral_density(prepared::_PreparedBackground, Λ::NamedTuple) = spectral_density(
-    prepared.background,
-    prepared.frequencies,
-    Λ,
+The spectrum of a [`CBCBackgroundSpectrumProblem`](@ref) together with the raw intensity second
+moment and the total merger rate, as [`BackgroundMoments`](@ref). The arguments are the
+same. Algorithms without an `init` method for this problem throw an `ArgumentError`.
+"""
+struct CBCBackgroundMomentsProblem{
+    R <: AbstractSourceFrameDensity,
+    F <: AbstractVector,
+    I,
+    C,
+}
+    merger_rate::R
+    frequencies::F
+    intrinsic::I
+    cosmology::C
+    function CBCBackgroundMomentsProblem(
+        merger_rate::R,
+        frequencies::F;
+        intrinsic::I = nothing,
+        cosmology = FlatLCDM,
+    ) where {R <: AbstractSourceFrameDensity, F <: AbstractVector, I}
+        cosmology_map = _cosmology_map(cosmology)
+        return new{R, F, I, typeof(cosmology_map)}(
+            merger_rate,
+            frequencies,
+            intrinsic,
+            cosmology_map,
+        )
+    end
+end
+
+const PredictionProblem = Union{CBCBackgroundSpectrumProblem, CBCBackgroundMomentsProblem}
+
+CommonSolve.solve(problem::PredictionProblem, algorithm; Λ::NamedTuple) = CommonSolve.init(
+    problem,
+    algorithm,
+)(Λ)
+
+CommonSolve.init(::CBCBackgroundMomentsProblem, algorithm) = throw(ArgumentError(
+    "$(nameof(typeof(algorithm))) predicts only the mean spectrum, not the intensity " *
+        "second moment that shot noise needs",
+))
+
+function _check_intrinsic_factory(intrinsic, algorithm)
+    isnothing(intrinsic) &&
+        throw(ArgumentError(
+            "$(nameof(typeof(algorithm))) needs an `intrinsic` function returning the target " *
+                "Population at Λ",
+        ))
+    return intrinsic
+end
+
+function _check_intrinsic_population(population)
+    population isa Population ||
+        throw(ArgumentError("expected a Population, got $(typeof(population))"))
+    :redshift in keys(population) &&
+        throw(ArgumentError("an intrinsic population must not have a redshift column"))
+    return population
+end
+
+# What a likelihood needs from one evaluation. Fields a solver cannot supply are `nothing`.
+# Built-in catalog solvers add methods that also return diagnostics.
+_evaluate(solver, Λ::NamedTuple) = _evaluation(solver(Λ))
+
+_evaluation(spectrum::AbstractVector) = (;
+    spectral_density = spectrum,
+    intensity_second_moment = nothing,
+    total_merger_rate = nothing,
+    importance_relative_ess = nothing,
+)
+_evaluation(moments::BackgroundMoments) = (;
+    moments.spectral_density,
+    moments.intensity_second_moment,
+    moments.total_merger_rate,
+    importance_relative_ess = nothing,
 )
 
-"""
-    background_moments(background, f, Λ)
-    background_moments(background, f)
-
-Evaluate the physical moments of a background on `f`. Catalogs supply all three
-fields. A spectrum-only model supplies just the mean spectral density. The two-argument
-form returns a reusable callable `Λ -> ...`.
-"""
-background_moments(
-    bg::AbstractBackground,
-    f::AbstractVector{<:Real},
-    Λ::NamedTuple,
-) = BackgroundMoments(spectral_density(bg, f, Λ), nothing, nothing)
-background_moments(
-    bg::AbstractBackground,
-    f::AbstractVector{<:Real},
-) = Λ -> background_moments(bg, f, Λ)
-
-"""
-    intensity_second_moment(background, f, Λ)
-    intensity_second_moment(background, f)
-
-Intensity second moment on `f`, per unit time. The two-argument form returns a
-reusable callable `Λ -> ...`.
-"""
-intensity_second_moment(
-    bg::AbstractBackground,
-    f::AbstractVector{<:Real},
-) = Λ -> intensity_second_moment(bg, f, Λ)
-
-"""
-    total_merger_rate(background, Λ)
-    total_merger_rate(background)
-
-Observer-frame merger rate in events per second. The one-argument form returns a reusable
-callable `Λ -> ...`.
-"""
-total_merger_rate(bg::AbstractBackground) = Λ -> total_merger_rate(bg, Λ)
-
-"""
-    importance_relative_ess(background, Λ)
-    importance_relative_ess(background)
-
-Importance-weight effective sample size as a fraction of the catalog. The one-argument
-form returns a reusable callable `Λ -> ...`.
-"""
-importance_relative_ess(bg::AbstractBackground) = Λ -> importance_relative_ess(bg, Λ)
+# Mean spectrum from either kind of solver.
+_spectral_density(solver, Λ::NamedTuple) = _evaluation(solver(Λ)).spectral_density

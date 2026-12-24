@@ -7,6 +7,12 @@ using AbstractWaveforms:
 using FrequencyDomainWaveforms: IMRPhenomD, IMRPhenomXAS, IMRPhenomXAS_NRTidalv3, TaylorF2
 using Hubble: FlatLCDM, luminosity_distance
 using GWBackground: ReferenceIntensityCatalog, intensity, waveform_parameters
+using GWDistributions:
+    OrderedUniformSourceMassPair,
+    Population,
+    UniformAlignedSpin,
+    UniformCosine,
+    UniformTidal
 using Test
 
 const _FREQUENCIES = range(20.0; step = 4.0, length = 16)
@@ -155,14 +161,22 @@ end
         lambda_1 = [250.0],
         lambda_2 = [650.0],
         inclination = [1.0],
-        redshift = [0.8],
     )
-    proposal_log_prob = [-1.0]
+    spin = UniformAlignedSpin(; a_max = 0.1)
+    tide = UniformTidal(; Λ_max = 1000.0)
+    proposal = Population(
+        OrderedUniformSourceMassPair(; low = 1.0, high = 2.0);
+        spin_1z = spin,
+        spin_2z = spin,
+        lambda_1 = tide,
+        lambda_2 = tide,
+        inclination = UniformCosine(),
+    )
     catalog = ReferenceIntensityCatalog(
         _FREQUENCIES,
         generator,
         samples;
-        proposal_log_prob,
+        proposal,
         reference_redshift,
         cosmology = FlatLCDM(67.66, 0.3),
     )
@@ -180,13 +194,13 @@ end
     )
     @test catalog.intensity ≈ intensity(_FREQUENCIES, (source,), generator)
     @test catalog.intrinsic == samples
-    @test catalog.proposal_log_prob == proposal_log_prob
+    @test catalog.proposal === proposal
     c = FlatLCDM(67.66, 0.3)
     modified = ReferenceIntensityCatalog(
         _FREQUENCIES,
         generator,
         samples;
-        proposal_log_prob,
+        proposal,
         reference_redshift = 1.0,
         cosmology = c,
         xi_0 = 1.2,
@@ -197,7 +211,7 @@ end
         _FREQUENCIES,
         generator,
         samples;
-        proposal_log_prob,
+        proposal,
         reference_redshift = 1.0,
         cosmology = c,
         xi_0 = 1.2,

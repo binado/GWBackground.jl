@@ -34,8 +34,8 @@ A full [`CrossCorrelationMeasurement`](@ref) must carry exactly the estimator's 
 pairs, in order, and frequency bands (`ArgumentError` otherwise); its matrix is then bound
 as `X`. Select a sub-network with [`select_network`](@ref) first. Segment counts are metadata and do not enter the
 likelihood. A `(npair, nfreq)` matrix `X` must follow [`detector_pairs`](@ref) order of the
-estimator's network; only its counted entries are used and they must be finite. Uniformly weighted catalog
-backgrounds are compressed automatically unless shot noise is `ShotNoise.Full()`.
+estimator's network; only its counted entries are used and they must be finite. Families predicted with
+[`MonteCarlo`](@ref) are compressed automatically unless shot noise is `ShotNoise.Full()`.
 """
 function likelihood(family::_CrossCorrelationFamily, m::CrossCorrelationMeasurement)
     m.pairs == family.pairs ||
@@ -57,76 +57,28 @@ Distributions.loglikelihood(ℒ::_AbstractLikelihood, Λ::NamedTuple) = _evaluat
     Λ,
 ).loglikelihood
 
-function _evaluate_correlation(
-    family::_CrossCorrelationFamily{<:Any, _NoShotNoise},
-    Λ::NamedTuple,
-)
-    spectrum = spectral_density(family.background, Λ)
+# Prediction, shot-noise term and diagnostics for one direct likelihood evaluation. The
+# shot-noise term is the second moment, or the reduced covariance for projected noise.
+function _evaluate_correlation(family::_CrossCorrelationFamily, Λ::NamedTuple)
+    prediction = _evaluate(family.solver, Λ)
     return (;
-        spectrum,
-        shot = nothing,
-        total_merger_rate = nothing,
-        importance_relative_ess = nothing,
+        spectrum = prediction.spectral_density,
+        shot = prediction.intensity_second_moment,
+        prediction.total_merger_rate,
+        prediction.importance_relative_ess,
     )
 end
 
 function _evaluate_correlation(
-    family::_CrossCorrelationFamily{<:_PreparedCompactBinaryBackground, <:_FixedShotNoise},
+    family::_CrossCorrelationFamily{<:Any, _ProjectedShotNoise},
     Λ::NamedTuple,
 )
-    return _evaluate_catalog(family, Λ, Val(false))
-end
-
-function _evaluate_correlation(
-    family::_CrossCorrelationFamily{<:_PreparedCompactBinaryBackground, _NoShotNoise},
-    Λ::NamedTuple,
-)
-    return _evaluate_catalog(family, Λ, Val(false))
-end
-
-function _evaluate_correlation(
-    family::_CrossCorrelationFamily{<:_PreparedCompactBinaryBackground, _FullShotNoise},
-    Λ::NamedTuple,
-)
-    return _evaluate_catalog(family, Λ, Val(true))
-end
-
-function _evaluate_catalog(family, Λ, need_second_moment)
-    moments, ess = _catalog_moments(
-        family.background,
-        Λ,
-        need_second_moment;
-        strict = false,
-    )
+    prediction = _projected_prediction(family, Λ)
     return (;
-        spectrum = moments.spectral_density,
-        shot = moments.intensity_second_moment,
-        total_merger_rate = moments.total_merger_rate,
-        importance_relative_ess = ess,
-    )
-end
-
-function _evaluate_correlation(
-    family::_CrossCorrelationFamily{
-        <:_PreparedCompactBinaryBackground,
-        _ProjectedShotNoise,
-    },
-    Λ::NamedTuple,
-)
-    bg = family.background.background
-    shot = family.shot
-    cosmo, rate, ratio, kernel = _kernel_state(bg, Λ)
-    distances = _redshift_distances(cosmo, bg.redshift)
-    weights = _second_moment_weights(bg, distances.luminosity_distance, kernel, ratio)
-    reduced = _reduced_shot_covariance(shot, weights)
-    spectrum = _contract_intensity(shot.mean_nodes, kernel)
-    merger_rate = _total_merger_rate(bg, distances.differential_comoving_volume, rate)
-    ess = _relative_ess(bg.weighting, nothing; strict = false)
-    return (;
-        spectrum,
-        shot = reduced,
-        total_merger_rate = merger_rate,
-        importance_relative_ess = ess,
+        spectrum = prediction.spectral_density,
+        shot = prediction.reduced,
+        prediction.total_merger_rate,
+        importance_relative_ess = 1.0,
     )
 end
 
@@ -220,7 +172,7 @@ function amplitude_weights(
     family::_CrossCorrelationFamily{<:Any, <:_FixedShotNoise},
     Λ::NamedTuple,
 )
-    μ = _mean_cross_power(family, spectral_density(family.background, Λ))
+    μ = _mean_cross_power(family, family.solver(Λ))
     return _normalized_weights(μ, family.shot.covariance \ μ)
 end
 

@@ -21,9 +21,9 @@ Turing = "fce5fe82-541a-59a6-adf8-730c64b5f9a0"
 
 [sources]
 # Workspace members are sourced from the repo-root Project.toml.
-# GravitationalWaves.jl#268: columnar populations and composed redshift distributions.
-GWDistributions = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWDistributions", rev = "83a2423946113b56607098882809453e045a98be"}
-FrequencyDomainWaveforms = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/FrequencyDomainWaveforms", rev = "83a2423946113b56607098882809453e045a98be"}
+# GravitationalWaves.jl#272: joint laws that name their own columns.
+GWDistributions = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWDistributions", rev = "a277ae9ce8f6ca205d9474682c938950bf749579"}
+FrequencyDomainWaveforms = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/FrequencyDomainWaveforms", rev = "a277ae9ce8f6ca205d9474682c938950bf749579"}
 Hubble = {url = "https://github.com/binado/Hubble.jl", rev = "dd23f61bdd4a8d4a0c1c4c864215aacb9f592e68"}
 
 [compat]

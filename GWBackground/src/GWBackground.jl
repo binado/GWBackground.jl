@@ -6,7 +6,9 @@ redshift grids, detector networks, spectral-density models, Gaussian likelihoods
 optional Turing inference.
 
 Production catalogs are [`ReferenceIntensityCatalog`](@ref)s built from `FrequencyDomainWaveforms`
-and scored through [`CompactBinaryBackground`](@ref). A [`CrossCorrelationEstimator`](@ref)
+and evaluated by solving a [`CBCBackgroundSpectrumProblem`](@ref) or
+[`CBCBackgroundMomentsProblem`](@ref) with [`MonteCarlo`](@ref) or
+[`ImportanceSampling`](@ref). A [`CrossCorrelationEstimator`](@ref)
 defines the observing setup shared by [`project_background`](@ref) (segmented compact-binary
 events), [`simulation`](@ref) (fixed spectra) and [`distribution`](@ref).
 Inference state is a flat hyperparameter `NamedTuple`.
@@ -40,8 +42,7 @@ using GWNoise: TabulatedPSD, psd
 using GWDistributions
 using GWSourceParameters: source_parameters
 using StructArrays: StructArray, StructArrays, StructVector
-# `total_merger_rate` gains a `CompactBinaryBackground` method, so it is re-exported as model API.
-import GWDistributions: total_merger_rate
+using CommonSolve: CommonSolve, init, solve
 using Hubble
 
 include("redshift.jl")
@@ -74,8 +75,8 @@ Construct a Turing `@model` from a bound cross-correlation likelihood `ℒ` (cre
 [`likelihood`](@ref)) and a caller-supplied `prior_model` returning a hyperparameter
 `NamedTuple` `Λ`.
 
-For catalog backgrounds ([`CompactBinaryBackground`](@ref)), evaluations record the derived
-sites `total_merger_rate` and `importance_relative_ess` when available.
+With a catalog algorithm ([`MonteCarlo`](@ref) or [`ImportanceSampling`](@ref)), evaluations
+record the derived sites `total_merger_rate` (Hz) and `importance_relative_ess`.
 
 The normalized log likelihood is accumulated directly via `Turing.@addlogprob!` without an
 explicit `data ~ ...` observed site. For predictive workflows, sample the counted pair-major
@@ -86,25 +87,22 @@ vector from `family(Λ)` for a family from [`distribution`](@ref), or obtain a f
 Load `Turing` to activate this extension.
 """ function gwbackground_turing_model end
 
-# Catalog I/O
+# Catalogs, prediction problems and observations
 export ReferenceIntensityCatalog,
     CrossCorrelationEstimator,
-    AbstractBackground,
-    CompactBinaryBackground,
-    AbstractWeighting,
-    UniformWeights,
-    Reweighting,
+    CBCBackgroundSpectrumProblem,
+    CBCBackgroundMomentsProblem,
     BackgroundMoments,
-    background_moments,
+    MonteCarlo,
+    ImportanceSampling,
+    InspiralApproximation,
+    init,
+    solve,
     phinney_kernel,
     propagation_distance_ratio,
     with_luminosity_distance,
     relative_ess,
-    total_merger_rate,
-    intensity_second_moment,
-    importance_relative_ess,
     network_spectral_density_estimator,
-    InspiralBackground,
     uniform_cumulative_mass_moment,
     uniform_prior_mass_moments,
     CrossCorrelationMeasurement,
@@ -133,8 +131,7 @@ export Network,
 export DEFAULT_Z_GRID
 
 # Spectral density
-export spectral_density,
-    inner_product,
+export inner_product,
     snr²,
     snr,
     snr²_per_bin,

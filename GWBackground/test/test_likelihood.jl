@@ -1,18 +1,15 @@
+isdefined((@__MODULE__), :_RateLaw) || include("background_models.jl")
 using ForwardDiff
 isdefined((@__MODULE__), :gl_stokes) || include("stokes_reference.jl")
 using Hubble: FlatLCDM, luminosity_distance
 using GWBackground:
-    AbstractBackground,
-    CompactBinaryBackground,
     CrossCorrelationEstimator,
     CrossCorrelationMeasurement,
     FixedSpectrumInjection,
     GWBackground,
-    InspiralBackground,
     NORMALIZED_ORF_SCALE,
     Network,
     ReferenceIntensityCatalog,
-    Reweighting,
     ShotNoise,
     amplitude_estimate,
     amplitude_variance,
@@ -22,21 +19,15 @@ using GWBackground:
     covariance_components,
     cross_correlation_vector,
     detector_pairs,
-    distribution,
     expected_cross_correlation,
-    intensity_second_moment,
     likelihood,
     loglikelihood,
     network_spectral_density_estimator,
     project_background,
     select_network,
-    shot_noise_components,
     simulate,
     simulation,
-    spectral_density,
     split_events_into_segments,
-    total_merger_rate,
-    total_merger_rate,
     σ
 using GWDistributions:
     MadauDickinson,
@@ -60,11 +51,11 @@ function _likelihood_model()
         frequencies,
         intensity,
         intrinsic = (mass_1 = [30.0, 36.0], mass_2 = [20.0, 29.0]),
-        proposal_log_prob = zeros(2),
+        proposal = _flat_proposal(:mass_1, :mass_2),
         reference_redshift = 0.05,
         reference_distance = luminosity_distance(cosmology, 0.05),
     )
-    return CompactBinaryBackground(
+    return _catalog_background(
         catalog;
         num_redshift_nodes = 6,
         merger_rate = (z, Λ) -> Λ.R₀,
@@ -78,20 +69,17 @@ function _reweighted_model()
         frequencies = [10.0, 30.0, 60.0, 120.0],
         intensity = hcat(fill(1.0e-46, 4), fill(4.0e-46, 4)),
         intrinsic = (mass_1 = [30.0, 36.0], mass_2 = [20.0, 29.0]),
-        proposal_log_prob = zeros(2),
+        proposal = _flat_proposal(:mass_1, :mass_2),
         reference_redshift = 0.05,
         reference_distance = luminosity_distance(FlatLCDM(67.66, 0.3), 0.05),
     )
-    function log_prob(intrinsic, Λ)
-        return [-0.5 * ((intrinsic.mass_1[i] - Λ.μ) / 2.0)^2 for i in 1:2]
-    end
-    return CompactBinaryBackground(
+    return _catalog_background(
         catalog;
         num_redshift_nodes = 6,
         merger_rate = (z, Λ) -> Λ.R₀,
         minimum_redshift = 0.05,
         maximum_redshift = 1.0,
-        weighting = Reweighting(log_prob),
+        intrinsic = _gaussian_target(2.0),
     )
 end
 
@@ -100,11 +88,11 @@ function _projection_catalog()
         frequencies = [10.0, 20.0, 45.0, 65.0, 85.0, 120.0],
         intensity = 1.0e-42 .* [4 2; 2 4; 3 2; 2 1; 1 2; 0.1 1],
         intrinsic = (mass_1 = [30.0, 36.0], mass_2 = [20.0, 29.0]),
-        proposal_log_prob = zeros(2),
+        proposal = _flat_proposal(:mass_1, :mass_2),
         reference_redshift = 0.05,
         reference_distance = luminosity_distance(FlatLCDM(67.66, 0.3), 0.05),
     )
-    return CompactBinaryBackground(
+    return _catalog_background(
         reference;
         num_redshift_nodes = 6,
         merger_rate = (z, Λ) -> Λ.R₀ * (1 + z)^Λ.γ,
@@ -113,19 +101,9 @@ function _projection_catalog()
     )
 end
 
-struct _PowerLawToy <: AbstractBackground end
-GWBackground.spectral_density(
-    ::_PowerLawToy,
-    frequencies::AbstractVector{<:Real},
-    Λ::NamedTuple,
-) = Λ.A .* (frequencies ./ 30.0).^Λ.α
-
-struct _SpectrumToy <: AbstractBackground end
-GWBackground.spectral_density(
-    ::_SpectrumToy,
-    ::AbstractVector{<:Real},
-    Λ::NamedTuple,
-) = Λ.spectrum
+# Returns the spectrum held in `Λ`, whatever its length.
+struct _SpectrumToy end
+CommonSolve.init(::CBCBackgroundSpectrumProblem, ::_SpectrumToy) = Λ -> Λ.spectrum
 
 const _DETECTORS = Network([:H1, :L1, :V1])
 const _Λ = (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 30.0)
@@ -159,8 +137,8 @@ function _likelihood_population()
         minimum_redshift = 0.01,
         maximum_redshift = 0.1,
     )
-    intrinsic = Population(;
-        source_frame_mass = OrderedUniformSourceMassPair(; low = 20.0, high = 40.0),
+    intrinsic = Population(
+        OrderedUniformSourceMassPair(; low = 20.0, high = 40.0);
         inclination = UniformCosine(),
     )
     return merge(intrinsic, extrinsic(redshifts))
@@ -231,15 +209,15 @@ end
         for num_segments in (1, 100, 1000)
     ]
     reference = first(segmentations)
-    X = expected_cross_correlation(distribution(reference, model), _Λ) .*
+    X = expected_cross_correlation(_family(reference, model), _Λ) .*
         [1.1 0.9; 0.8 1.2; 1.3 0.7]
-    spectrum = spectral_density(model, frequencies, _Λ)
+    spectrum = _spectrum(model, frequencies, _Λ)
     for e in segmentations
         @test e.observation_time ≈ reference.observation_time rtol = 1.0e-14
         @test σ(e) ≈ σ(reference) rtol = 1.0e-14
         for shot_noise in (ShotNoise.None(), ShotNoise.Full())
-            family = distribution(e, model; shot_noise)
-            family_ref = distribution(reference, model; shot_noise)
+            family = _family(e, model; shot_noise)
+            family_ref = _family(reference, model; shot_noise)
             @test covariance(family, _Λ) ≈ covariance(family_ref, _Λ) rtol = 1.0e-12
             @test loglikelihood(likelihood(family, X), _Λ) ≈
                 loglikelihood(likelihood(family_ref, X), _Λ) rtol = 1.0e-12
@@ -281,8 +259,8 @@ end
             empty_segments,
             TaylorF2(),
         )
-        family = distribution(e, _PowerLawToy())
-        spectrum = spectral_density(_PowerLawToy(), GWBackground.frequencies(e), toy_Λ)
+        family = _family(e, _POWER_LAW)
+        spectrum = _spectrum(_POWER_LAW, GWBackground.frequencies(e), toy_Λ)
         measurement = rand(Xoshiro(1), simulation(e, FixedSpectrumInjection(spectrum)))
         X = measurement.X
         @test cross_correlation_vector(family, X) ≈ mean(family(toy_Λ)) rtol = 1.0e-12
@@ -313,9 +291,9 @@ end
         num_segments = 50,
         segment_duration = 2.0e5,
     )
-    spectrum = spectral_density(model, frequencies, _Λ)
+    spectrum = _spectrum(model, frequencies, _Λ)
     injection = FixedSpectrumInjection(spectrum)
-    family = distribution(estimator, model; mask)
+    family = _family(estimator, model; mask)
     gaussian = family(_Λ)
 
     # Noise-free fixed power is the family mean on counted entries and Γ Sₕ on the full grid.
@@ -394,7 +372,7 @@ end
         TaylorF2();
         detector_noise = true,
     )
-    cbc_family = distribution(cbc_estimator, _PowerLawToy())
+    cbc_family = _family(cbc_estimator, _POWER_LAW)
     toy_Λ = (; A = 1.0e-46, α = -2 / 3)
     @test GWBackground.frequencies(draw) == cbc_family.frequencies
     @test length(draw.segment_counts) == cbc_estimator.num_segments
@@ -407,11 +385,8 @@ end
     model = _likelihood_model()
     frequencies = [30.0, 60.0]
     observation_time = 0.4
-    none = distribution(
-        _likelihood_estimator(_DETECTORS, frequencies, observation_time),
-        model,
-    )
-    full = distribution(
+    none = _family(_likelihood_estimator(_DETECTORS, frequencies, observation_time), model)
+    full = _family(
         _likelihood_estimator(_DETECTORS, frequencies, observation_time),
         model;
         shot_noise = ShotNoise.Full(),
@@ -424,7 +399,7 @@ end
     @test expected_fn(_Λ) == expected_mat
     @test expected_cross_correlation(full, _Λ) ≈ expected_mat
 
-    spectrum = spectral_density(model, frequencies, _Λ)
+    spectrum = _spectrum(model, frequencies, _Λ)
     signal = cross_correlation_vector(none, expected_mat)
     @test length(signal) == 6
     @test network_spectral_density_estimator(expected_mat, _DETECTORS, frequencies) ≈
@@ -444,7 +419,7 @@ end
 
     seconds = year_to_second(observation_time)
     overlaps = gl_stokes(_DETECTORS, frequencies, 64)
-    moment = intensity_second_moment(model, frequencies, _Λ)
+    moment = _second_moment(model, frequencies, _Λ)
     indices = [(pair, bin) for pair in 1:3 for bin in 1:2]
     connected = connected_stokes(overlaps)
     expected_shot = [
@@ -464,8 +439,8 @@ end
 @testset "Gaussian family at Λ, amplitude weights, and ForwardDiff" begin
     model = _likelihood_model()
     frequencies = [30.0, 60.0]
-    none = distribution(_likelihood_estimator(_DETECTORS, frequencies, 1.0), model)
-    full = distribution(
+    none = _family(_likelihood_estimator(_DETECTORS, frequencies, 1.0), model)
+    full = _family(
         _likelihood_estimator(_DETECTORS, frequencies, 1.0),
         model;
         shot_noise = ShotNoise.Full(),
@@ -497,7 +472,7 @@ end
         rtol = 1.0e-3,
     )
 
-    # ForwardDiff gradients on Uniform and Reweighting models
+    # ForwardDiff gradients on MonteCarlo and ImportanceSampling
     score(corr, Λ) = logpdf(corr(Λ), signal)
     for corr in (none, full)
         dR0 = ForwardDiff.derivative(r -> score(corr, merge(_Λ, (; R₀ = r))), 40.0)
@@ -508,7 +483,7 @@ end
 
     reweighted = _reweighted_model()
     for shot_noise in (ShotNoise.None(), ShotNoise.Full())
-        corr = distribution(
+        corr = _family(
             _likelihood_estimator(_DETECTORS, frequencies, 1.0),
             reweighted;
             shot_noise,
@@ -526,22 +501,19 @@ end
         @test grad ≈ finite rtol = 1.0e-4
     end
 
-    # InspiralBackground and custom AbstractBackground work with ShotNoise.None()
-    inspiral = InspiralBackground(
+    # The inspiral and a custom algorithm work with ShotNoise.None()
+    inspiral = _inspiral_background(
         (z, Λ) -> Λ.R₀;
         minimum_redshift = 0.0,
         maximum_redshift = 1.0,
         minimum_component_mass = 10.0,
         maximum_component_mass = 30.0,
-        redshift_quadrature_order = 8,
+        num_redshift_nodes = 8,
     )
-    insp_corr = distribution(_likelihood_estimator(_DETECTORS, frequencies, 1.0), inspiral)
+    insp_corr = _family(_likelihood_estimator(_DETECTORS, frequencies, 1.0), inspiral)
     @test isfinite(logpdf(insp_corr(_Λ), signal))
 
-    toy_corr = distribution(
-        _likelihood_estimator(_DETECTORS, frequencies, 1.0),
-        _PowerLawToy(),
-    )
+    toy_corr = _family(_likelihood_estimator(_DETECTORS, frequencies, 1.0), _POWER_LAW)
     @test isfinite(logpdf(toy_corr((; A = 1.0e-47, α = -2 / 3)), signal))
 end
 
@@ -551,18 +523,14 @@ end
     mask = Bool[1 0; 1 1; 0 1]
     counted = findall(vec(permutedims(mask)))
 
-    full_none = distribution(_likelihood_estimator(_DETECTORS, frequencies, 1.0), model)
-    full_shot = distribution(
+    full_none = _family(_likelihood_estimator(_DETECTORS, frequencies, 1.0), model)
+    full_shot = _family(
         _likelihood_estimator(_DETECTORS, frequencies, 1.0),
         model;
         shot_noise = ShotNoise.Full(),
     )
-    masked_none = distribution(
-        _likelihood_estimator(_DETECTORS, frequencies, 1.0),
-        model;
-        mask,
-    )
-    masked_shot = distribution(
+    masked_none = _family(_likelihood_estimator(_DETECTORS, frequencies, 1.0), model; mask)
+    masked_shot = _family(
         _likelihood_estimator(_DETECTORS, frequencies, 1.0),
         model;
         mask,
@@ -589,7 +557,7 @@ end
     @test_throws DimensionMismatch cross_correlation_vector(masked_none, ones(2, 3))
 
     # Vector mask
-    band = distribution(
+    band = _family(
         _likelihood_estimator(_DETECTORS, frequencies, 1.0),
         model;
         mask = [true, false],
@@ -602,10 +570,7 @@ end
     sigma = σ(_DETECTORS, oob_freqs; observation_time = year_to_second(1.0))
     in_band = isfinite.(sigma)
     @test any(in_band) && !all(in_band)
-    oob_corr = distribution(
-        _likelihood_estimator(_DETECTORS, oob_freqs, 1.0),
-        _PowerLawToy(),
-    )
+    oob_corr = _family(_likelihood_estimator(_DETECTORS, oob_freqs, 1.0), _POWER_LAW)
     @test analysis_mask(oob_corr) == in_band
     @test diag(oob_corr.variance) ==
         vec(permutedims(sigma))[findall(vec(permutedims(in_band)))].^2
@@ -617,13 +582,13 @@ end
     frequencies = [30.0, 60.0]
     mask = Bool[1 0; 1 1; 0 1]
     Λ₀ = merge(_Λ, (; R₀ = 3.0e6))
-    variable = distribution(
+    variable = _family(
         _likelihood_estimator(_DETECTORS, frequencies, 1.0),
         model;
         mask,
         shot_noise = ShotNoise.Full(),
     )
-    fixed = distribution(
+    fixed = _family(
         _likelihood_estimator(_DETECTORS, frequencies, 1.0),
         model;
         mask,
@@ -653,8 +618,8 @@ end
     @test fix_comp.detector == var_comp.detector
     @test fix_comp.shot ≈ var_comp.shot rtol = 1.0e-13
     @test fix_comp.detector + fix_comp.shot ≈ Σ₀ rtol = 1.0e-13
-    @test fixed.background.gram === nothing
-    @test variable.background.gram isa Matrix
+    @test fixed.solver isa GWBackground._CatalogSpectrumSolver
+    @test variable.solver.gram isa Matrix
 
     # Dual-safe MvNormal at Λ ≠ Λ₀
     grad = ForwardDiff.derivative(r -> logpdf(fixed(merge(Λ₀, (; R₀ = r))), data), Λ₁.R₀)
@@ -681,20 +646,20 @@ end
     Λ₀ = merge(_Λ, (; γ = 1.6, xi_0 = 1.0, xi_n = 2.0))
     Λ = merge(Λ₀, (; H₀ = 72.0, R₀ = 35.0, γ = 2.3, xi_0 = 0.92))
 
-    full = distribution(
+    full = _family(
         _likelihood_estimator(_DETECTORS, frequencies, 1.0),
         model;
         mask,
         shot_noise = ShotNoise.Full(),
     )
-    projected(rank) = distribution(
+    projected(rank) = _family(
         _likelihood_estimator(_DETECTORS, frequencies, 1.0),
         model;
         mask,
         shot_noise = ShotNoise.Projected(Λ₀; rank),
     )
     corr = projected(2)
-    @test corr.background.gram === nothing
+    @test corr.solver isa GWBackground._CatalogSpectrumSolver
     @test analysis_mask(corr) == mask
     @test cross_correlation_vector(corr, [1 2 3; 4 5 6; 7 8 9]) == [1, 3, 5, 6, 7, 8]
 
@@ -743,34 +708,34 @@ end
 @testset "distribution invalid preparation rejections" begin
     model = _likelihood_model()
     reweighted = _reweighted_model()
-    inspiral = InspiralBackground(
+    inspiral = _inspiral_background(
         (z, Λ) -> Λ.R₀;
         minimum_redshift = 0.0,
         maximum_redshift = 1.0,
         minimum_component_mass = 10.0,
         maximum_component_mass = 30.0,
-        redshift_quadrature_order = 8,
+        num_redshift_nodes = 8,
     )
     frequencies = [30.0, 60.0]
     estimator = _likelihood_estimator(_DETECTORS, frequencies, 1.0)
 
     # Invalid mask (invalid networks and timing are rejected by CrossCorrelationEstimator)
-    @test_throws DimensionMismatch distribution(estimator, model; mask = [true])
-    @test_throws DimensionMismatch distribution(estimator, model; mask = trues(2, 2))
-    @test_throws ArgumentError distribution(estimator, model; mask = falses(2))
+    @test_throws DimensionMismatch _family(estimator, model; mask = [true])
+    @test_throws DimensionMismatch _family(estimator, model; mask = trues(2, 2))
+    @test_throws ArgumentError _family(estimator, model; mask = falses(2))
 
-    # Spectrum-only background + shot noise
+    # Spectrum-only algorithm + shot noise
     for shot_noise in (
             ShotNoise.Full(),
             ShotNoise.Fixed(_Λ),
             ShotNoise.Projected(_Λ; rank = 2),
         )
-        @test_throws ArgumentError distribution(estimator, inspiral; shot_noise)
-        @test_throws ArgumentError distribution(estimator, _PowerLawToy(); shot_noise)
+        @test_throws ArgumentError _family(estimator, inspiral; shot_noise)
+        @test_throws ArgumentError _family(estimator, _POWER_LAW; shot_noise)
     end
 
-    # Reweighted catalog + ShotNoise.Projected
-    @test_throws ArgumentError distribution(
+    # ImportanceSampling + ShotNoise.Projected
+    @test_throws ArgumentError _family(
         estimator,
         reweighted;
         shot_noise = ShotNoise.Projected(_Λ; rank = 2),
@@ -778,12 +743,12 @@ end
 
     # Invalid rank (< 1, > N, non-integer)
     @test_throws ArgumentError ShotNoise.Projected(_Λ; rank = 1.5)
-    @test_throws ArgumentError distribution(
+    @test_throws ArgumentError _family(
         estimator,
         model;
         shot_noise = ShotNoise.Projected(_Λ; rank = 0),
     )
-    @test_throws ArgumentError distribution(
+    @test_throws ArgumentError _family(
         estimator,
         model;
         shot_noise = ShotNoise.Projected(_Λ; rank = 7),
@@ -794,9 +759,9 @@ end
     model = _likelihood_model()
     frequencies = [30.0, 60.0]
     estimator = _likelihood_estimator(_DETECTORS, frequencies, 1.0)
-    corr = distribution(estimator, model; shot_noise = ShotNoise.Fixed(_Λ))
-    spectrum_1 = spectral_density(model, frequencies, _Λ)
-    spectrum_2 = spectral_density(model, frequencies, merge(_Λ, (; R₀ = 60.0)))
+    corr = _family(estimator, model; shot_noise = ShotNoise.Fixed(_Λ))
+    spectrum_1 = _spectrum(model, frequencies, _Λ)
+    spectrum_2 = _spectrum(model, frequencies, merge(_Λ, (; R₀ = 60.0)))
     m1 = rand(
         MersenneTwister(11),
         simulation(estimator, FixedSpectrumInjection(spectrum_1); detector_noise = true),
@@ -828,22 +793,22 @@ end
 
     uniform_bg = _projection_catalog()
     reweighted_bg = _reweighted_model()
-    inspiral_bg = InspiralBackground(
+    inspiral_bg = _inspiral_background(
         (z, Λ) -> Λ.R₀;
         minimum_redshift = 0.05,
         maximum_redshift = 1.0,
         minimum_component_mass = 5.0,
         maximum_component_mass = 50.0,
-        redshift_quadrature_order = 16,
+        num_redshift_nodes = 16,
     )
-    toy_bg = _PowerLawToy()
+    toy_bg = _POWER_LAW
 
     Λ_uniform = (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 30.0, γ = 2.0)
     Λ_reweighted = (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 30.0, μ = 33.0)
     Λ_inspiral = (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 30.0)
     Λ_toy = (; A = 1.0e-46, α = -2.3)
 
-    # CompactBinaryBackground (uniform) × all 4 ShotNoise strategies, including masked data
+    # MonteCarlo × all 4 ShotNoise strategies, including masked data
     for (label, shot_noise, active_mask) in (
             ("None", ShotNoise.None(), nothing),
             ("None masked", ShotNoise.None(), pair_mask),
@@ -853,12 +818,8 @@ end
             ("Projected", ShotNoise.Projected(Λ_uniform; rank = 2), pair_mask),
         )
         estimator = _likelihood_estimator(_DETECTORS, frequencies, observation_time)
-        corr = distribution(estimator, uniform_bg; mask = active_mask, shot_noise)
-        injection = FixedSpectrumInjection(spectral_density(
-            uniform_bg,
-            frequencies,
-            Λ_uniform,
-        ))
+        corr = _family(estimator, uniform_bg; mask = active_mask, shot_noise)
+        injection = FixedSpectrumInjection(_spectrum(uniform_bg, frequencies, Λ_uniform))
         sim = rand(
             MersenneTwister(101),
             simulation(estimator, injection; detector_noise = true),
@@ -875,7 +836,7 @@ end
         @test loglikelihood(likelihood(corr, sim), Λ_uniform) == loglikelihood(ℒ, Λ_uniform)
         @test loglikelihood(ℒ_ref, Λ_uniform) ≈ ref_score rtol = 1.0e-13
         @test eval.loglikelihood ≈ ref_score rtol = 1.0e-13
-        @test eval.total_merger_rate ≈ total_merger_rate(uniform_bg, Λ_uniform)
+        @test eval.total_merger_rate ≈ _total_rate(uniform_bg, Λ_uniform)
         @test eval.importance_relative_ess == 1.0
 
         grad_ll = ForwardDiff.gradient(
@@ -889,12 +850,12 @@ end
         @test grad_ll ≈ grad_ref rtol = 1.0e-11
     end
 
-    # CompactBinaryBackground (reweighted) × supported ShotNoise (None, Full, Fixed)
+    # ImportanceSampling × supported ShotNoise (None, Full, Fixed)
     rew_freqs = [20.0, 40.0, 60.0]
     for shot_noise in (ShotNoise.None(), ShotNoise.Full(), ShotNoise.Fixed(Λ_reweighted))
         estimator = _likelihood_estimator(_DETECTORS, rew_freqs, observation_time)
-        corr = distribution(estimator, reweighted_bg; mask = pair_mask, shot_noise)
-        injection = FixedSpectrumInjection(spectral_density(
+        corr = _family(estimator, reweighted_bg; mask = pair_mask, shot_noise)
+        injection = FixedSpectrumInjection(_spectrum(
             reweighted_bg,
             rew_freqs,
             Λ_reweighted,
@@ -912,9 +873,8 @@ end
         @test loglikelihood(ℒ, Λ_reweighted) ≈ ref_score rtol = 1.0e-13
         @test loglikelihood(likelihood(corr, sim), Λ_reweighted) ==
             loglikelihood(ℒ, Λ_reweighted)
-        @test eval.total_merger_rate ≈ total_merger_rate(reweighted_bg, Λ_reweighted)
-        @test eval.importance_relative_ess ≈
-            GWBackground.importance_relative_ess(reweighted_bg, Λ_reweighted)
+        @test eval.total_merger_rate ≈ _total_rate(reweighted_bg, Λ_reweighted)
+        @test eval.importance_relative_ess ≈ _expected_ess(reweighted_bg, Λ_reweighted)
 
         grad_ll = ForwardDiff.gradient(
             θ -> loglikelihood(ℒ, (; H₀ = θ[1], Ωₘ = 0.3, R₀ = θ[2], μ = θ[3])),
@@ -927,7 +887,7 @@ end
         @test grad_ll ≈ grad_ref rtol = 1.0e-11
     end
 
-    # InspiralBackground and minimal custom AbstractBackground (ShotNoise.None)
+    # InspiralApproximation and a minimal custom algorithm (ShotNoise.None)
     for (bg, Λ_bg, extract, θ0) in (
             (
                 inspiral_bg,
@@ -938,8 +898,8 @@ end
             (toy_bg, Λ_toy, θ -> (; A = θ[1], α = θ[2]), [1.0e-46, -2.3]),
         )
         estimator = _likelihood_estimator(_DETECTORS, frequencies, observation_time)
-        corr = distribution(estimator, bg; mask = pair_mask)
-        injection = FixedSpectrumInjection(spectral_density(bg, frequencies, Λ_bg))
+        corr = _family(estimator, bg; mask = pair_mask)
+        injection = FixedSpectrumInjection(_spectrum(bg, frequencies, Λ_bg))
         sim = rand(
             MersenneTwister(103),
             simulation(estimator, injection; detector_noise = true),
@@ -964,30 +924,30 @@ end
     observation_time = 0.5
     num_nodes = 6
     rate_calls = Ref(0)
-    log_prob_calls = Ref(0)
+    factory_calls = Ref(0)
+    scored_draws = Ref(0)
 
     catalog = ReferenceIntensityCatalog(;
         frequencies = [10.0, 30.0, 60.0, 120.0],
         intensity = hcat(fill(1.0e-46, 4), fill(4.0e-46, 4)),
         intrinsic = (mass_1 = [30.0, 36.0], mass_2 = [20.0, 29.0]),
-        proposal_log_prob = zeros(2),
+        proposal = _flat_proposal(:mass_1, :mass_2),
         reference_redshift = 0.05,
         reference_distance = luminosity_distance(FlatLCDM(67.66, 0.3), 0.05),
     )
-    counted_reweighted = CompactBinaryBackground(
+    counted_reweighted = _catalog_background(
         catalog;
         num_redshift_nodes = num_nodes,
         merger_rate = (z, Λ) -> (rate_calls[] += 1; Λ.R₀),
         minimum_redshift = 0.05,
         maximum_redshift = 1.0,
-        weighting = Reweighting(
-            (intrinsic, Λ) -> (
-                log_prob_calls[] += 1;
-                [-0.5 * ((intrinsic.mass_1[i] - Λ.μ) / 2.0)^2 for i in 1:2]
-            ),
-        ),
+        intrinsic = function (Λ)
+            factory_calls[] += 1
+            score(m) = (scored_draws[] += 1; -0.5 * ((m - Λ.μ) / 2.0)^2)
+            return Population(; mass_1 = _LogDensity(score), mass_2 = _FLAT)
+        end,
     )
-    counted_uniform = CompactBinaryBackground(
+    counted_uniform = _catalog_background(
         catalog;
         num_redshift_nodes = num_nodes,
         merger_rate = (z, Λ) -> (rate_calls[] += 1; Λ.R₀),
@@ -998,7 +958,7 @@ end
     X = zeros(3, 3)
 
     for shot_noise in (ShotNoise.None(), ShotNoise.Full(), ShotNoise.Fixed(Λ_rew))
-        corr = distribution(
+        corr = _family(
             _likelihood_estimator(_DETECTORS, frequencies, observation_time),
             counted_reweighted;
             shot_noise,
@@ -1006,19 +966,23 @@ end
         ℒ = likelihood(corr, X)
 
         rate_calls[] = 0
-        log_prob_calls[] = 0
+        factory_calls[] = 0
+        scored_draws[] = 0
         loglikelihood(ℒ, Λ_rew)
         @test rate_calls[] == num_nodes
-        @test log_prob_calls[] == 1
+        @test factory_calls[] == 1
+        @test scored_draws[] == 2
 
         rate_calls[] = 0
-        log_prob_calls[] = 0
+        factory_calls[] = 0
+        scored_draws[] = 0
         GWBackground._evaluate_likelihood(ℒ, Λ_rew)
         @test rate_calls[] == num_nodes
-        @test log_prob_calls[] == 1
+        @test factory_calls[] == 1
+        @test scored_draws[] == 2
     end
 
-    corr_proj = distribution(
+    corr_proj = _family(
         _likelihood_estimator(_DETECTORS, frequencies, observation_time),
         counted_uniform;
         shot_noise = ShotNoise.Projected(_Λ; rank = 2),
@@ -1039,7 +1003,7 @@ end
 
     # Nonfinite merger rate -> -Inf
     uniform_bg = _projection_catalog()
-    corr_none = distribution(
+    corr_none = _family(
         _likelihood_estimator(_DETECTORS, frequencies, observation_time),
         uniform_bg,
     )
@@ -1050,7 +1014,7 @@ end
     # Non-PD covariance -> -Inf without throwing PosDefException
     Λ_base = (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 30.0, γ = 2.0)
     for shot_noise in (ShotNoise.Full(), ShotNoise.Projected(Λ_base; rank = 2))
-        corr = distribution(
+        corr = _family(
             _likelihood_estimator(_DETECTORS, frequencies, observation_time),
             uniform_bg;
             shot_noise,
@@ -1059,22 +1023,22 @@ end
         @test loglikelihood(ℒ, (; H₀ = 67.66, Ωₘ = 0.3, R₀ = -1.0e30, γ = 2.0)) == -Inf
     end
 
-    # Reweighting: NaN/+Inf log weights -> -Inf, all -Inf log weights -> finite score with ESS == 0.0
+    # ImportanceSampling: NaN/+Inf log weights -> -Inf, all -Inf log weights -> finite score with ESS == 0.0
     catalog = ReferenceIntensityCatalog(;
         frequencies = [10.0, 30.0, 60.0, 120.0],
         intensity = hcat(fill(1.0e-46, 4), fill(4.0e-46, 4)),
         intrinsic = (mass_1 = [30.0, 36.0], mass_2 = [20.0, 29.0]),
-        proposal_log_prob = zeros(2),
+        proposal = _flat_proposal(:mass_1, :mass_2),
         reference_redshift = 0.05,
         reference_distance = luminosity_distance(FlatLCDM(67.66, 0.3), 0.05),
     )
-    flagged_bg = CompactBinaryBackground(
+    flagged_bg = _catalog_background(
         catalog;
         num_redshift_nodes = 6,
         merger_rate = (z, Λ) -> Λ.R₀,
         minimum_redshift = 0.05,
         maximum_redshift = 1.0,
-        weighting = Reweighting((intrinsic, Λ) -> fill(Λ.w, 2)),
+        intrinsic = Λ -> Population(; mass_1 = _LogDensity(_ -> Λ.w), mass_2 = _FLAT),
     )
     rew_freqs = [20.0, 40.0, 60.0]
     for shot_noise in (
@@ -1082,7 +1046,7 @@ end
             ShotNoise.Full(),
             ShotNoise.Fixed((; H₀ = 67.66, Ωₘ = 0.3, R₀ = 30.0, w = 0.0)),
         )
-        corr = distribution(
+        corr = _family(
             _likelihood_estimator(_DETECTORS, rew_freqs, observation_time),
             flagged_bg;
             shot_noise,
@@ -1098,8 +1062,8 @@ end
         @test zero_ess.importance_relative_ess == 0.0
     end
 
-    # Programming errors inside merger_rate or log_prob propagate untouched
-    bad_rate_bg = CompactBinaryBackground(
+    # Programming errors inside merger_rate or a target density propagate untouched
+    bad_rate_bg = _catalog_background(
         catalog;
         num_redshift_nodes = 6,
         merger_rate = (z, Λ) -> Λ.missing_field,
@@ -1107,7 +1071,7 @@ end
         maximum_redshift = 1.0,
     )
     ℒ_bad_rate = likelihood(
-        distribution(
+        _family(
             _likelihood_estimator(_DETECTORS, rew_freqs, observation_time),
             bad_rate_bg,
         ),
@@ -1115,7 +1079,7 @@ end
     )
     @test_throws FieldError loglikelihood(ℒ_bad_rate, _Λ)
 
-    bounds_rate_bg = CompactBinaryBackground(
+    bounds_rate_bg = _catalog_background(
         catalog;
         num_redshift_nodes = 6,
         merger_rate = (z, Λ) -> [1.0][2],
@@ -1123,7 +1087,7 @@ end
         maximum_redshift = 1.0,
     )
     ℒ_bounds = likelihood(
-        distribution(
+        _family(
             _likelihood_estimator(_DETECTORS, rew_freqs, observation_time),
             bounds_rate_bg,
         ),
@@ -1131,16 +1095,16 @@ end
     )
     @test_throws BoundsError loglikelihood(ℒ_bounds, _Λ)
 
-    bad_logprob_bg = CompactBinaryBackground(
+    bad_logprob_bg = _catalog_background(
         catalog;
         num_redshift_nodes = 6,
         merger_rate = (z, Λ) -> Λ.R₀,
         minimum_redshift = 0.05,
         maximum_redshift = 1.0,
-        weighting = Reweighting((intrinsic, Λ) -> [1.0][2] .+ zeros(2)),
+        intrinsic = Λ -> Population(; mass_1 = _LogDensity(_ -> [1.0][2]), mass_2 = _FLAT),
     )
     ℒ_bad_lp = likelihood(
-        distribution(
+        _family(
             _likelihood_estimator(_DETECTORS, rew_freqs, observation_time),
             bad_logprob_bg,
         ),
@@ -1149,7 +1113,7 @@ end
     @test_throws BoundsError loglikelihood(ℒ_bad_lp, _Λ)
 
     # Reuse one Gaussian family across X₁, X₂, and reject nonfinite counted data
-    corr_reuse = distribution(
+    corr_reuse = _family(
         _likelihood_estimator(_DETECTORS, frequencies, observation_time),
         uniform_bg;
         mask = [true, false, true],
@@ -1178,9 +1142,9 @@ end
 
 @testset "Custom spectra are validated against counted cross-power bins" begin
     frequencies = [30.0, 60.0]
-    family = distribution(
+    family = _family(
         _likelihood_estimator(_DETECTORS, frequencies, 1.0),
-        _SpectrumToy();
+        _custom_background(_SpectrumToy());
         mask = [true, false],
     )
     X = zeros(3, 2)
@@ -1218,7 +1182,7 @@ end
         ShotNoise.Projected(Λ₀; rank = 3),
     )
     for shot_noise in strategies
-        family = distribution(
+        family = _family(
             _likelihood_estimator(_DETECTORS, frequencies, 1.0),
             model;
             mask,
@@ -1260,8 +1224,8 @@ end
         ShotNoise.Projected(Λ₀; rank = 3),
     )
     for shot_noise in strategies
-        a = distribution(whole, model; mask, shot_noise)
-        b = distribution(split, model; mask, shot_noise)
+        a = _family(whole, model; mask, shot_noise)
+        b = _family(split, model; mask, shot_noise)
         @test mean(a(Λ)) ≈ mean(b(Λ)) rtol = 1.0e-12
         @test Matrix(covariance(a, Λ)) ≈ Matrix(covariance(b, Λ)) rtol = 1.0e-10
         x = mean(a(Λ)) .+ 1.0e-48 .* collect(1.0:count(mask))
@@ -1279,7 +1243,7 @@ end
         CrossCorrelationEstimator(_DETECTORS, [60.0, 80.0]; kwargs...),
     )
     freqs = GWBackground.frequencies(wide)
-    family = distribution(wide, model; shot_noise = ShotNoise.Full())
+    family = _family(wide, model; shot_noise = ShotNoise.Full())
     T = kwargs.segment_duration
     components = covariance_components(family, Λ)
     widths = [10.0, 10.0, 20.0, 20.0]
@@ -1292,7 +1256,7 @@ end
     end
     stokes = gl_stokes(_DETECTORS, freqs, 64)
     K = connected_stokes(stokes)
-    M = intensity_second_moment(model, freqs, Λ)
+    M = _second_moment(model, freqs, Λ)
     # pair 1 at the first band's bin 2 versus pair 2 at the second band's bin 3
     row, column = (1 - 1) * 4 + 2, (2 - 1) * 4 + 3
     direct = NORMALIZED_ORF_SCALE^2 * K[1, 2, 2, 3] * M[2, 3] / T
@@ -1311,8 +1275,8 @@ end
     )
     mask = Bool[1 0 1 1; 1 1 0 1; 0 1 1 1]
     for mask_choice in (nothing, mask)
-        full = distribution(wide, model; mask = mask_choice, shot_noise = ShotNoise.Full())
-        parts = shot_noise_components(wide, model, Λ; mask = mask_choice)
+        full = _family(wide, model; mask = mask_choice, shot_noise = ShotNoise.Full())
+        parts = _shot_noise_components(wide, model, Λ; mask = mask_choice)
         @test keys(parts) == (:count, :intensity, :linear, :circular)
         shot = Matrix(covariance_components(full, Λ).shot)
         total = Matrix(parts.count) +
@@ -1329,8 +1293,8 @@ end
         freqs = GWBackground.frequencies(wide)
         T = kwargs.segment_duration
         stokes = gl_stokes(_DETECTORS, freqs, 64)
-        M = intensity_second_moment(model, freqs, Λ)
-        rate = total_merger_rate(model, Λ)
+        M = _second_moment(model, freqs, Λ)
+        rate = _total_rate(model, Λ)
         μ = cross_correlation_vector(full, expected_cross_correlation(full, Λ))
         # Build an independent dense Gaussian from direct angular integration.
         entries = [fldmod1(i, length(freqs)) for i in full.index]
@@ -1359,7 +1323,7 @@ end
         @test parts.count[row, column] != 0
     end
 
-    none = shot_noise_components(wide, model, merge(Λ, (; R₀ = 0.0)); mask)
+    none = _shot_noise_components(wide, model, merge(Λ, (; R₀ = 0.0)); mask)
     @test all(iszero, Matrix(none.count)) && all(iszero, Matrix(none.intensity))
     @test all(iszero, Matrix(none.linear)) && all(iszero, Matrix(none.circular))
     @test size(none.count) == (count(mask), count(mask))

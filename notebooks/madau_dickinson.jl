@@ -51,12 +51,12 @@ begin
     using GWBackground
     using Hubble: FlatLCDM
     using GWBackground:
-        CompactBinaryBackground,
+        CBCBackgroundSpectrumProblem,
         CrossCorrelationEstimator,
+        MonteCarlo,
         Network,
         ReferenceIntensityCatalog,
         ShotNoise,
-        UniformWeights,
         distribution,
         effective_psd,
         expected_cross_correlation,
@@ -65,7 +65,7 @@ begin
         likelihood,
         simulate,
         snr,
-        spectral_density,
+        solve,
         Ωgw
     using GWDistributions:
         MadauDickinson,
@@ -76,7 +76,6 @@ begin
         UniformCosine,
         UniformTidal,
         extrinsic,
-        source_frame_density,
         year_to_second
 
     BLAS.set_num_threads(1)
@@ -189,11 +188,8 @@ The merger-rate history follows the Madau–Dickinson parameterization, normaliz
 """
 
 # ╔═╡ 1a2b3c4d-0006-4a00-8000-000000000006
-begin
-    # One law for both the fitted model and the simulated mock observation.
-    rate_model = MadauDickinson()
-    merger_rate(z, Λ) = source_frame_density(rate_model, z, Λ)
-end
+# One law for both the prediction and the simulated mock observation.
+merger_rate = MadauDickinson()
 
 # ╔═╡ 1a2b3c4d-0007-4a00-8000-000000000007
 function resolve_adtype(name::AbstractString)
@@ -232,19 +228,17 @@ begin
     _fiducial_cosmology = FlatLCDM(fiducials.H₀, fiducials.Ωₘ)
     _spin = UniformAlignedSpin(; a_max = 0.05)
     _tide = UniformTidal(; Λ_max = 2000.0)
-    _population = Population(;
-        source_frame_mass = OrderedUniformSourceMassPair(; source_mass_range...),
+    _population = Population(
+        OrderedUniformSourceMassPair(; source_mass_range...);
         spin_1z = _spin,
         spin_2z = _spin,
         lambda_1 = _tide,
         lambda_2 = _tide,
         inclination = UniformCosine(),
     )
-    _draws = QuasiMonteCarlo.sample(
-        num_sources,
-        _population[(:source_frame_mass, :spin_1z, :spin_2z, :lambda_1, :lambda_2)],
-        catalog_sampler,
-    )
+    # The catalog is face-on, so its proposal has no inclination.
+    _proposal = _population[filter(!=(:inclination), keys(_population))]
+    _draws = QuasiMonteCarlo.sample(num_sources, _proposal, catalog_sampler)
     _generator = IMRPhenomXAS_NRTidalv3(;
         minimum_frequency = first(catalog_frequencies),
         reference_frequency,
@@ -253,20 +247,18 @@ begin
         catalog_frequencies,
         _generator,
         _draws;
-        proposal_log_prob = zeros(num_sources),
+        proposal = _proposal,
         reference_redshift = reference_redshift,
         cosmology = _fiducial_cosmology,
     )
 end
 
 # ╔═╡ 1a2b3c4d-0012-4a00-8000-000000000012
-model = CompactBinaryBackground(
+algorithm = MonteCarlo(
     reference;
     num_redshift_nodes = num_redshift_nodes,
-    merger_rate = merger_rate,
     minimum_redshift = minimum_redshift,
     maximum_redshift = maximum_redshift,
-    weighting = UniformWeights(),
 )
 
 # ╔═╡ 1a2b3c4d-0013-4a00-8000-000000000013
@@ -275,16 +267,16 @@ begin
     # is a full `CrossCorrelationMeasurement` on the estimator grid. `likelihood` binds
     # either the measurement or the fiducial `(P, F)` mean matrix.
     family = if likelihood_variant === :diagonal
-        distribution(estimator, model; shot_noise = ShotNoise.None())
+        distribution(estimator, merger_rate, algorithm; shot_noise = ShotNoise.None())
     elseif likelihood_variant === :dense
-        distribution(estimator, model; shot_noise = ShotNoise.Full())
+        distribution(estimator, merger_rate, algorithm; shot_noise = ShotNoise.Full())
     else
         throw(ArgumentError("unsupported likelihood_variant $(repr(likelihood_variant))"))
     end
     signal = if observation.simulate
         rng = MersenneTwister(seed)
         redshifts = RedshiftDistribution(
-            rate_model;
+            merger_rate;
             params = fiducials,
             minimum_redshift,
             maximum_redshift,
@@ -315,8 +307,19 @@ Inspect the dimensionless gravitational-wave energy density $\Omega_{\mathrm{GW}
 """
 
 # ╔═╡ 1a2b3c4d-0016-4a00-8000-000000000016
-function plot_fiducial_omega_gw(model, fiducials, frequencies, eff_psd, observation_time)
-    Sh0 = spectral_density(model, frequencies, fiducials)
+function plot_fiducial_omega_gw(
+    merger_rate,
+    algorithm,
+    fiducials,
+    frequencies,
+    eff_psd,
+    observation_time,
+)
+    Sh0 = solve(
+        CBCBackgroundSpectrumProblem(merger_rate, frequencies),
+        algorithm;
+        Λ = fiducials,
+    )
     f = frequencies
     df = frequency_bin_width(f)
     ρ = snr(Sh0, eff_psd, observation_time, df)
@@ -343,7 +346,14 @@ function plot_fiducial_omega_gw(model, fiducials, frequencies, eff_psd, observat
 end
 
 # ╔═╡ 1a2b3c4d-0017-4a00-8000-000000000017
-plot_fiducial_omega_gw(model, fiducials, frequencies, eff_psd, estimator.observation_time)
+plot_fiducial_omega_gw(
+    merger_rate,
+    algorithm,
+    fiducials,
+    frequencies,
+    eff_psd,
+    estimator.observation_time,
+)
 
 # ╔═╡ 1a2b3c4d-0018-4a00-8000-000000000018
 md"""

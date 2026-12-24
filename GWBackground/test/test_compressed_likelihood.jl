@@ -1,18 +1,14 @@
+isdefined((@__MODULE__), :_RateLaw) || include("background_models.jl")
 using Hubble: FlatLCDM, luminosity_distance
 using Distributions: logpdf, mean
 using ForwardDiff
 using GWBackground:
-    AbstractBackground,
-    CompactBinaryBackground,
     CrossCorrelationEstimator,
     GWBackground,
-    InspiralBackground,
     Network,
     ReferenceIntensityCatalog,
-    Reweighting,
     ShotNoise,
     cross_correlation_vector,
-    distribution,
     expected_cross_correlation,
     likelihood,
     loglikelihood
@@ -23,7 +19,7 @@ using Test
 function _compressed_test_catalog(;
     frequencies = [1.0, 10.0, 30.0, 60.0, 120.0],
     merger_rate = (z, Λ) -> Λ.R₀ * (1 + z)^Λ.γ,
-    weighting = nothing,
+    intrinsic = nothing,
 )
     cosmology = FlatLCDM(67.66, 0.3)
     nfreq = length(frequencies)
@@ -35,35 +31,19 @@ function _compressed_test_catalog(;
         frequencies,
         intensity,
         intrinsic = (mass_1 = [30.0, 36.0], mass_2 = [20.0, 29.0]),
-        proposal_log_prob = zeros(2),
+        proposal = _flat_proposal(:mass_1, :mass_2),
         reference_redshift = 0.05,
         reference_distance = luminosity_distance(cosmology, 0.05),
     )
-    if weighting === nothing
-        return CompactBinaryBackground(
-            catalog;
-            num_redshift_nodes = 6,
-            merger_rate,
-            minimum_redshift = 0.05,
-            maximum_redshift = 1.2,
-        )
-    end
-    return CompactBinaryBackground(
+    return _catalog_background(
         catalog;
         num_redshift_nodes = 6,
         merger_rate,
         minimum_redshift = 0.05,
         maximum_redshift = 1.2,
-        weighting,
+        intrinsic,
     )
 end
-
-struct _CustomToyBackground <: AbstractBackground end
-GWBackground.spectral_density(
-    ::_CustomToyBackground,
-    frequencies::AbstractVector{<:Real},
-    Λ::NamedTuple,
-) = Λ.A .* (frequencies ./ 30.0).^Λ.α
 
 const _COMP_DETECTORS = Network([:H1, :L1, :V1])
 const _COMP_Λ₀ = (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 35.0, γ = 1.8)
@@ -80,35 +60,33 @@ end
 
 @testset "Compressed and projected likelihood dispatch" begin
     uniform_bg = _compressed_test_catalog()
-    reweighted_bg = _compressed_test_catalog(; weighting = Reweighting(
-        (intrinsic, Λ) -> [-0.5 * ((intrinsic.mass_1[i] - Λ.μ) / 2.0)^2 for i in 1:2],
-    ))
-    inspiral_bg = InspiralBackground(
+    reweighted_bg = _compressed_test_catalog(; intrinsic = _gaussian_target(2.0))
+    inspiral_bg = _inspiral_background(
         (z, Λ) -> Λ.R₀;
         minimum_redshift = 0.0,
         maximum_redshift = 1.0,
         minimum_component_mass = 10.0,
         maximum_component_mass = 30.0,
-        redshift_quadrature_order = 8,
+        num_redshift_nodes = 8,
     )
     frequencies = [20.0, 40.0, 60.0]
     X = ones(3, 3)
 
-    corr_none = distribution(
+    corr_none = _family(
         _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
         uniform_bg,
     )
-    corr_fixed = distribution(
+    corr_fixed = _family(
         _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
         uniform_bg;
         shot_noise = ShotNoise.Fixed(_COMP_Λ₀),
     )
-    corr_proj = distribution(
+    corr_proj = _family(
         _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
         uniform_bg;
         shot_noise = ShotNoise.Projected(_COMP_Λ₀; rank = 3),
     )
-    corr_full = distribution(
+    corr_full = _family(
         _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
         uniform_bg;
         shot_noise = ShotNoise.Full(),
@@ -124,7 +102,7 @@ end
             ShotNoise.Fixed(merge(_COMP_Λ₀, (; μ = 32.0))),
             ShotNoise.Full(),
         )
-        corr_rew = distribution(
+        corr_rew = _family(
             _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
             reweighted_bg;
             shot_noise,
@@ -132,14 +110,11 @@ end
         @test likelihood(corr_rew, X) isa GWBackground._DirectLikelihood
     end
 
-    corr_insp = distribution(
+    corr_insp = _family(
         _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
         inspiral_bg,
     )
-    corr_toy = distribution(
-        _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
-        _CustomToyBackground(),
-    )
+    corr_toy = _family(_compressed_estimator(_COMP_DETECTORS, frequencies, 0.5), _POWER_LAW)
     @test likelihood(corr_insp, X) isa GWBackground._DirectLikelihood
     @test likelihood(corr_toy, X) isa GWBackground._DirectLikelihood
 end
@@ -184,7 +159,7 @@ end
                 ShotNoise.Projected(_COMP_Λ₀; rank = cfg.rank),
             )
             for shot_noise in shot_options
-                corr = distribution(
+                corr = _family(
                     _compressed_estimator(_COMP_DETECTORS, cfg.frequencies, 0.6),
                     bg;
                     mask = cfg.mask,
@@ -231,13 +206,13 @@ end
     n_counted = count(mask)
     Λ₀ = merge(_COMP_Λ₀, (; R₀ = 200.0))
 
-    corr_full = distribution(
+    corr_full = _family(
         _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
         bg;
         mask,
         shot_noise = ShotNoise.Full(),
     )
-    corr_proj = distribution(
+    corr_proj = _family(
         _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
         bg;
         mask,
@@ -272,7 +247,7 @@ end
             ShotNoise.Fixed(_COMP_Λ₀),
             ShotNoise.Projected(_COMP_Λ₀; rank = 2),
         )
-        corr = distribution(
+        corr = _family(
             _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
             bad_rate_bg;
             shot_noise,
@@ -284,7 +259,7 @@ end
     end
 
     # Non-PD B + I in Projected -> -Inf without throwing PosDefException
-    corr_proj = distribution(
+    corr_proj = _family(
         _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
         _compressed_test_catalog();
         shot_noise = ShotNoise.Projected(_COMP_Λ₀; rank = 2),
@@ -302,7 +277,7 @@ end
     Λ_trigger = merge(_COMP_Λ₀, (; R₀ = 200.0))
     for shot_noise in (ShotNoise.None(), ShotNoise.Projected(_COMP_Λ₀; rank = 2))
         ℒ_field = likelihood(
-            distribution(
+            _family(
                 _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
                 field_err_bg;
                 shot_noise,
@@ -310,7 +285,7 @@ end
             X,
         )
         ℒ_bounds = likelihood(
-            distribution(
+            _family(
                 _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
                 bounds_err_bg;
                 shot_noise,
@@ -325,8 +300,8 @@ end
 @testset "Compressed vs direct warmed-up timing and allocations" begin
     frequencies = collect(range(20.0, 110.0; length = 40))
     bg = _compressed_test_catalog(; frequencies = collect(range(10.0, 120.0; length = 40)))
-    corr_none = distribution(_compressed_estimator(_COMP_DETECTORS, frequencies, 1.0), bg)
-    corr_proj = distribution(
+    corr_none = _family(_compressed_estimator(_COMP_DETECTORS, frequencies, 1.0), bg)
+    corr_proj = _family(
         _compressed_estimator(_COMP_DETECTORS, frequencies, 1.0),
         bg;
         shot_noise = ShotNoise.Projected(_COMP_Λ₀; rank = 8),

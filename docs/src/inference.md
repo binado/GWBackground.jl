@@ -9,7 +9,7 @@ CurrentModule = GWBackground
 - `frequencies` are in Hz. Each frequency band is uniformly spaced; [`frequencies`](@ref)`(x)` returns the flat `Vector{Float64}` of bin centers in band order for an estimator or a measurement.
 - A [`CrossCorrelationEstimator`](@ref) fixes the [`Network`](@ref), one or more uniform frequency bands (stored in `bands`) and the segmentation: `num_segments` segments of `segment_duration` seconds. Its derived field `observation_time` is the total exposure `num_segments * segment_duration` in seconds; there is no independent time override.
 - Observation times, segment durations and Hubble constants may be plain numbers in seconds and km/s/Mpc, or [DynamicQuantities](https://github.com/JuliaPhysics/DynamicQuantities.jl) quantities such as `1u"yr"`. Quantities are converted where they enter and wrong dimensions throw a `DimensionError`; results are always plain numbers. For quantities in `Λ`, only `H₀` is converted.
-- `total_merger_rate(bg, Λ)` returns the observer-frame merger rate in Hz ($\mathrm{s}^{-1}$).
+- `total_merger_rate` in [`BackgroundMoments`](@ref) is the observer-frame merger rate in Hz ($\mathrm{s}^{-1}$), integrated over the redshift window of the algorithm.
 
 A [`CrossCorrelationMeasurement`](@ref) stores the segment-averaged pair statistic $X_{ab}(f)$ in Hz$^{-1}$. Where the overlap reduction function is nonzero, it relates to the draft's overlap-normalized estimator by
 
@@ -23,13 +23,13 @@ At fixed hyperparameters $\Lambda$, the mean across realizations is
 \mathbb{E}[X_{ab}(f)\mid\Lambda] = \Gamma_{ab}(f)\,S_h(f \mid \Lambda),
 ```
 
-where $S_h(f \mid \Lambda)$ is the one-sided strain spectral density returned by [`spectral_density`](@ref). The normalized sky measure $d\Omega/(4\pi)$ gives `NORMALIZED_ORF_SCALE` = $5/2$, equivalent to a prefactor of $5/(8\pi)$ with $d\Omega$.
+where $S_h(f \mid \Lambda)$ is the one-sided strain spectral density that solves a [`CBCBackgroundSpectrumProblem`](@ref). The normalized sky measure $d\Omega/(4\pi)$ gives `NORMALIZED_ORF_SCALE` = $5/2$, equivalent to a prefactor of $5/(8\pi)$ with $d\Omega$.
 
 At an overlap zero, $X_{ab}(f)$ is still defined and can fluctuate around its zero mean. Dividing by $\Gamma_{ab}(f)$ would be undefined there. The likelihood works directly with $X$ and its covariance, so these bins remain eligible for analysis.
 
 ## One estimator for simulation and inference
 
-The same [`CrossCorrelationEstimator`](@ref) drives the simulation ([`simulate`](@ref), or [`simulation`](@ref) for a fixed spectrum) and binds a population background with [`distribution`](@ref), so simulated data and the fitted model share one observing configuration:
+The same [`CrossCorrelationEstimator`](@ref) drives the simulation ([`simulate`](@ref), or [`simulation`](@ref) for a fixed spectrum) and binds a predicted background with [`distribution`](@ref), so simulated data and the fitted model share one observing configuration:
 
 ```julia
 estimator = CrossCorrelationEstimator(
@@ -42,7 +42,7 @@ pop = merge(intrinsic, extrinsic(redshifts))
 measurement = simulate(rng, estimator, pop, generator; detector_noise = true)
 
 # Inference: a callable Gaussian family of the counted vector.
-family = distribution(estimator, background; shot_noise = ShotNoise.Full())
+family = distribution(estimator, merger_rate, algorithm; shot_noise = ShotNoise.Full())
 ℒ = likelihood(family, measurement)
 loglikelihood(ℒ, Λ)
 ```
@@ -65,7 +65,7 @@ low  = CrossCorrelationEstimator(network, 5.0:1.0:200.0; num_segments, segment_d
 high = CrossCorrelationEstimator(network, 203.0:5.0:1023.0; num_segments, segment_duration)
 e = vcat(low, high)
 m = simulate(rng, e, pop, generator; detector_noise = true)
-family = distribution(e, background; shot_noise = ShotNoise.Full())
+family = distribution(e, merger_rate, algorithm; shot_noise = ShotNoise.Full())
 ℒ = likelihood(family, m)
 ```
 
@@ -124,7 +124,7 @@ measurement = project_background(rng, estimator, segments, generator;
 
 ## Shot-noise budget and amplitude weights
 
-[`shot_noise_components`](@ref)`(estimator, background, Λ; mask = nothing)` returns `(; count, intensity, linear, circular)`, the physical split of the `ShotNoise.Full()` shot covariance on the same counted entries. It is computed on demand and adds nothing to regular families. [`amplitude_weights`](@ref)`(family, Λ)` (or `amplitude_weights(μ, Σ)` for a mean and covariance already in hand) returns the minimum-variance weights for an overall amplitude for every shot-noise strategy, with `amplitude_estimate` and `amplitude_variance` applying them.
+[`shot_noise_components`](@ref)`(estimator, merger_rate, algorithm, Λ; mask = nothing)` returns `(; count, intensity, linear, circular)`, the physical split of the `ShotNoise.Full()` shot covariance on the same counted entries. It is computed on demand and adds nothing to regular families. [`amplitude_weights`](@ref)`(family, Λ)` (or `amplitude_weights(μ, Σ)` for a mean and covariance already in hand) returns the minimum-variance weights for an overall amplitude for every shot-noise strategy, with `amplitude_estimate` and `amplitude_variance` applying them.
 
 ## Migration from the single-grid layout
 
@@ -132,23 +132,77 @@ measurement = project_background(rng, estimator, segments, generator;
 - A measurement no longer binds to a family on the same grid by frequency equality alone. Pair labels and bands must match, and a mismatch is an `ArgumentError` rather than a `DimensionMismatch`.
 - Measurement files are plain JLD2 objects: `JLD2.save_object(path, measurement)` and `JLD2.load_object(path)`. The HDF5 reader and writer (and `BACKGROUND_FORMAT_VERSION`) are gone, so Python `astrogwb` files are no longer read. JLD2 stores the struct as is, so regenerate observations from their source configuration after a field change, and invalidate any cache keyed on old files or on the old measurement fields.
 
-## Frequency-grid-independent backgrounds and callables
+## Prediction problems and algorithms
 
-Background models such as [`CompactBinaryBackground`](@ref) and [`InspiralBackground`](@ref) are constructed without an observed frequency grid. Evaluate them on a supported frequency grid (in Hz), or bind the grid once to obtain a reusable callable `Λ -> ...`:
+A problem states what to predict and an algorithm states how. Both use the [CommonSolve.jl](https://github.com/SciML/CommonSolve.jl) functions `init` and `solve`:
 
 ```julia
-S_h = spectral_density(bg, frequencies, Λ)   # direct evaluation
-f_S = spectral_density(bg, frequencies)       # reusable callable: f_S(Λ)
+using GWDistributions: MadauDickinson, OrderedUniformSourceMassPair, Population
+
+merger_rate = MadauDickinson()                       # reads R₀, γ, κ and z_peak from Λ
+problem = CBCBackgroundSpectrumProblem(merger_rate, frequencies)
+algorithm = MonteCarlo(catalog;
+    minimum_redshift = 0.1, maximum_redshift = 2.0, num_redshift_nodes = 16)
+
+S_h = solve(problem, algorithm; Λ)                   # one evaluation
+solver = init(problem, algorithm)                    # prepare once
+S_h = solver(Λ)                                      # reuse for many Λ
 ```
 
-The same factory/callable pattern applies to a Gaussian family from [`distribution`](@ref):
+[`CBCBackgroundMomentsProblem`](@ref) takes the same arguments and also returns the intensity second moment and the total merger rate, as [`BackgroundMoments`](@ref). Solvers are read-only, so threads and chains can share one.
+
+| Algorithm | Intrinsic population at `Λ` | Spectrum | Moments |
+|:--|:--|:--|:--|
+| [`MonteCarlo`](@ref) | The catalog proposal. `intrinsic` must be omitted. | Yes | Yes |
+| [`ImportanceSampling`](@ref) | `intrinsic(Λ)`, with the same columns as the proposal. | Yes | Yes |
+| [`InspiralApproximation`](@ref) | `intrinsic(Λ)`, with an `OrderedUniformSourceMassPair` for the masses. | Yes | No |
+
+To infer intrinsic parameters, pass a function from `Λ` to the target population. The catalog scores its original draws under both laws:
+
+```julia
+target(Λ) = Population(OrderedUniformSourceMassPair(; low = Λ.low, high = Λ.high))
+problem = CBCBackgroundMomentsProblem(merger_rate, frequencies; intrinsic = target)
+moments = solve(problem, ImportanceSampling(catalog; window...); Λ)
+```
+
+The target must stay inside the support of the proposal: draws outside the target get zero weight, but regions the proposal never drew cannot be recovered. The likelihood diagnostic `importance_relative_ess` measures how well the catalog covers the target.
+
+A rate law is any `GWDistributions.AbstractSourceFrameDensity`. For your own, annotate `z::Real`:
+
+```julia
+struct ConstantRate <: GWDistributions.AbstractSourceFrameDensity end
+GWDistributions.source_frame_density(::ConstantRate, z::Real, Λ) = Λ.R₀
+```
+
+A new way to compute the spectrum is an algorithm type with one `init` method. It then works with `solve` and, with `ShotNoise.None()`, with [`distribution`](@ref). Adding a method for `CBCBackgroundMomentsProblem` that returns [`BackgroundMoments`](@ref) also enables `ShotNoise.Full()` and `ShotNoise.Fixed`:
+
+```julia
+using CommonSolve: CommonSolve
+using GWDistributions: source_frame_density
+
+# A fixed inspiral shape whose amplitude scales with the local merger rate.
+struct RateScaledPowerLaw
+    amplitude::Float64  # Hz⁻¹ at `pivot`, per Gpc⁻³ yr⁻¹
+    pivot::Float64      # Hz
+end
+function CommonSolve.init(problem::CBCBackgroundSpectrumProblem, algorithm::RateScaledPowerLaw)
+    shape = algorithm.amplitude .* (problem.frequencies ./ algorithm.pivot) .^ (-7 / 3)
+    return Λ -> source_frame_density(problem.merger_rate, 0.0, Λ) .* shape
+end
+
+solve(CBCBackgroundSpectrumProblem(merger_rate, frequencies), RateScaledPowerLaw(1e-49, 25.0); Λ)
+```
+
+The problem requires a rate law, because the rate is part of what is predicted, not of how. A background without one, such as a cosmological power law, needs its own problem type. That type works with `solve`, but [`distribution`](@ref) only builds the `CBC` problems.
+
+The reusable-callable pattern also applies to a Gaussian family from [`distribution`](@ref):
 
 - `expected_cross_correlation(family)` returns `Λ -> expected_cross_correlation(family, Λ)` (a `P × F` matrix).
 - `covariance(family)` returns `Λ -> covariance(family, Λ)` (an `N × N` symmetric matrix in pair-major counted order).
 
 ## Pair-major counted mask ordering
 
-[`distribution`](@ref)`(estimator, background; mask = nothing, shot_noise = ShotNoise.None())` prepares the family once from the estimator's network, grid and exposure, an optional `mask` and a `shot_noise` strategy:
+[`distribution`](@ref)`(estimator, merger_rate, algorithm; intrinsic = nothing, cosmology = FlatLCDM, mask = nothing, shot_noise = ShotNoise.None())` prepares the family once from the estimator's network, grid and exposure, an optional `mask` and a `shot_noise` strategy:
 
 - `mask` may be `nothing`, a `Bool` vector of length `F`, or a `Bool` matrix of size `(P, F)` in [`detector_pairs`](@ref) order.
 - Counted entries are those kept by `mask` that also have finite detector noise. The noise in each counted bin must be positive.
@@ -157,7 +211,7 @@ The same factory/callable pattern applies to a Gaussian family from [`distributi
 
 ## Shot-noise variants and likelihoods
 
-The default `ShotNoise.None()` uses detector noise alone. `ShotNoise.Full()` is the reference for proposal-dependent shot covariance. `ShotNoise.Fixed(Λ₀)` and `ShotNoise.Projected(Λ₀; rank = 40)` approximate it. All three require a [`CompactBinaryBackground`](@ref). The projected variant also requires `UniformWeights()`.
+The default `ShotNoise.None()` uses detector noise alone. `ShotNoise.Full()` is the reference for proposal-dependent shot covariance. `ShotNoise.Fixed(Λ₀)` and `ShotNoise.Projected(Λ₀; rank = 40)` approximate it. All three require an algorithm that solves a [`CBCBackgroundMomentsProblem`](@ref). The projected variant requires [`MonteCarlo`](@ref).
 
 Bind a measurement or a `(P, F)` cross-correlation matrix `X` to `family` with [`likelihood`](@ref)`(family, measurement)` or `likelihood(family, X)`, and score proposals with `loglikelihood(ℒ, Λ)`. See [Noise models and shot-noise variants](noise-models.md) for the mathematical details and automatic QR compression.
 
@@ -168,7 +222,7 @@ For predictive workflows or diagnostics, sample a length-`N` counted vector from
 [`gwbackground_turing_model`](@ref)`(ℒ, prior_model)` constructs a Turing `@model` from a bound likelihood `ℒ` and a `prior_model` returning a hyperparameter `NamedTuple` `Λ`:
 
 - The normalized log likelihood is accumulated directly via `Turing.@addlogprob!`; there is **no** explicit `data ~ ...` observed site. Use `family(Λ)` for counted-vector draws or [`simulate`](@ref) for full measurements in posterior predictive workflows.
-- For [`CompactBinaryBackground`](@ref), evaluations record the derived sites `total_merger_rate` (observer-frame Hz) and `importance_relative_ess`.
+- With [`MonteCarlo`](@ref) and [`ImportanceSampling`](@ref), evaluations record the derived sites `total_merger_rate` (observer-frame Hz) and `importance_relative_ess`.
 - Pin nuisance parameters with standard Turing conditioning (`tm | (; R₀ = 30.0)`).
 
 ## End-to-end workflow
@@ -180,13 +234,20 @@ using Hubble: FlatLCDM
 using Distributions: Uniform
 using FrequencyDomainWaveforms: IMRPhenomXAS
 using GWBackground
-using GWDistributions: year_to_second
+using GWDistributions:
+    AbstractSourceFrameDensity,
+    GWDistributions,
+    OrderedUniformSourceMassPair,
+    Population,
+    year_to_second
 using JLD2
 using Random: Xoshiro
 using Turing
 
 Λ₀ = (; H₀ = 67.66, Ωₘ = 0.3096, R₀ = 30.0)
-merger_rate(z, Λ) = Λ.R₀  # Gpc⁻³ yr⁻¹
+struct ConstantRate <: AbstractSourceFrameDensity end
+GWDistributions.source_frame_density(::ConstantRate, z::Real, Λ) = Λ.R₀  # Gpc⁻³ yr⁻¹
+masses = Population(OrderedUniformSourceMassPair(; low = 1.0, high = 2.5))
 redshifts = (; minimum_redshift = 0.05, maximum_redshift = 1.0)
 
 # Build the face-on catalog on its own reference frequency grid.
@@ -194,18 +255,21 @@ catalog = ReferenceIntensityCatalog(
     5.0:1.0:200.0,
     IMRPhenomXAS(; minimum_frequency = 5.0, reference_frequency = 50.0),
     (; source_frame_mass_1 = [1.8, 2.3], source_frame_mass_2 = [1.2, 1.8]);
-    proposal_log_prob = zeros(2),
+    proposal = masses,
     reference_redshift = redshifts.minimum_redshift,
     cosmology = FlatLCDM(Λ₀.H₀, Λ₀.Ωₘ),
 )
-cbc = CompactBinaryBackground(catalog; merger_rate, redshifts..., num_redshift_nodes = 8)
 
-inspiral = InspiralBackground(
-    merger_rate;
-    redshifts...,
-    minimum_component_mass = 1.0,
-    maximum_component_mass = 2.5,
-    redshift_quadrature_order = 8,
+# Each entry holds an algorithm and the intrinsic population it needs, if any.
+models = (;
+    cbc = (;
+        algorithm = MonteCarlo(catalog; redshifts..., num_redshift_nodes = 8),
+        intrinsic = nothing,
+    ),
+    inspiral = (;
+        algorithm = InspiralApproximation(; redshifts..., num_redshift_nodes = 8),
+        intrinsic = Λ -> masses,
+    ),
 )
 
 # One year of observation analysed as one effective segment.
@@ -216,7 +280,10 @@ estimator = CrossCorrelationEstimator(
 )
 
 # Simulate one detector-noise realization and round-trip it through JLD2.
-injection = FixedSpectrumInjection(spectral_density(cbc, grid, Λ₀))
+spectra = map(models) do (; algorithm, intrinsic)
+    solve(CBCBackgroundSpectrumProblem(ConstantRate(), grid; intrinsic), algorithm; Λ = Λ₀)
+end
+injection = FixedSpectrumInjection(spectra.cbc)
 mock = rand(Xoshiro(42), simulation(estimator, injection; detector_noise = true))
 measurement = mktempdir() do directory
     path = joinpath(directory, "measurement.jld2")
@@ -224,13 +291,10 @@ measurement = mktempdir() do directory
     JLD2.load_object(path)
 end
 
-backgrounds = (; cbc, inspiral)
-spectra = map(bg -> spectral_density(bg, grid, Λ₀), backgrounds)
-
 # Exclude bins below 40 Hz for the H1–L1 pair only.
 mask = [pair != (:H1, :L1) || f >= 40.0 for pair in detector_pairs(network), f in grid]
-likelihoods = map(backgrounds) do background
-    family = distribution(estimator, background; mask)
+likelihoods = map(models) do (; algorithm, intrinsic)
+    family = distribution(estimator, ConstantRate(), algorithm; intrinsic, mask)
     likelihood(family, measurement)
 end
 logL = map(ℒ -> loglikelihood(ℒ, Λ₀), likelihoods)
@@ -254,10 +318,15 @@ The table below maps removed transitional APIs to the current API. External call
 | Removed API | Current API | Notes |
 |:--|:--|:--|
 | `ReferenceCatalog` | [`ReferenceIntensityCatalog`](@ref) | Stores face-on intensities on a reference frequency grid. |
-| `AbstractBackgroundModel` | [`AbstractBackground`](@ref) | Implement `spectral_density(bg, frequencies, Λ)` for a custom background. |
-| `CatalogModel(ref; frequencies, ...)` | [`CompactBinaryBackground`](@ref)`(ref; ...)` | Supply the observed grid when evaluating or binding the background. Replace `UniformWeights(; cache_second_moment = ...)` with `UniformWeights()`. |
-| `spectral_density(bg, Λ)` | [`spectral_density`](@ref)`(bg, frequencies, Λ)` | Two-arg `spectral_density(bg, frequencies)` returns a callable `Λ -> ...`. |
-| `background_moments(bg, Λ)` | [`background_moments`](@ref)`(bg, frequencies, Λ)` | Two-arg `background_moments(bg, frequencies)` returns a callable `Λ -> ...`. |
+| `AbstractBackgroundModel`, `AbstractBackground` | An algorithm type with a `CommonSolve.init(problem::CBCBackgroundSpectrumProblem, algorithm)` method | The method returns a callable `Λ -> spectrum`. |
+| `CatalogModel(ref; ...)`, `CompactBinaryBackground(ref; merger_rate, cosmology, weighting = UniformWeights(), window...)` | [`MonteCarlo`](@ref)`(ref; window...)` | The rate law and cosmology go in the problem, or in [`distribution`](@ref). |
+| `CompactBinaryBackground(ref; weighting = Reweighting(log_prob), ...)` | [`ImportanceSampling`](@ref)`(ref; window...)` with `intrinsic = Λ -> Population(; ...)` | The densities come from the target population and `ref.proposal`. |
+| `InspiralBackground(rate; minimum_component_mass, maximum_component_mass, redshift_quadrature_order, ...)` | [`InspiralApproximation`](@ref)`(; ..., num_redshift_nodes)` with `intrinsic = Λ -> Population(OrderedUniformSourceMassPair(; low, high))` | The mass bounds may depend on `Λ`. |
+| `ReferenceIntensityCatalog(...; proposal_log_prob)` | [`ReferenceIntensityCatalog`](@ref)`(...; proposal)` | Pass the `Population` the draws came from. Regenerate stored catalogs from their draws. |
+| `merger_rate(z, Λ)` functions | A `GWDistributions.AbstractSourceFrameDensity` | |
+| `spectral_density(bg, frequencies, Λ)` | `solve(`[`CBCBackgroundSpectrumProblem`](@ref)`(rate, frequencies), algorithm; Λ)` | `init(problem, algorithm)` replaces the two-argument form. |
+| `background_moments(bg, frequencies, Λ)`, `intensity_second_moment(bg, frequencies, Λ)`, `total_merger_rate(bg, Λ)` | `solve(`[`CBCBackgroundMomentsProblem`](@ref)`(rate, frequencies), algorithm; Λ)` | Fields `spectral_density`, `intensity_second_moment` and `total_merger_rate`. `total_merger_rate` of a distribution comes from GWDistributions. |
+| `importance_relative_ess(bg, Λ)` | The Turing site `importance_relative_ess`, or [`relative_ess`](@ref)`(log_weights)` | |
 | `BackgroundDraw` | [`CrossCorrelationMeasurement`](@ref) | Store it with `JLD2.save_object`; the Julia `X` field replaces `pair_spectral_density`. |
 | `simulate_background(...)` | [`simulate`](@ref)`(rng, estimator, pop, generator; detector_noise)` | Each call is a full-grid measurement; for a fixed strain spectrum use `rand(rng, `[`simulation`](@ref)`(estimator, `[`FixedSpectrumInjection`](@ref)`(Sₕ)))`. |
 | `isotropic_overlap_reduction_function`, `overlap_reduction_function`, `pairwise_overlap_reduction_function`, `stokes_overlap_reduction_functions(net, freqs)` | [`orf`](@ref)`(det1, det2, freqs)`, `orf(detectors, freqs)`, `orf(`[`Stokes`](@ref)`(), net, freqs)` | One function, selected by its arguments. |
@@ -268,16 +337,16 @@ The table below maps removed transitional APIs to the current API. External call
 | `supports_tidal_parameters(generator)` | `AbstractWaveforms.supports_tides(generator)` | |
 | `cross_correlation_estimator(X, net, freqs)` | [`network_spectral_density_estimator`](@ref)`(X, net, freqs)` | Combines detector pairs into a single spectrum. |
 | `pair_cross_power_std(net, freqs; ...)` | [`σ`](@ref)`(net, freqs; ...)` | Returns detector-only standard deviations in `(P, F)` order. |
-| `DetectorNoise(net, freqs; ...)` | [`distribution`](@ref)`(estimator, bg; shot_noise = ShotNoise.None(), ...)` | `estimator = CrossCorrelationEstimator(net, freqs; num_segments, segment_duration)` supplies network, grid and exposure; the family binds background, mask, and shot-noise strategy. |
-| `DetectorAndShotNoise(net, freqs, sky; ...)` | [`distribution`](@ref)`(estimator, bg; shot_noise = ShotNoise.Full(), ...)` | Pass `ShotNoise.Fixed(Λ₀)` or `ShotNoise.Projected(Λ₀; rank)` directly. |
-| `ShotNoise.Fixed(model, Λ₀)` | `ShotNoise.Fixed(Λ₀)` | The background is already bound by `distribution`. |
-| `ShotNoise.Projected(model, Λ₀; rank)` | `ShotNoise.Projected(Λ₀; rank)` | The background is already bound by `distribution`. |
+| `DetectorNoise(net, freqs; ...)` | [`distribution`](@ref)`(estimator, merger_rate, algorithm; shot_noise = ShotNoise.None(), ...)` | `estimator = CrossCorrelationEstimator(net, freqs; num_segments, segment_duration)` supplies network, grid and exposure; the family binds prediction, mask, and shot-noise strategy. |
+| `DetectorAndShotNoise(net, freqs, sky; ...)` | [`distribution`](@ref)`(estimator, merger_rate, algorithm; shot_noise = ShotNoise.Full(), ...)` | Pass `ShotNoise.Fixed(Λ₀)` or `ShotNoise.Projected(Λ₀; rank)` directly. |
+| `ShotNoise.Fixed(model, Λ₀)` | `ShotNoise.Fixed(Λ₀)` | The prediction is already bound by `distribution`. |
+| `ShotNoise.Projected(model, Λ₀; rank)` | `ShotNoise.Projected(Λ₀; rank)` | The prediction is already bound by `distribution`. |
 | `fix_shot_noise(obs, bg, Λ₀)` | `ShotNoise.Fixed(Λ₀)` in `distribution` | Precompute fixed shot covariance when preparing the family. |
 | `observation_vector(obs, X)` | [`cross_correlation_vector`](@ref)`(family, X)` | Extracts counted `(P, F)` entries in pair-major order. |
 | `mean_cross_power(obs, m)` | [`expected_cross_correlation`](@ref)`(family, Λ)` | Returns the `(P, F)` matrix; `cross_correlation_vector` extracts counted entries. |
 | `covariance(obs, m)` / `distribution(obs, m)` | [`covariance`](@ref)`(family, Λ)` / `family(Λ)` | Parameterized directly by `Λ` rather than `BackgroundMoments`; `family(Λ)` is the Gaussian law of the counted vector. |
-| `CrossCorrelationModel(bg, net, freqs; observation_time, ...)` | [`distribution`](@ref)`(`[`CrossCorrelationEstimator`](@ref)`(net, freqs; num_segments, segment_duration), bg; ...)` | Exposure comes from the estimator's segmentation. For a total-time-only analysis use one effective segment of that duration. |
-| `distribution(correlation, Λ)` | `family(Λ)` | Call the family returned by `distribution(estimator, bg; ...)`. |
+| `CrossCorrelationModel(bg, net, freqs; observation_time, ...)` | [`distribution`](@ref)`(`[`CrossCorrelationEstimator`](@ref)`(net, freqs; num_segments, segment_duration), merger_rate, algorithm; ...)` | Exposure comes from the estimator's segmentation. For a total-time-only analysis use one effective segment of that duration. |
+| `distribution(correlation, Λ)` | `family(Λ)` | Call the family returned by `distribution(estimator, merger_rate, algorithm; ...)`. |
 | `simulate_cross_correlation(rng, ...; simulate_detector_noise)` | [`simulate`](@ref)`(rng, estimator, pop, generator; detector_noise)` | Strain spectra become `rand(rng, `[`simulation`](@ref)`(estimator, `[`FixedSpectrumInjection`](@ref)`(Sₕ)))`. |
 | `draw_event_pool(sampler, intrinsic, redshifts, n)` | `rand(rng, pop, n)` or `QuasiMonteCarlo.sample(n, pop, alg)`, with `pop = merge(intrinsic, extrinsic(redshifts))`, then [`with_luminosity_distance`](@ref)`(events, redshifts)` | The draws themselves carry no `luminosity_distance`. Observer rate: `total_merger_rate(pop[:redshift])`. Simulations no longer take a pool; regenerate cached pools and draws. |
 | `rand(rng, simulation(estimator, CBCBackgroundInjection(sources, generator; observer_rate_hz)))` | [`simulate`](@ref), or [`draw_num_events_per_segment`](@ref), [`split_events_into_segments`](@ref) and [`project_background`](@ref) | See [Simulating CBC observations](@ref). |

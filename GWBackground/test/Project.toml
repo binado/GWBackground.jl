@@ -1,5 +1,6 @@
 [deps]
 AbstractWaveforms = "3fb2fa8e-f79f-4f1b-b19c-601ed048030f"
+CommonSolve = "38540f10-b2f7-11e9-35d8-d573e4eb0ff2"
 Hubble = "2d447719-857e-46c1-9a42-11db63d1a3c6"
 Distributions = "31c24e10-a181-5473-b8eb-7969acd0382f"
 DynamicQuantities = "06fc5a27-2a28-4c7c-a15d-362465fb6821"
@@ -19,6 +20,7 @@ Turing = "fce5fe82-541a-59a6-adf8-730c64b5f9a0"
 
 [compat]
 AbstractWaveforms = "0.6"
+CommonSolve = "0.2"
 Hubble = "0.7"
 Distributions = "0.25.123"
 DynamicQuantities = "1.14"

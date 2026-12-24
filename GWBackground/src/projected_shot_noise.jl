@@ -1,9 +1,25 @@
-_mean_spectrum_nodes(prepared::_PreparedCompactBinaryBackground) = INCLINATION_MEAN .*
-    prepared.node_intensity
+_mean_spectrum_nodes(prepared::_PreparedCatalog) = INCLINATION_MEAN .*
+    prepared.draws.node_intensity
 
 function _reduced_shot_covariance(shot, weights)
     r = size(shot.basis, 2)
     return Symmetric(reshape(_contract_intensity(shot.nodes, weights), r, r))
+end
+
+# Mean, reduced shot covariance and total rate at `Λ` from the fixed node responses.
+function _projected_prediction(family, Λ::NamedTuple)
+    prepared = family.solver.prepared
+    shot = family.shot
+    state = _kernel_state(prepared, Λ)
+    sol = _distance_solution(prepared, state)
+    return (;
+        spectral_density = _contract_intensity(shot.mean_nodes, state.kernel),
+        reduced = _reduced_shot_covariance(
+            shot,
+            _second_moment_weights(prepared, state, sol),
+        ),
+        total_merger_rate = _total_merger_rate(prepared, state, sol),
+    )
 end
 
 function _dense_projected_shot(basis, std, reduced)

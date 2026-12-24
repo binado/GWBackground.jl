@@ -10,8 +10,8 @@ The root repository is organized as a monorepo comprised of different small pack
 
 | Path | Role |
 |------|------|
-| [`GWBackground/`](GWBackground/) | Core library: redshift and spectral-density evaluation, detector PSDs/ORFs, `ReferenceIntensityCatalog` and `CompactBinaryBackground`, `InspiralBackground`, a shared observing setup (`CrossCorrelationEstimator`) for background simulation (`simulate` or its stages `draw_num_events_per_segment`, `split_events_into_segments`, `project_background`; `simulation` with `FixedSpectrumInjection`) and Gaussian pair likelihoods (`distribution`, `ShotNoise`, `likelihood`), a `ForwardDiff` AD hook via package extension, and Turing model construction |
-| [GWDistributions](https://github.com/binado/GravitationalWaves.jl/tree/main/packages/GWDistributions) | Population distributions from `packages/GWDistributions` in GravitationalWaves.jl, pinned together with the waveform and source-parameter packages at [GravitationalWaves.jl#268](https://github.com/binado/GravitationalWaves.jl/pull/268). Not a workspace member. |
+| [`GWBackground/`](GWBackground/) | Core library: redshift and spectral-density evaluation, detector PSDs/ORFs, `ReferenceIntensityCatalog`, spectra and moments as CommonSolve problems (`CBCBackgroundSpectrumProblem`, `CBCBackgroundMomentsProblem`) solved with `MonteCarlo`, `ImportanceSampling` or `InspiralApproximation`, a shared observing setup (`CrossCorrelationEstimator`) for background simulation (`simulate` or its stages `draw_num_events_per_segment`, `split_events_into_segments`, `project_background`; `simulation` with `FixedSpectrumInjection`) and Gaussian pair likelihoods (`distribution`, `ShotNoise`, `likelihood`), a `ForwardDiff` AD hook via package extension, and Turing model construction |
+| [GWDistributions](https://github.com/binado/GravitationalWaves.jl/tree/main/packages/GWDistributions) | Population distributions from `packages/GWDistributions` in GravitationalWaves.jl, pinned together with the waveform and source-parameter packages at [GravitationalWaves.jl#272](https://github.com/binado/GravitationalWaves.jl/pull/272). Not a workspace member. |
 | [Hubble.jl](https://github.com/binado/Hubble.jl) | FLRW cosmology (`FlatLCDM`, `FlatWCDM`, `FlatW0WaCDM`, `solve`). Not a workspace member; declared as a git source at v0.7. |
 | [`notebooks/`](notebooks/) | **Canonical MCMC workflows** (Pluto / Jupytext): model configuration, NUTS sampling, diagnostics. |
 | [`scripts/`](scripts/) | Developer utilities (chain tools, fixture generation, detector noise-curve sync). |
@@ -74,10 +74,10 @@ and version aliases when releases are published.
 
 ### Data and model assembly
 
-1. Build a [`ReferenceIntensityCatalog`](GWBackground/src/catalog/reference.jl) of face-on intensities on a linear frequency grid.
-2. Wrap it in a `CompactBinaryBackground`. `H₀` scales the spectrum as `φ⁻¹` and `R₀` as `φ`, with the catalog reference distance held fixed.
+1. Build a [`ReferenceIntensityCatalog`](GWBackground/src/catalog/reference.jl) of face-on intensities on a linear frequency grid, with the `Population` its draws came from as `proposal`.
+2. Choose a `GWDistributions` rate law such as `MadauDickinson()` and an algorithm, `algorithm = MonteCarlo(catalog; minimum_redshift, maximum_redshift, num_redshift_nodes)`. To infer intrinsic population parameters use `ImportanceSampling` and pass `intrinsic = Λ -> Population(; ...)` below. `H₀` scales the spectrum as `φ⁻¹` and `R₀` as `φ`, with the catalog reference distance held fixed.
 3. Describe the observing setup once with `estimator = CrossCorrelationEstimator(network, frequencies; num_segments, segment_duration)` (`segment_duration` and the derived `estimator.observation_time` are in seconds; quantities such as `2048u"s"` or `1u"yr"` are converted). Several uniform bands compose with `vcat(low, high)` into one joint estimator. For a total-time-only analysis use one effective segment.
-4. Prepare the Gaussian family with `family = distribution(estimator, bg; mask = nothing, shot_noise = ShotNoise.None())`. Set `shot_noise` to `ShotNoise.None()`, `ShotNoise.Full()`, `ShotNoise.Fixed(Λ₀)` for a fiducial covariance, or `ShotNoise.Projected(Λ₀; rank = 40)` for a varying covariance in a fixed subspace with uniform catalog weights. Spectrum-only models such as `InspiralBackground` support `ShotNoise.None()`.
+4. Prepare the Gaussian family with `family = distribution(estimator, merger_rate, algorithm; mask = nothing, shot_noise = ShotNoise.None())`. Set `shot_noise` to `ShotNoise.None()`, `ShotNoise.Full()`, `ShotNoise.Fixed(Λ₀)` for a fiducial covariance, or `ShotNoise.Projected(Λ₀; rank = 40)` for a varying covariance in a fixed subspace, which needs `MonteCarlo`. Spectrum-only algorithms such as `InspiralApproximation` support `ShotNoise.None()`.
 5. Bind a full `CrossCorrelationMeasurement` or a `(P, F)` cross-correlation matrix `X` with `ℒ = likelihood(family, measurement)` or `likelihood(family, X)` (supporting `loglikelihood(ℒ, Λ)`).
 6. The prior `@model` declares every hyperparameter and returns them as a `NamedTuple`. Fixing one is conditioning, `model | (; R₀ = fiducials.R₀)`.
 7. Build `gwbackground_turing_model(ℒ, prior)` with the bound likelihood `ℒ`. Each catalog evaluation records `total_merger_rate` (observer-frame Hz) and `importance_relative_ess`. There is no explicit `data` site: for predictive workflows draw a counted pair-major vector from `family(Λ)`, or a full measurement with `simulate` (see below).
@@ -138,7 +138,7 @@ Notebooks live under [`notebooks/`](notebooks/) as Pluto (`.jl` with Pluto cell 
 
 | Notebook | Purpose |
 |----------|---------|
-| [`notebooks/mcmc.jl`](notebooks/mcmc.jl) | **Canonical** end-to-end `CompactBinaryBackground` build (COBA + IMRPhenomXAS catalog), Ω_GW plot, Turing NUTS, netCDF chain save. |
+| [`notebooks/mcmc.jl`](notebooks/mcmc.jl) | **Canonical** end-to-end `MonteCarlo` prediction (COBA + IMRPhenomXAS catalog), Ω_GW plot, Turing NUTS, netCDF chain save. |
 | [`notebooks/madau_dickinson.jl`](notebooks/madau_dickinson.jl) | Segmented tidal BNS mock, Madau–Dickinson rate inference, and netCDF chain output. |
 
 ### Setup

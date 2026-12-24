@@ -53,8 +53,8 @@ const REDSHIFTS = RedshiftDistribution(
 const SPIN = UniformAlignedSpin(; a_max = 0.05)
 const TIDE = UniformTidal(; Λ_max = 2000.0)
 const POPULATION = merge(
-    Population(;
-        source_frame_mass = OrderedUniformSourceMassPair(; low = 1.0, high = 2.5),
+    Population(
+        OrderedUniformSourceMassPair(; low = 1.0, high = 2.5);
         spin_1z = SPIN,
         spin_2z = SPIN,
         lambda_1 = TIDE,

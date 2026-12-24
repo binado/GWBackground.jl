@@ -86,14 +86,18 @@ function uniform_cumulative_mass_moment(
 end
 
 function _redshift_quadrature(minimum_redshift, maximum_redshift, order)
-    0 <= minimum_redshift < maximum_redshift ||
-        throw(ArgumentError("redshift bounds must satisfy 0 <= minimum < maximum"))
-    order > 0 || throw(ArgumentError("redshift_quadrature_order must be positive"))
+    _check_redshift_window(minimum_redshift, maximum_redshift, order)
     nodes, weights = gausslegendre(order)
     midpoint = (maximum_redshift + minimum_redshift) / 2
     half = (maximum_redshift - minimum_redshift) / 2
     return midpoint .+ half .* nodes, half .* weights
 end
+
+# Source-frame total mass whose ISCO frequency is redshifted to `f`.
+_cutoff_mass(f, redshift, alpha) = [
+    alpha / (fᵢ * (1 + z) * SOLAR_MASS_IN_SECONDS)
+    for fᵢ in f, z in redshift
+]
 
 """
     uniform_prior_mass_moments(f; minimum_redshift, maximum_redshift,
@@ -120,120 +124,102 @@ function uniform_prior_mass_moments(
         maximum_redshift,
         redshift_quadrature_order,
     )
-    cutoff = [alpha / (fᵢ * (1 + z) * SOLAR_MASS_IN_SECONDS) for fᵢ in f, z in redshift]
     return uniform_cumulative_mass_moment(
-        cutoff;
+        _cutoff_mass(f, redshift, alpha);
         minimum_component_mass,
         maximum_component_mass,
     )
 end
 
 """
-    InspiralBackground(merger_rate; minimum_redshift, maximum_redshift,
-        minimum_component_mass, maximum_component_mass, alpha=ISCO_ALPHA,
-        redshift_quadrature_order=64, cosmology=FlatLCDM)
+    InspiralApproximation(; minimum_redshift, maximum_redshift, num_redshift_nodes = 64,
+        alpha = ISCO_ALPHA)
 
-Closed-form inspiral spectrum for a uniform ordered component-mass population,
-independent of any observed frequency grid.
-`merger_rate(z, Λ)` returns the source-frame rate density at one redshift,
-in Gpc⁻³ yr⁻¹. `cosmology(Λ)` returns the cosmology, as for
-[`CompactBinaryBackground`](@ref).
+Closed-form Newtonian inspiral spectrum for a uniform ordered component-mass population, cut
+off at `alpha / (M_det t_⊙)`. It solves [`CBCBackgroundSpectrumProblem`](@ref) only. The redshift
+integral is Gauss–Legendre in redshift.
+
+The `intrinsic` function of the problem must return a population whose masses follow an
+`OrderedUniformSourceMassPair`. Its bounds are read at every `Λ`, so they can be inferred.
+Other laws, such as spins, do not enter this approximation.
 """
-struct InspiralBackground{K, F} <: AbstractBackground
-    merger_rate::F
-    cosmology::K
-    redshift::Vector{Float64}
-    redshift_weights::Vector{Float64}
-    minimum_component_mass::Float64
-    maximum_component_mass::Float64
-    alpha::Float64
-end
-
-function InspiralBackground(
-    merger_rate;
-    minimum_redshift::Real,
-    maximum_redshift::Real,
-    minimum_component_mass::Real,
-    maximum_component_mass::Real,
-    alpha::Real = ISCO_ALPHA,
-    redshift_quadrature_order::Integer = 64,
-    cosmology = FlatLCDM,
-)
-    minimum_component_mass >= 0 ||
-        throw(ArgumentError("minimum_component_mass must be non-negative"))
-    maximum_component_mass > minimum_component_mass ||
-        throw(ArgumentError("maximum_component_mass must exceed minimum_component_mass"))
-    alpha > 0 || throw(ArgumentError("alpha must be positive"))
-    redshift, weights = _redshift_quadrature(
+Base.@kwdef struct InspiralApproximation
+    minimum_redshift::Float64
+    maximum_redshift::Float64
+    num_redshift_nodes::Int = 64
+    alpha::Float64 = ISCO_ALPHA
+    function InspiralApproximation(
         minimum_redshift,
         maximum_redshift,
-        redshift_quadrature_order,
+        num_redshift_nodes,
+        alpha,
     )
-    cosmology_map = _cosmology_map(cosmology)
-    return InspiralBackground{typeof(cosmology_map), typeof(merger_rate)}(
-        merger_rate,
-        cosmology_map,
-        redshift,
-        weights,
-        Float64(minimum_component_mass),
-        Float64(maximum_component_mass),
-        Float64(alpha),
-    )
+        _check_redshift_window(minimum_redshift, maximum_redshift, num_redshift_nodes)
+        0 < alpha < Inf || throw(ArgumentError("alpha must be finite and positive"))
+        return new(minimum_redshift, maximum_redshift, num_redshift_nodes, alpha)
+    end
 end
 
-struct _PreparedInspiralBackground{B <: InspiralBackground}
-    background::B
-    frequencies::Vector{Float64}
-    moments::Matrix{Float64}
-    f_factor::Vector{Float64}
+struct _InspiralSolver{R <: AbstractSourceFrameDensity, K, I}
+    merger_rate::R
+    cosmology::K
+    intrinsic::I
+    redshift::Vector{Float64}
+    redshift_weights::Vector{Float64}
+    cutoff_mass::Matrix{Float64}
+    frequency_factor::Vector{Float64}
 end
 
-function _prepare_background(
-    bg::InspiralBackground,
-    f::AbstractVector{<:Real};
-    need_gram = Val(false),
+function CommonSolve.init(
+    problem::CBCBackgroundSpectrumProblem,
+    algorithm::InspiralApproximation,
 )
-    freq_vec = Float64.(collect(f))
-    !isempty(freq_vec) && all(>(0), freq_vec) ||
+    intrinsic = _check_intrinsic_factory(problem.intrinsic, algorithm)
+    frequencies = Float64.(collect(problem.frequencies))
+    !isempty(frequencies) && all(>(0), frequencies) ||
         throw(ArgumentError("frequencies must be non-empty and positive"))
-    cutoff = [
-        bg.alpha / (fᵢ * (1 + z) * SOLAR_MASS_IN_SECONDS)
-        for fᵢ in freq_vec, z in bg.redshift
-    ]
-    moments = Float64.(uniform_cumulative_mass_moment(
-        cutoff;
-        minimum_component_mass = bg.minimum_component_mass,
-        maximum_component_mass = bg.maximum_component_mass,
-    ))
-    f_factor = freq_vec.^(-7 / 3)
-    return _PreparedInspiralBackground(bg, freq_vec, moments, f_factor)
+    redshift, redshift_weights = _redshift_quadrature(
+        algorithm.minimum_redshift,
+        algorithm.maximum_redshift,
+        algorithm.num_redshift_nodes,
+    )
+    return _InspiralSolver(
+        problem.merger_rate,
+        problem.cosmology,
+        intrinsic,
+        redshift,
+        redshift_weights,
+        _cutoff_mass(frequencies, redshift, algorithm.alpha),
+        frequencies.^(-7 / 3),
+    )
 end
 
-function spectral_density(prepared::_PreparedInspiralBackground, Λ::NamedTuple)
-    bg = prepared.background
-    cosmo = _cosmology(bg, Λ)
-    rate = _merger_rate(bg, Λ)
-    integrand = [
-        bg.redshift_weights[node] *
-            rate[node] /
-            (E(cosmo, bg.redshift[node]) * (1 + bg.redshift[node])^(4 / 3))
-        for node in eachindex(bg.redshift)
-    ]
-    contracted = prepared.moments * integrand
+function _uniform_mass_law(population)
+    _check_intrinsic_population(population)
+    :source_frame_mass_1 in keys(population) ||
+        throw(ArgumentError(
+            "the inspiral approximation needs a `source_frame_mass_1` column",
+        ))
+    law = population[:source_frame_mass_1]
+    law isa OrderedUniformSourceMassPair ||
+        throw(ArgumentError(
+            "the inspiral approximation needs an OrderedUniformSourceMassPair for " *
+                "the masses, got $(typeof(law))",
+        ))
+    return law
+end
+
+function (solver::_InspiralSolver)(Λ::NamedTuple)
+    (; redshift, redshift_weights) = solver
+    masses = _uniform_mass_law(solver.intrinsic(Λ))
+    cosmo = _cosmology(solver.cosmology, Λ)
+    rate = source_frame_density(solver.merger_rate, redshift, Λ)
+    integrand = @. redshift_weights * rate / (E(cosmo, redshift) * (1 + redshift)^(4 / 3))
+    moments = uniform_cumulative_mass_moment(
+        solver.cutoff_mass;
+        minimum_component_mass = masses.low,
+        maximum_component_mass = masses.high,
+    )
     coefficient = _ASTROPHYSICAL_STRAIN_COEFFICIENT / H₀(cosmo)
-    return coefficient .* prepared.f_factor .* contracted
-end
-
-function spectral_density(bg::InspiralBackground, f::AbstractVector{<:Real})
-    prepared = _prepare_background(bg, f)
-    return Λ -> spectral_density(prepared, Λ)
-end
-
-function spectral_density(bg::InspiralBackground, f::AbstractVector{<:Real}, Λ::NamedTuple)
-    return spectral_density(_prepare_background(bg, f), Λ)
-end
-
-function background_moments(bg::InspiralBackground, f::AbstractVector{<:Real})
-    spec = spectral_density(bg, f)
-    return Λ -> BackgroundMoments(spec(Λ), nothing, nothing)
+    return coefficient .* solver.frequency_factor .* (moments * integrand)
 end
