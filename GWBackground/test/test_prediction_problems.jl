@@ -175,8 +175,7 @@ end
 end
 
 @testset "inferred mass bounds of the inspiral" begin
-    law(Λ) = Population(;
-        source_frame_mass = OrderedUniformSourceMassPair(; Λ.low, Λ.high),
+    law(Λ) = Population(OrderedUniformSourceMassPair(; Λ.low, Λ.high);
         spin_1z = Uniform(-Λ.high, Λ.high), # must not matter
     )
     algorithm = InspiralApproximation(;
@@ -357,7 +356,7 @@ end
         Λ -> Population(; mass_1 = Uniform(1.0, 3.0)),
         Λ -> merge(_prediction_target(Λ), Population(; spin = Uniform())),
         Λ -> merge(_prediction_target(Λ), Population(; redshift = Uniform())),
-        Λ -> Population(; mass_1 = masses, mass_2 = Uniform(1.0, 2.0)),
+        Λ -> Population(masses; mass_2 = Uniform(1.0, 2.0), redshift = Uniform()),
     )
     for intrinsic in bad_targets
         @test_throws ArgumentError solve(problem(; intrinsic), is; Λ = _PREDICTION_Λ)
@@ -365,7 +364,7 @@ end
     end
     # A mass law other than the ordered uniform pair.
     @test_throws ArgumentError solve(
-        problem(; intrinsic = Λ -> Population(; source_frame_mass = Uniform(1.0, 2.0))),
+        problem(; intrinsic = Λ -> Population(; source_frame_mass_1 = Uniform(1.0, 2.0))),
         inspiral;
         Λ = _PREDICTION_Λ,
     )
@@ -410,4 +409,12 @@ end
     @test (@inferred spectrum(_PREDICTION_Λ)) isa Vector{Float64}
     @test (@inferred moments(_PREDICTION_Λ)) isa BackgroundMoments
     @test (@inferred GWBackground._evaluate(spectrum, _PREDICTION_Λ)) isa NamedTuple
+    is = _prediction_background(; intrinsic = _prediction_target)
+    for s in (
+            _spectrum_solver(is, _PREDICTION_FREQS),
+            _moments_solver(is, _PREDICTION_FREQS),
+        )
+        @inferred s(_PREDICTION_Λ)
+        @inferred GWBackground._evaluate(s, _PREDICTION_Λ)
+    end
 end

@@ -33,7 +33,7 @@ read-only, so threads and chains can share it.
 - `merger_rate` is a `GWDistributions.AbstractSourceFrameDensity`, such as
   `MadauDickinson()`: the source-frame rate density in Gpc⁻³ yr⁻¹.
 - `intrinsic` maps `Λ` to the target `GWDistributions.Population` of intrinsic parameters,
-  without a redshift entry. [`ImportanceSampling`](@ref) and
+  without a redshift column. [`ImportanceSampling`](@ref) and
   [`InspiralApproximation`](@ref) require it. [`MonteCarlo`](@ref) rejects it, because its
   intrinsic population is the catalog proposal.
 - `cosmology` maps `Λ` to an `AbstractCosmology`. A cosmology type builds itself from the
@@ -131,7 +131,7 @@ function _check_intrinsic_population(population)
     population isa Population ||
         throw(ArgumentError("expected a Population, got $(typeof(population))"))
     :redshift in keys(population) &&
-        throw(ArgumentError("an intrinsic population must not have a redshift entry"))
+        throw(ArgumentError("an intrinsic population must not have a redshift column"))
     return population
 end
 

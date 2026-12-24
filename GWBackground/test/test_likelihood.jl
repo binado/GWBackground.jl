@@ -137,8 +137,8 @@ function _likelihood_population()
         minimum_redshift = 0.01,
         maximum_redshift = 0.1,
     )
-    intrinsic = Population(;
-        source_frame_mass = OrderedUniformSourceMassPair(; low = 20.0, high = 40.0),
+    intrinsic = Population(
+        OrderedUniformSourceMassPair(; low = 20.0, high = 40.0);
         inclination = UniformCosine(),
     )
     return merge(intrinsic, extrinsic(redshifts))

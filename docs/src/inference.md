@@ -154,14 +154,13 @@ S_h = solver(Λ)                                      # reuse for many Λ
 | Algorithm | Intrinsic population at `Λ` | Spectrum | Moments |
 |:--|:--|:--|:--|
 | [`MonteCarlo`](@ref) | The catalog proposal. `intrinsic` must be omitted. | Yes | Yes |
-| [`ImportanceSampling`](@ref) | `intrinsic(Λ)`, with the same entries as the proposal. | Yes | Yes |
-| [`InspiralApproximation`](@ref) | `intrinsic(Λ)`, with an `OrderedUniformSourceMassPair` named `source_frame_mass`. | Yes | No |
+| [`ImportanceSampling`](@ref) | `intrinsic(Λ)`, with the same columns as the proposal. | Yes | Yes |
+| [`InspiralApproximation`](@ref) | `intrinsic(Λ)`, with an `OrderedUniformSourceMassPair` for the masses. | Yes | No |
 
 To infer intrinsic parameters, pass a function from `Λ` to the target population. The catalog scores its original draws under both laws:
 
 ```julia
-target(Λ) = Population(;
-    source_frame_mass = OrderedUniformSourceMassPair(; low = Λ.low, high = Λ.high))
+target(Λ) = Population(OrderedUniformSourceMassPair(; low = Λ.low, high = Λ.high))
 problem = BackgroundMomentsProblem(merger_rate, frequencies; intrinsic = target)
 moments = solve(problem, ImportanceSampling(catalog; window...); Λ)
 ```
@@ -243,9 +242,7 @@ using Turing
 Λ₀ = (; H₀ = 67.66, Ωₘ = 0.3096, R₀ = 30.0)
 struct ConstantRate <: AbstractSourceFrameDensity end
 GWDistributions.source_frame_density(::ConstantRate, z::Real, Λ) = Λ.R₀  # Gpc⁻³ yr⁻¹
-masses = Population(;
-    source_frame_mass = OrderedUniformSourceMassPair(; low = 1.0, high = 2.5),
-)
+masses = Population(OrderedUniformSourceMassPair(; low = 1.0, high = 2.5))
 redshifts = (; minimum_redshift = 0.05, maximum_redshift = 1.0)
 
 # Build the face-on catalog on its own reference frequency grid.
@@ -319,7 +316,7 @@ The table below maps removed transitional APIs to the current API. External call
 | `AbstractBackgroundModel`, `AbstractBackground` | An algorithm type with a `CommonSolve.init(problem::SpectralDensityProblem, algorithm)` method | The method returns a callable `Λ -> spectrum`. |
 | `CatalogModel(ref; ...)`, `CompactBinaryBackground(ref; merger_rate, cosmology, weighting = UniformWeights(), window...)` | [`MonteCarlo`](@ref)`(ref; window...)` | The rate law and cosmology go in the problem, or in [`distribution`](@ref). |
 | `CompactBinaryBackground(ref; weighting = Reweighting(log_prob), ...)` | [`ImportanceSampling`](@ref)`(ref; window...)` with `intrinsic = Λ -> Population(; ...)` | The densities come from the target population and `ref.proposal`. |
-| `InspiralBackground(rate; minimum_component_mass, maximum_component_mass, redshift_quadrature_order, ...)` | [`InspiralApproximation`](@ref)`(; ..., num_redshift_nodes)` with `intrinsic = Λ -> Population(; source_frame_mass = OrderedUniformSourceMassPair(; low, high))` | The mass bounds may depend on `Λ`. |
+| `InspiralBackground(rate; minimum_component_mass, maximum_component_mass, redshift_quadrature_order, ...)` | [`InspiralApproximation`](@ref)`(; ..., num_redshift_nodes)` with `intrinsic = Λ -> Population(OrderedUniformSourceMassPair(; low, high))` | The mass bounds may depend on `Λ`. |
 | `ReferenceIntensityCatalog(...; proposal_log_prob)` | [`ReferenceIntensityCatalog`](@ref)`(...; proposal)` | Pass the `Population` the draws came from. Regenerate stored catalogs from their draws. |
 | `merger_rate(z, Λ)` functions | A `GWDistributions.AbstractSourceFrameDensity` | |
 | `spectral_density(bg, frequencies, Λ)` | `solve(`[`SpectralDensityProblem`](@ref)`(rate, frequencies), algorithm; Λ)` | `init(problem, algorithm)` replaces the two-argument form. |

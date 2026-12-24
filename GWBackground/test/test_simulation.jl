@@ -81,8 +81,8 @@ function _cbc_population(; R₀ = 4.0e7, propagation = (; xi_0 = 1.2, xi_n = 1.9
         minimum_redshift = 0.01,
         maximum_redshift = 0.1,
     )
-    intrinsic = Population(;
-        source_frame_mass = OrderedUniformSourceMassPair(; low = 20.0, high = 40.0),
+    intrinsic = Population(
+        OrderedUniformSourceMassPair(; low = 20.0, high = 40.0);
         inclination = UniformCosine(),
     )
     return merge(intrinsic, extrinsic(redshifts))
@@ -850,10 +850,10 @@ end
         TaylorF2();
         outside = :inf,
     )
-    @test_throws FieldError simulate(
+    @test_throws KeyError simulate(
         Xoshiro(1),
         estimator,
-        pop[(:source_frame_mass,)],
+        pop[(:source_frame_mass_1, :source_frame_mass_2)],
         TaylorF2(),
     )
 end

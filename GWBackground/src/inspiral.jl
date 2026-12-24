@@ -139,9 +139,9 @@ Closed-form Newtonian inspiral spectrum for a uniform ordered component-mass pop
 off at `alpha / (M_det t_⊙)`. It solves [`SpectralDensityProblem`](@ref) only. The redshift
 integral is Gauss–Legendre in redshift.
 
-The `intrinsic` function of the problem must return a population with an
-`OrderedUniformSourceMassPair` named `source_frame_mass`. Its bounds are read at every `Λ`, so
-they can be inferred. Other entries, such as spins, do not enter this approximation.
+The `intrinsic` function of the problem must return a population whose masses follow an
+`OrderedUniformSourceMassPair`. Its bounds are read at every `Λ`, so they can be inferred.
+Other laws, such as spins, do not enter this approximation.
 """
 Base.@kwdef struct InspiralApproximation
     minimum_redshift::Float64
@@ -194,13 +194,15 @@ end
 
 function _uniform_mass_law(population)
     _check_intrinsic_population(population)
-    :source_frame_mass in keys(population) ||
-        throw(ArgumentError("the inspiral approximation needs a `source_frame_mass` entry"))
-    law = population[:source_frame_mass]
+    :source_frame_mass_1 in keys(population) ||
+        throw(ArgumentError(
+            "the inspiral approximation needs a `source_frame_mass_1` column",
+        ))
+    law = population[:source_frame_mass_1]
     law isa OrderedUniformSourceMassPair ||
         throw(ArgumentError(
             "the inspiral approximation needs an OrderedUniformSourceMassPair for " *
-                "`source_frame_mass`, got $(typeof(law))",
+                "the masses, got $(typeof(law))",
         ))
     return law
 end

@@ -312,7 +312,7 @@ MonteCarlo(catalog; kwargs...) = MonteCarlo(; catalog, kwargs...)
     ImportanceSampling(catalog; minimum_redshift, maximum_redshift, num_redshift_nodes)
 
 Reweight a [`ReferenceIntensityCatalog`](@ref) from its proposal to the target population
-`intrinsic(Λ)` of the problem, which must have the entries and columns of `catalog.proposal`,
+`intrinsic(Λ)` of the problem, which must have the columns of `catalog.proposal`,
 in any order. Each draw has weight `exp(log_target - log_proposal) / n`. A draw outside the
 target's support has weight zero, while NaN or `+Inf` log ratios throw an `ArgumentError`.
 Redshift window and frequency coverage are as for [`MonteCarlo`](@ref).
@@ -482,12 +482,10 @@ function _log_ratios(
 )
     target = _check_intrinsic_population(draws.intrinsic(Λ))
     proposal = catalog.proposal
-    issetequal(keys(target), keys(proposal)) &&
-        issetequal(colnames(target), colnames(proposal)) ||
+    issetequal(colnames(target), colnames(proposal)) ||
         throw(ArgumentError(
-            "the target population has columns $(colnames(target)) in entries " *
-                "$(keys(target)), but the catalog proposal has $(colnames(proposal)) in " *
-                "$(keys(proposal))",
+            "the target population has columns $(colnames(target)), but the catalog " *
+                "proposal has $(colnames(proposal))",
         ))
     log_ratios = logpdf(target, catalog.intrinsic) .- draws.proposal_log_density
     strict && _check_log_weights(log_ratios)

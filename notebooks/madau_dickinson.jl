@@ -228,8 +228,8 @@ begin
     _fiducial_cosmology = FlatLCDM(fiducials.H₀, fiducials.Ωₘ)
     _spin = UniformAlignedSpin(; a_max = 0.05)
     _tide = UniformTidal(; Λ_max = 2000.0)
-    _population = Population(;
-        source_frame_mass = OrderedUniformSourceMassPair(; source_mass_range...),
+    _population = Population(
+        OrderedUniformSourceMassPair(; source_mass_range...);
         spin_1z = _spin,
         spin_2z = _spin,
         lambda_1 = _tide,
@@ -237,7 +237,7 @@ begin
         inclination = UniformCosine(),
     )
     # The catalog is face-on, so its proposal has no inclination.
-    _proposal = _population[(:source_frame_mass, :spin_1z, :spin_2z, :lambda_1, :lambda_2)]
+    _proposal = _population[filter(!=(:inclination), keys(_population))]
     _draws = QuasiMonteCarlo.sample(num_sources, _proposal, catalog_sampler)
     _generator = IMRPhenomXAS_NRTidalv3(;
         minimum_frequency = first(catalog_frequencies),

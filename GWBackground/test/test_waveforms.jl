@@ -164,8 +164,8 @@ end
     )
     spin = UniformAlignedSpin(; a_max = 0.1)
     tide = UniformTidal(; Λ_max = 1000.0)
-    proposal = Population(;
-        source_frame_mass = OrderedUniformSourceMassPair(; low = 1.0, high = 2.0),
+    proposal = Population(
+        OrderedUniformSourceMassPair(; low = 1.0, high = 2.0);
         spin_1z = spin,
         spin_2z = spin,
         lambda_1 = tide,

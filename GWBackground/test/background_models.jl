@@ -33,7 +33,10 @@ end
 Distributions.logpdf(law::_LogDensity, x::Real) = law.f(x)
 
 const _FLAT = _LogDensity(zero)
-_flat_proposal(names::Symbol...) = Population(NamedTuple{names}(map(_ -> _FLAT, names)))
+_flat_proposal(names::Symbol...) = Population(; NamedTuple{names}(map(
+    _ -> _FLAT,
+    names,
+))...)
 
 # Gaussian (unnormalized) target in `mass_1` centered at `Λ.μ`, for a flat proposal.
 _gaussian_target(width) = Λ -> Population(;
@@ -68,7 +71,7 @@ function _inspiral_background(
     return (;
         merger_rate = _RateLaw(merger_rate),
         algorithm = InspiralApproximation(; window...),
-        intrinsic = Λ -> Population(; source_frame_mass = masses),
+        intrinsic = Λ -> Population(masses),
         cosmology,
     )
 end

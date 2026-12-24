@@ -146,10 +146,7 @@ end
 
 @testset "a shifted mass window reweights the catalog" begin
     masses = (source_frame_mass_1 = [1.4, 2.5], source_frame_mass_2 = [1.25, 1.4])
-    mass_law(low, high) = Population(; source_frame_mass = OrderedUniformSourceMassPair(;
-        low,
-        high,
-    ))
+    mass_law(low, high) = Population(OrderedUniformSourceMassPair(; low, high))
     catalog = ReferenceIntensityCatalog(;
         frequencies = [10.0, 20.0, 40.0, 80.0, 160.0],
         intensity = hcat(fill(1.0e-48, 5), fill(3.0e-48, 5)),

@@ -126,8 +126,8 @@ begin
     frequencies = range(20.0; step = 4.0, length = 16)
     fiducial_cosmology = FlatLCDM(fiducials.H₀, fiducials.Ωₘ)
     spin = UniformAlignedSpin(; a_max = 0.05)
-    population = Population(;
-        source_frame_mass = OrderedUniformSourceMassPair(; source_mass_range...),
+    population = Population(
+        OrderedUniformSourceMassPair(; source_mass_range...);
         spin_1z = spin,
         spin_2z = spin,
     )
