@@ -122,7 +122,7 @@ end
 # Nearby compact-binary population with an observer rate of about 0.47 Hz and no tides,
 # for TaylorF2 projections on short segments.
 function _likelihood_population()
-    params = (; H₀ = 67.66, Ωₘ = 0.3096, γ = 2.35, κ = 4.4, z_peak = 2.14, R₀ = 4.0e7)
+    params = (; H₀ = 67.66, Ωₘ = 0.3096, γ = 2.35, κ = 4.4, zₚ = 2.14, R₀ = 4.0e7)
     redshifts = RedshiftDistribution(
         MadauDickinson();
         params,

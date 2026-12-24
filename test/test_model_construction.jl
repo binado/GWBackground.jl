@@ -13,7 +13,7 @@ using Hubble:
     w
 
 @testset "model cosmology constructors" begin
-    base = (H₀ = 67.0, Ωₘ = 0.3, γ = 2.7, κ = 5.7, z_peak = 2.0)
+    base = (H₀ = 67.0, Ωₘ = 0.3, γ = 2.7, κ = 5.7, zₚ = 2.0)
     @test cosmology(FlatLCDM, base) isa FlatLCDM
 
     Λ_w0 = (; base..., w0 = -0.9)

@@ -25,7 +25,7 @@ using Random: MersenneTwister
 
 CairoMakie.activate!(type = "png") # hide
 
-fiducials = (; H₀ = 67.66, Ωₘ = 0.3096, R₀ = 240.0, z_peak = 2.14, γ = 2.35, κ = 4.4)
+fiducials = (; H₀ = 67.66, Ωₘ = 0.3096, R₀ = 240.0, zₚ = 2.14, γ = 2.35, κ = 4.4)
 merger_rate = MadauDickinson()
 freqs = 6.0:2.0:1000.0
 window = (; minimum_redshift = 0.35, maximum_redshift = 10.0, num_redshift_nodes = 16)

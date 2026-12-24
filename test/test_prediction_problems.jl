@@ -147,7 +147,7 @@ end
 end
 
 @testset "total rate over a subwindow matches the distribution's normalizer" begin
-    Λ = (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 20.0, γ = 2.7, κ = 3.0, z_peak = 2.0)
+    Λ = (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 20.0, γ = 2.7, κ = 3.0, zₚ = 2.0)
     window = (; minimum_redshift = 0.5, maximum_redshift = 1.5)
     algorithm = MonteCarlo(_prediction_catalog(); window..., num_redshift_nodes = 32)
     moments = solve(
@@ -238,16 +238,7 @@ end
 end
 
 @testset "predictions and simulated distances share the distance ratio" begin
-    Λ = (;
-        H₀ = 67.66,
-        Ωₘ = 0.3,
-        R₀ = 20.0,
-        γ = 2.7,
-        κ = 3.0,
-        z_peak = 2.0,
-        Ξ₀ = 1.4,
-        n = 1.9,
-    )
+    Λ = (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 20.0, γ = 2.7, κ = 3.0, zₚ = 2.0, Ξ₀ = 1.4, n = 1.9)
     frequencies = 20.0:20.0:80.0
     c = FlatLCDM(Λ.H₀, Λ.Ωₘ)
     window = (; minimum_redshift = 0.1, maximum_redshift = 2.0)

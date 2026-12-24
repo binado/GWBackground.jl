@@ -149,7 +149,7 @@ A problem states what to predict and an algorithm states how. Both use the [Comm
 ```julia
 using GWDistributions: MadauDickinson, OrderedUniformSourceMassPair, Population
 
-merger_rate = MadauDickinson()                       # reads R₀, γ, κ and z_peak from Λ
+merger_rate = MadauDickinson()                       # reads R₀, γ, κ and zₚ from Λ
 problem = CBCBackgroundSpectrumProblem(merger_rate, frequencies)
 algorithm = MonteCarlo(catalog;
     minimum_redshift = 0.1, maximum_redshift = 2.0, num_redshift_nodes = 16)
