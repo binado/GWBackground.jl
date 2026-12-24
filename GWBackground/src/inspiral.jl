@@ -174,7 +174,6 @@ function CommonSolve.init(
     problem::CBCBackgroundSpectrumProblem,
     algorithm::InspiralApproximation,
 )
-    merger_rate = _check_merger_rate(problem.merger_rate)
     intrinsic = _check_intrinsic_factory(problem.intrinsic, algorithm)
     frequencies = Float64.(collect(problem.frequencies))
     !isempty(frequencies) && all(>(0), frequencies) ||
@@ -185,7 +184,7 @@ function CommonSolve.init(
         algorithm.num_redshift_nodes,
     )
     return _InspiralSolver(
-        merger_rate,
+        problem.merger_rate,
         problem.cosmology,
         intrinsic,
         redshift,

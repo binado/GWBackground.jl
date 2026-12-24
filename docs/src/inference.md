@@ -174,7 +174,7 @@ struct ConstantRate <: GWDistributions.AbstractSourceFrameDensity end
 GWDistributions.source_frame_density(::ConstantRate, z::Real, Λ) = Λ.R₀
 ```
 
-A model with its own spectrum defines an algorithm type and one `init` method. It then works with `solve` and, with `ShotNoise.None()`, with [`distribution`](@ref). Adding a method for `CBCBackgroundMomentsProblem` that returns [`BackgroundMoments`](@ref) also enables `ShotNoise.Full()` and `ShotNoise.Fixed`:
+A new way to compute the spectrum is an algorithm type with one `init` method. It then works with `solve` and, with `ShotNoise.None()`, with [`distribution`](@ref). Adding a method for `CBCBackgroundMomentsProblem` that returns [`BackgroundMoments`](@ref) also enables `ShotNoise.Full()` and `ShotNoise.Fixed`:
 
 ```julia
 using CommonSolve: CommonSolve
@@ -192,6 +192,8 @@ end
 
 solve(CBCBackgroundSpectrumProblem(merger_rate, frequencies), RateScaledPowerLaw(1e-49, 25.0); Λ)
 ```
+
+The problem requires a rate law, because the rate is part of what is predicted, not of how. A background without one, such as a cosmological power law, needs its own problem type. That type works with `solve`, but [`distribution`](@ref) only builds the `CBC` problems.
 
 The reusable-callable pattern also applies to a Gaussian family from [`distribution`](@ref):
 

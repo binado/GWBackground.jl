@@ -17,7 +17,8 @@ using GWDistributions:
     AbstractSourceFrameDensity,
     GWDistributions,
     OrderedUniformSourceMassPair,
-    Population
+    Population,
+    source_frame_density
 using Hubble: FlatLCDM
 
 # Rate law from a function of redshift and hyperparameters.
@@ -76,21 +77,22 @@ function _inspiral_background(
     )
 end
 
-# Background of a custom algorithm that ignores the rate, population and cosmology.
+# Background of a custom algorithm that ignores the population and cosmology. The local merger
+# rate is `Λ.A`.
 _custom_background(algorithm) = (;
-    merger_rate = nothing,
+    merger_rate = _RateLaw((z, Λ) -> Λ.A),
     algorithm,
     intrinsic = nothing,
     cosmology = FlatLCDM,
 )
 
-# Power law with hyperparameters `A` and `α`: the smallest custom algorithm.
+# Power law with index `Λ.α`, scaled by the local merger rate: the smallest custom algorithm.
 struct _PowerLawToy end
 CommonSolve.init(
     problem::CBCBackgroundSpectrumProblem,
     ::_PowerLawToy,
-) = let f = problem.frequencies
-    Λ -> Λ.A .* (f ./ 30.0).^Λ.α
+) = let f = problem.frequencies, rate = problem.merger_rate
+    Λ -> source_frame_density(rate, 0.0, Λ) .* (f ./ 30.0).^Λ.α
 end
 
 const _POWER_LAW = _custom_background(_PowerLawToy())

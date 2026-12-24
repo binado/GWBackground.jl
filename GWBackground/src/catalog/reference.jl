@@ -390,7 +390,6 @@ function CommonSolve.init(
 end
 
 function _prepare_catalog(problem::PredictionProblem, algorithm::_CatalogAlgorithm)
-    merger_rate = _check_merger_rate(problem.merger_rate)
     catalog = algorithm.catalog
     observed = Float64.(collect(problem.frequencies))
     !isempty(observed) && all(>(0), observed) ||
@@ -413,7 +412,7 @@ function _prepare_catalog(problem::PredictionProblem, algorithm::_CatalogAlgorit
     query = log.(observed) .+ log.(scale_factor)'
     interp_index, interp_fraction = _precompute_log_interp(query, log.(catalog.frequencies))
     return _PreparedCatalog(
-        merger_rate,
+        problem.merger_rate,
         problem.cosmology,
         catalog,
         redshift,

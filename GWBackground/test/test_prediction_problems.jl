@@ -351,10 +351,11 @@ end
         inspiral,
     )
     function_rate = (z, Λ) -> Λ.R₀
-    @test_throws ArgumentError init(
-        CBCBackgroundSpectrumProblem(function_rate, _PREDICTION_FREQS),
-        mc,
-    )
+    # The problem itself requires a rate law.
+    for Problem in (CBCBackgroundSpectrumProblem, CBCBackgroundMomentsProblem)
+        @test_throws MethodError Problem(function_rate, _PREDICTION_FREQS)
+        @test_throws MethodError Problem(nothing, _PREDICTION_FREQS)
+    end
 
     # Populations returned at Λ.
     masses = OrderedUniformSourceMassPair(; low = 1.0, high = 2.0)

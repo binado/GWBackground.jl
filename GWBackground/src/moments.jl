@@ -42,11 +42,16 @@ read-only, so threads and chains can share it.
 
 `Λ` may hold `xi_0` and `xi_n` together for modified propagation.
 
-To add a model, define an algorithm type and a method
+To add an algorithm, define its type and a method
 `CommonSolve.init(problem::CBCBackgroundSpectrumProblem, algorithm::MyAlgorithm)` that returns a
-callable `Λ -> spectrum`. The problem fields are then free to hold whatever that model needs.
+callable `Λ -> spectrum`. A background without a merger rate needs its own problem type.
 """
-struct CBCBackgroundSpectrumProblem{R, F <: AbstractVector, I, C}
+struct CBCBackgroundSpectrumProblem{
+    R <: AbstractSourceFrameDensity,
+    F <: AbstractVector,
+    I,
+    C,
+}
     merger_rate::R
     frequencies::F
     intrinsic::I
@@ -56,7 +61,7 @@ struct CBCBackgroundSpectrumProblem{R, F <: AbstractVector, I, C}
         frequencies::F;
         intrinsic::I = nothing,
         cosmology = FlatLCDM,
-    ) where {R, F <: AbstractVector, I}
+    ) where {R <: AbstractSourceFrameDensity, F <: AbstractVector, I}
         cosmology_map = _cosmology_map(cosmology)
         return new{R, F, I, typeof(cosmology_map)}(
             merger_rate,
@@ -74,7 +79,12 @@ The spectrum of a [`CBCBackgroundSpectrumProblem`](@ref) together with the raw i
 moment and the total merger rate, as [`BackgroundMoments`](@ref). The arguments are the
 same. Algorithms without an `init` method for this problem throw an `ArgumentError`.
 """
-struct CBCBackgroundMomentsProblem{R, F <: AbstractVector, I, C}
+struct CBCBackgroundMomentsProblem{
+    R <: AbstractSourceFrameDensity,
+    F <: AbstractVector,
+    I,
+    C,
+}
     merger_rate::R
     frequencies::F
     intrinsic::I
@@ -84,7 +94,7 @@ struct CBCBackgroundMomentsProblem{R, F <: AbstractVector, I, C}
         frequencies::F;
         intrinsic::I = nothing,
         cosmology = FlatLCDM,
-    ) where {R, F <: AbstractVector, I}
+    ) where {R <: AbstractSourceFrameDensity, F <: AbstractVector, I}
         cosmology_map = _cosmology_map(cosmology)
         return new{R, F, I, typeof(cosmology_map)}(
             merger_rate,
@@ -106,17 +116,6 @@ CommonSolve.init(::CBCBackgroundMomentsProblem, algorithm) = throw(ArgumentError
     "$(nameof(typeof(algorithm))) predicts only the mean spectrum, not the intensity " *
         "second moment that shot noise needs",
 ))
-
-# Requirements of the algorithms in this package. Other algorithms interpret the problem
-# fields themselves.
-function _check_merger_rate(merger_rate)
-    merger_rate isa AbstractSourceFrameDensity ||
-        throw(ArgumentError(
-            "merger_rate must be a GWDistributions.AbstractSourceFrameDensity, " *
-                "got $(typeof(merger_rate))",
-        ))
-    return merger_rate
-end
 
 function _check_intrinsic_factory(intrinsic, algorithm)
     isnothing(intrinsic) &&
