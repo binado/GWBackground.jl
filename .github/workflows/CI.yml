@@ -39,7 +39,6 @@ jobs:
       - uses: julia-actions/cache@v3
       - uses: julia-actions/julia-runtest@v1
         with:
-          project: GWBackground
           coverage: false
 
   fatou:

@@ -1,25 +1,48 @@
 # Repository Guidelines
 
-Julia workspace for astrophysical stochastic gravitational-wave background (SGWB) modeling and inference. Prototyping phase: breaking changes are fine, backwards compatibility is not a concern.
+Julia package for astrophysical stochastic gravitational-wave background (SGWB) modeling and inference. Prototyping phase: breaking changes are fine, backwards compatibility is not a concern.
 
 ## Layout
 
-- `GWBackground/`: physics and array kernels, catalogs, Gaussian likelihoods, and Turing extension. See its `AGENTS.md`.
+- `src/`: cosmology-agnostic physics and array kernels, detectors, catalogs, and Gaussian likelihoods. Entry point: `src/GWBackground.jl`.
+- `ext/`: optional package extensions (`GWBackgroundForwardDiffExt`, `GWBackgroundTuringExt`).
+- `test/`: test suite (`test/Project.toml` is a workspace member).
 - `notebooks/mcmc.jl`: the single, config-free production MCMC entry point; all settings live in its configuration cell.
 - `scripts/`: developer utilities (chain tools, fixture generation, noise-curve sync).
+
+## Architecture
+
+- Prediction goes through CommonSolve: `CBCBackgroundSpectrumProblem(rate, f; intrinsic, cosmology)` or `CBCBackgroundMomentsProblem` (`src/moments.jl`), solved by an algorithm with `solve(problem, algorithm; Λ)`, or `init(problem, algorithm)(Λ)` to reuse the preparation. The rate is a `GWDistributions.AbstractSourceFrameDensity` and `intrinsic` maps `Λ` to the target `Population`.
+- `MonteCarlo` and `ImportanceSampling` (`src/catalog/reference.jl`) average a face-on `ReferenceIntensityCatalog`, which stores its original draws and their `proposal`. `InspiralApproximation` (`src/inspiral.jl`) is closed-form and has no moments. Production uses `MonteCarlo`.
+- A new way to predict the spectrum is an algorithm type with a `CommonSolve.init` method returning a callable of `Λ`. Solvers cache only what does not depend on `Λ` and are never mutated, so chains share them.
+- Evaluate the rate once per proposal with the vector method of `source_frame_density`, and take distances and `total_merger_rate` from one `CosmologySolution`.
+- `CrossCorrelationEstimator` (`src/estimator.jl`) holds the `Network`, frequency grid and segmentation (`num_segments`, `segment_duration` in seconds); its derived `observation_time` is in seconds. Simulation and inference share it.
+- CBC simulation (`src/simulation.jl`) owns counts, segmentation and projection: `draw_num_events_per_segment` (Poisson counts over the whole exposure), `split_events_into_segments` (views of a vector of events, no copies) and threaded `project_background(rng, estimator, segments, generator; ...)`, each returning plain data with an explicit RNG. `simulate(rng, estimator, pop, generator; ...)` chains them for a `GWDistributions.Population` and adds the luminosity distances. Results may differ across thread counts only by summation roundoff; never key state by thread ID. Projection reuses per-chunk accumulators so memory stays bounded by the thread count rather than the number of segments.
+- `simulation(estimator, FixedSpectrumInjection(spectrum); detector_noise)` is the retained fixed-spectrum path; `rand(rng, experiment)` draws a full `CrossCorrelationMeasurement`.
+- `distribution(estimator, merger_rate, algorithm; intrinsic, cosmology, mask, shot_noise)` prepares a callable Gaussian family (`src/cross_correlation.jl`, `src/shot_noise.jl`); `family(Λ)` is the Gaussian law of the counted pair-major vector. `likelihood(family, measurement)` or `likelihood(family, X)` binds data (see `src/likelihood.jl` and `src/compressed_likelihood.jl`).
+- `ForwardDiff` is a `[weakdeps]` package extension (`ext/GWBackgroundForwardDiffExt.jl`) providing the `ForwardDiff.Dual` BLAS-packed `_contract_intensity` overload.
+- Measurements are plain structs: store them with `JLD2.save_object(path, measurement)` and read them with `JLD2.load_object(path)` (JLD2 is a user-side dependency, not a package dependency). Regenerate files after a change to `CrossCorrelationMeasurement`'s fields.
+- Detector code: `src/detector/`. Geometry is `GWDetectors.Detector` and noise curves are `GWNoise.TabulatedPSD` (GravitationalWaves.jl); a `Network` pairs them under unique names. Use their APIs; do not copy detector tables or noise curves into this repo.
+- Cosmology comes from Hubble.jl and distributions from GWDistributions (GravitationalWaves.jl); both are declared in `Project.toml`. Use their APIs; do not copy them into this repo. On a redshift grid, tabulate luminosity distances with `solve(c; grid)` and `luminosity_distance(sol)`. `E`, `hubble_distance`, and a single `luminosity_distance(c, z)` stay on the cosmology.
+- Waveforms for new catalogs come from `FrequencyDomainWaveforms` in GravitationalWaves.jl, not a local generator.
+- Network-accepting functions take `(network, frequencies)` in that order. Observation times and segment durations are in seconds.
+- Units (`src/units.jl`): public entry points accept plain numbers or DynamicQuantities quantities and convert with `_to_unit` on entry. Kernels see plain numbers. Unit factors are `const`s built from `u"..."`; `uconvert` allocates, so keep it out of anything evaluated per `Λ`.
 
 ## Commands
 
 - `just fmt` / `just fmt-check` / `just lint`: format, check, or lint Julia sources with Fatou (`fatou.toml`); `prek install` runs the same checks on staged files.
-- `just test`: run every package's suite through `Pkg.test()`.
-- Narrow check: `julia --project=<Package>/test <Package>/test/test_<area>.jl`.
+- `just test`: run the package test suite through `Pkg.test()`.
+- Narrow check: `julia --project=test test/test_<area>.jl`.
 - `just pluto`: launch Pluto for the notebooks.
 
 ## Conventions
 
 - Julia 1.13. Run `just fmt` before committing.
 - Keep Unicode scientific identifiers (`Ωₘ`, `γ`, `Λ`, `R₀`, ...).
-- Tests use `Test`, live beside each package as `test/test_<area>.jl`, and must be listed in that package's `test/runtests.jl`. Test-only dependencies go in `<Package>/test/Project.toml`, a workspace member.
+- Tests use `Test`, live in `test/test_<area>.jl`, and must be listed in `test/runtests.jl`. Test-only dependencies go in `test/Project.toml`, a workspace member.
+- Build small catalog fixtures in memory inside the tests.
+- Prefer focused numerical tests with explicit tolerances (cosmology, redshift integrals, likelihoods, interpolation).
+- Keep type-stable code in likelihood, redshift and spectral-density paths.
 - Run `just test` before opening a pull request.
 - Commits and PR titles use Conventional Commits (`feat:`, `fix:`, `refactor!:` for breaking changes), imperative and scoped to one logical change.
 - PRs: short summary, testing performed, links to issues; note behavior changes, fixture updates and performance-sensitive changes.
