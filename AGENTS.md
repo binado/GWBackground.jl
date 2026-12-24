@@ -5,7 +5,7 @@ Julia package for astrophysical stochastic gravitational-wave background (SGWB) 
 ## Layout
 
 - `src/`: cosmology-agnostic physics and array kernels, detectors, catalogs, and Gaussian likelihoods. Entry point: `src/GWBackground.jl`.
-- `ext/`: optional package extensions (`GWBackgroundForwardDiffExt`, `GWBackgroundMakieExt`, `GWBackgroundTuringExt`).
+- `ext/`: optional package extensions (`GWBackgroundDynamicPPLExt`, `GWBackgroundForwardDiffExt`, `GWBackgroundMakieExt`).
 - `test/`: test suite (`test/Project.toml` is a workspace member).
 - `scripts/`: developer utilities (ORF fixture generation and package microbenchmarks).
 

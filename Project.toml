@@ -31,9 +31,9 @@ Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 StructArrays = "09ab397b-f2b6-538f-b94a-2f83cf4a842a"
 
 [weakdeps]
+DynamicPPL = "366bfd00-2699-11ea-058f-f148b4cae6d8"
 ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
 Makie = "ee78f7c6-11fb-53f2-987a-cfe4a2b5a57a"
-Turing = "fce5fe82-541a-59a6-adf8-730c64b5f9a0"
 
 [sources]
 # GravitationalWaves.jl#273: shorter public names and Unicode parameters.
@@ -49,9 +49,9 @@ GWNoise = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "pa
 Hubble = {url = "https://github.com/binado/Hubble.jl", rev = "dd23f61bdd4a8d4a0c1c4c864215aacb9f592e68"}
 
 [extensions]
+GWBackgroundDynamicPPLExt = "DynamicPPL"
 GWBackgroundForwardDiffExt = "ForwardDiff"
 GWBackgroundMakieExt = "Makie"
-GWBackgroundTuringExt = "Turing"
 
 [compat]
 Bessels = "0.2.8"
@@ -63,6 +63,7 @@ AbstractWaveforms = "0.7"
 Hubble = "0.7"
 CommonSolve = "0.2"
 Distributions = "0.25.123"
+DynamicPPL = "0.41"
 DynamicQuantities = "1.14"
 FastGaussQuadrature = "1"
 ForwardDiff = "1.3.3"
@@ -73,5 +74,4 @@ GWNoise = "0.3"
 Makie = "0.24"
 PDMats = "0.11"
 StructArrays = "0.7"
-Turing = "0.45"
 julia = "1.13"

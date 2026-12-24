@@ -1,7 +1,7 @@
-module GWBackgroundTuringExt
+module GWBackgroundDynamicPPLExt
 
 using GWBackground: GWBackground, _AbstractLikelihood, _evaluate_likelihood
-using Turing
+using DynamicPPL: @addlogprob!, @model, to_submodel
 
 function GWBackground.gwbackground_turing_model(ℒ::_AbstractLikelihood, prior_model)
     return _gwbackground_turing_model(ℒ, prior_model)
@@ -16,7 +16,7 @@ end
     if result.importance_relative_ess !== nothing
         importance_relative_ess := result.importance_relative_ess
     end
-    Turing.@addlogprob! (; loglikelihood = result.loglikelihood)
+    @addlogprob! (; loglikelihood = result.loglikelihood)
     return nothing
 end
 

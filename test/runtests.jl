@@ -1,7 +1,7 @@
 using Test
 using GWBackground
 
-@test Base.get_extension(GWBackground, :GWBackgroundTuringExt) === nothing
+@test Base.get_extension(GWBackground, :GWBackgroundDynamicPPLExt) === nothing
 include("background_models.jl")
 include("test_units.jl")
 include("test_detector.jl")

@@ -82,13 +82,13 @@ Construct a Turing `@model` from a bound cross-correlation likelihood `ℒ` (cre
 With a catalog algorithm ([`MonteCarlo`](@ref) or [`ImportanceSampling`](@ref)), evaluations
 record the derived sites `total_merger_rate` (Hz) and `importance_relative_ess`.
 
-The normalized log likelihood is accumulated directly via `Turing.@addlogprob!` without an
+The normalized log likelihood is accumulated directly via `DynamicPPL.@addlogprob!` without an
 explicit `data ~ ...` observed site. For predictive workflows, sample the counted pair-major
 vector from `family(Λ)` for a family from [`distribution`](@ref), or obtain a full
 [`CrossCorrelationMeasurement`](@ref) on the same [`CrossCorrelationEstimator`](@ref) with
 [`project_background`](@ref) or `rand(rng, experiment)` from a [`simulation`](@ref).
 
-Load `Turing` to activate this extension.
+Load `Turing` or `DynamicPPL` to activate this extension.
 """ function gwbackground_turing_model end
 
 # Catalogs, prediction problems and observations
