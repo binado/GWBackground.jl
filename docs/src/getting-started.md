@@ -1,6 +1,6 @@
 # Getting started
 
-Clone the workspace and instantiate it with Julia 1.13:
+Clone the repository and instantiate it with Julia 1.13:
 
 ```bash
 git clone https://github.com/binado/GWBackground.jl

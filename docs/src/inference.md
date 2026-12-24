@@ -227,7 +227,7 @@ For predictive workflows or diagnostics, sample a length-`N` counted vector from
 
 ## End-to-end workflow
 
-This example compares spectra and likelihood scores for a small waveform catalog and an analytic inspiral background at fixed hyperparameters. Run it with `julia --project=GWBackground/test` from the instantiated workspace. It saves and reloads a mock measurement on a uniform grid with JLD2. For an existing measurement, load it with `JLD2.load_object(path)` and build a [`CrossCorrelationEstimator`](@ref) with the detector network and segmentation used to obtain it; the measurement records its pair labels and bands but not the full network or segment duration. Check labels with [`detector_pairs`](@ref)`(measurement)`.
+This example compares spectra and likelihood scores for a small waveform catalog and an analytic inspiral background at fixed hyperparameters. Run it with `julia --project=test` from the instantiated workspace. It saves and reloads a mock measurement on a uniform grid with JLD2. For an existing measurement, load it with `JLD2.load_object(path)` and build a [`CrossCorrelationEstimator`](@ref) with the detector network and segmentation used to obtain it; the measurement records its pair labels and bands but not the full network or segment duration. Check labels with [`detector_pairs`](@ref)`(measurement)`.
 
 ```julia
 using Hubble: FlatLCDM

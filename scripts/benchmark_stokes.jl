@@ -1,7 +1,7 @@
-# julia -t 4 --project=GWBackground scripts/benchmark_stokes.jl
+# julia -t 4 --project=. scripts/benchmark_stokes.jl
 using GWBackground
 using LinearAlgebra
-include("../GWBackground/test/stokes_reference.jl")
+include("../test/stokes_reference.jl")
 
 function measure(f)
     f()
