@@ -25,7 +25,7 @@ using GWBackground:
     select_network,
     simulate
 using JLD2: JLD2
-using GWDistributions: year_to_second
+using GWDistributions: JULIAN_YEAR_SEC
 using Test
 
 # One effective segment spanning `observation_time` Julian years.
@@ -34,7 +34,7 @@ function _integration_estimator(network, frequencies, observation_time)
         network,
         frequencies;
         num_segments = 1,
-        segment_duration = year_to_second(observation_time),
+        segment_duration = observation_time * JULIAN_YEAR_SEC,
     )
 end
 using Turing
@@ -176,8 +176,8 @@ end
 
 @testset "combined-network workflow: simulate, reload, select and score" begin
     model = _projection_catalog()
-    Λ₀ = merge(_Λ, (; γ = 1.6, xi_0 = 1.0, xi_n = 2.0))
-    Λ = merge(Λ₀, (; H₀ = 72.0, R₀ = 35.0, γ = 2.3, xi_0 = 0.92))
+    Λ₀ = merge(_Λ, (; γ = 1.6, Ξ₀ = 1.0, Ξₙ = 2.0))
+    Λ = merge(Λ₀, (; H₀ = 72.0, R₀ = 35.0, γ = 2.3, Ξ₀ = 0.92))
     network = Network([:H1, :L1, :V1])
     sub = Network([:H1, :L1])
     kwargs = (; num_segments = 4, segment_duration = 4.0)

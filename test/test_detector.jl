@@ -12,7 +12,7 @@ using GWBackground:
     simulation,
     σ
 using GWBackground: CrossCorrelationEstimator, FixedSpectrumInjection
-using GWDistributions: year_to_second
+using GWDistributions: JULIAN_YEAR_SEC
 using NPZ
 using Random: Xoshiro
 using Test
@@ -73,7 +73,7 @@ end
     @test length(eff) == length(f)
     @test all(isfinite, eff) && all(eff .> 0)
     @test_throws ArgumentError effective_psd(Network([:H1]), f)
-    scale = σ(eff, f; observation_time = year_to_second(1.0))
+    scale = σ(eff, f; observation_time = JULIAN_YEAR_SEC)
     @test length(scale) == length(f)
     @test all(isfinite, scale) && all(scale .> 0)
 end
@@ -193,13 +193,13 @@ end
         GWBackground.psd.(f, h1.psd; outside = :inf),
         GWBackground.psd.(f, l1.psd; outside = :inf),
         f;
-        observation_time = year_to_second(1.0),
+        observation_time = JULIAN_YEAR_SEC,
     )
-    σ_network = σ(effective_psd(pair, f), f; observation_time = year_to_second(1.0))
+    σ_network = σ(effective_psd(pair, f), f; observation_time = JULIAN_YEAR_SEC)
     @test σ_network ≈ σ_pair ./ abs.(γ) rtol = 1.0e-10
-    @test σ_network ≈ σ(effective_psd(pair, f), f; observation_time = year_to_second(1.0))
+    @test σ_network ≈ σ(effective_psd(pair, f), f; observation_time = JULIAN_YEAR_SEC)
 
-    sigma_matrix = σ(network, f; observation_time = year_to_second(1.0))
+    sigma_matrix = σ(network, f; observation_time = JULIAN_YEAR_SEC)
     @test size(sigma_matrix) == (3, length(f))
     for (idx, (first, second)) in enumerate(detector_pairs(network))
         @test sigma_matrix[idx, :] ≈
@@ -207,13 +207,13 @@ end
                 GWBackground.psd.(f, network[first].psd; outside = :inf),
                 GWBackground.psd.(f, network[second].psd; outside = :inf),
                 f;
-                observation_time = year_to_second(1.0),
+                observation_time = JULIAN_YEAR_SEC,
             )
     end
-    @test_throws ArgumentError σ(Network([:H1]), f; observation_time = year_to_second(1.0))
+    @test_throws ArgumentError σ(Network([:H1]), f; observation_time = JULIAN_YEAR_SEC)
 
     spectrum = [1.0e-48, 4.0e-49, 1.0e-49]
-    one_year = (; num_segments = 1, segment_duration = year_to_second(1.0))
+    one_year = (; num_segments = 1, segment_duration = JULIAN_YEAR_SEC)
     measurement = rand(simulation(
         CrossCorrelationEstimator(network, f; one_year...),
         FixedSpectrumInjection(spectrum),
@@ -266,7 +266,7 @@ end
         network,
         frequencies;
         num_segments = 1,
-        segment_duration = year_to_second(1.0),
+        segment_duration = JULIAN_YEAR_SEC,
     )
     injection = FixedSpectrumInjection(fill(1.0e-48, length(frequencies)))
     measurement = rand(Xoshiro(43), simulation(estimator, injection; detector_noise = true))

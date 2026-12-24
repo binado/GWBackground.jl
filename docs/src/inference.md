@@ -239,7 +239,7 @@ using GWDistributions:
     GWDistributions,
     OrderedUniformSourceMassPair,
     Population,
-    year_to_second
+    JULIAN_YEAR_SEC
 using JLD2
 using Random: Xoshiro
 using Turing
@@ -253,7 +253,7 @@ redshifts = (; minimum_redshift = 0.05, maximum_redshift = 1.0)
 # Build the face-on catalog on its own reference frequency grid.
 catalog = ReferenceIntensityCatalog(
     5.0:1.0:200.0,
-    IMRPhenomXAS(; minimum_frequency = 5.0, reference_frequency = 50.0),
+    IMRPhenomXAS(; fmin = 5.0, fref = 50.0),
     (; source_frame_mass_1 = [1.8, 2.3], source_frame_mass_2 = [1.2, 1.8]);
     proposal = masses,
     reference_redshift = redshifts.minimum_redshift,
@@ -276,7 +276,7 @@ models = (;
 network = Network([:H1, :L1, :V1])
 grid = frequency_grid(20, 100, 5)
 estimator = CrossCorrelationEstimator(
-    network, grid; num_segments = 1, segment_duration = year_to_second(1.0)
+    network, grid; num_segments = 1, segment_duration = JULIAN_YEAR_SEC
 )
 
 # Simulate one detector-noise realization and round-trip it through JLD2.

@@ -203,8 +203,8 @@ end
         proposal,
         reference_redshift = 1.0,
         cosmology = c,
-        xi_0 = 1.2,
-        xi_n = 2.0,
+        Ξ₀ = 1.2,
+        Ξₙ = 2.0,
     )
     @test modified.reference_distance ≈ 1.15 * luminosity_distance(c, 1.0)
     @test_throws ArgumentError ReferenceIntensityCatalog(
@@ -214,7 +214,7 @@ end
         proposal,
         reference_redshift = 1.0,
         cosmology = c,
-        xi_0 = 1.2,
+        Ξ₀ = 1.2,
     )
 end
 

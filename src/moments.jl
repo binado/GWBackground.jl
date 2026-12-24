@@ -40,7 +40,7 @@ read-only, so threads and chains can share it.
   matching fields of `Λ` (`FlatWCDM` reads `H₀`, `Ωₘ`, `w0`), and any other callable
   reparametrises, e.g. `Λ -> FlatLCDM(100 * Λ.h, Λ.Ωₘ)`.
 
-`Λ` may hold `xi_0` and `xi_n` together for modified propagation.
+`Λ` may hold `Ξ₀` and `Ξₙ` together for modified propagation.
 
 To add an algorithm, define its type and a method
 `CommonSolve.init(problem::CBCBackgroundSpectrumProblem, algorithm::MyAlgorithm)` that returns a

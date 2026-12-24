@@ -13,7 +13,7 @@ using GWBackground:
     likelihood,
     loglikelihood
 using LinearAlgebra: diag
-using GWDistributions: year_to_second
+using GWDistributions: JULIAN_YEAR_SEC
 using Test
 
 function _compressed_test_catalog(;
@@ -54,7 +54,7 @@ function _compressed_estimator(network, frequencies, observation_time)
         network,
         frequencies;
         num_segments = 1,
-        segment_duration = year_to_second(observation_time),
+        segment_duration = observation_time * JULIAN_YEAR_SEC,
     )
 end
 

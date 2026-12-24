@@ -44,8 +44,8 @@ const REDSHIFTS = RedshiftDistribution(
         κ = 4.4,
         z_peak = 2.14,
         R₀ = 240.0,
-        xi_0 = 1.0,
-        xi_n = 1.91,
+        Ξ₀ = 1.0,
+        Ξₙ = 1.91,
     ),
     minimum_redshift = 0.35,
     maximum_redshift = 20.0,
@@ -63,10 +63,7 @@ const POPULATION = merge(
     ),
     extrinsic(REDSHIFTS),
 )
-const GENERATOR = IMRPhenomXAS_NRTidalv3(;
-    minimum_frequency = 2.0,
-    reference_frequency = 20.0,
-)
+const GENERATOR = IMRPhenomXAS_NRTidalv3(; fmin = 2.0, fref = 20.0)
 
 function draw()
     return simulate(

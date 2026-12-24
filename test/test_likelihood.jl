@@ -30,13 +30,13 @@ using GWBackground:
     split_events_into_segments,
     σ
 using GWDistributions:
+    JULIAN_YEAR_SEC,
     MadauDickinson,
     OrderedUniformSourceMassPair,
     Population,
     RedshiftDistribution,
     UniformCosine,
-    extrinsic,
-    year_to_second
+    extrinsic
 using Distributions: MvNormal, cov, logpdf, mean, var
 using LinearAlgebra: Diagonal, I, Symmetric, diag, eigen, logdet
 using FrequencyDomainWaveforms: TaylorF2
@@ -114,7 +114,7 @@ function _likelihood_estimator(network, frequencies, observation_time)
         network,
         frequencies;
         num_segments = 1,
-        segment_duration = year_to_second(observation_time),
+        segment_duration = observation_time * JULIAN_YEAR_SEC,
     )
 end
 
@@ -128,8 +128,8 @@ function _likelihood_population()
         κ = 4.4,
         z_peak = 2.14,
         R₀ = 4.0e7,
-        xi_0 = 1.0,
-        xi_n = 1.91,
+        Ξ₀ = 1.0,
+        Ξₙ = 1.91,
     )
     redshifts = RedshiftDistribution(
         MadauDickinson();
@@ -191,7 +191,7 @@ end
     @test estimator.segment_duration === 4.0
     @test estimator.observation_time === 1000.0
     @test _likelihood_estimator(_DETECTORS, frequencies, 0.4).observation_time ≈
-        year_to_second(0.4) rtol = 1.0e-15
+        0.4 * JULIAN_YEAR_SEC rtol = 1.0e-15
     @test σ(estimator) ==
         σ(_DETECTORS, frequencies; observation_time = estimator.observation_time)
 
@@ -417,7 +417,7 @@ end
     @test full_comp.detector + full_comp.shot ≈ covariance(full, _Λ) rtol = 1.0e-13
     @test cov_fn(_Λ) == covariance(full, _Λ)
 
-    seconds = year_to_second(observation_time)
+    seconds = observation_time * JULIAN_YEAR_SEC
     overlaps = gl_stokes(_DETECTORS, frequencies, 64)
     moment = _second_moment(model, frequencies, _Λ)
     indices = [(pair, bin) for pair in 1:3 for bin in 1:2]
@@ -567,7 +567,7 @@ end
 
     # Out-of-band (infinite PSD) bins are dropped automatically
     oob_freqs = [1.0, 2.0, 3.0, 4.0, 5.0]
-    sigma = σ(_DETECTORS, oob_freqs; observation_time = year_to_second(1.0))
+    sigma = σ(_DETECTORS, oob_freqs; observation_time = JULIAN_YEAR_SEC)
     in_band = isfinite.(sigma)
     @test any(in_band) && !all(in_band)
     oob_corr = _family(_likelihood_estimator(_DETECTORS, oob_freqs, 1.0), _POWER_LAW)
@@ -643,8 +643,8 @@ end
     frequencies = [30.0, 60.0, 90.0]
     model = _projection_catalog()
     mask = Bool[1 0 1; 0 1 1; 1 1 0]
-    Λ₀ = merge(_Λ, (; γ = 1.6, xi_0 = 1.0, xi_n = 2.0))
-    Λ = merge(Λ₀, (; H₀ = 72.0, R₀ = 35.0, γ = 2.3, xi_0 = 0.92))
+    Λ₀ = merge(_Λ, (; γ = 1.6, Ξ₀ = 1.0, Ξₙ = 2.0))
+    Λ = merge(Λ₀, (; H₀ = 72.0, R₀ = 35.0, γ = 2.3, Ξ₀ = 0.92))
 
     full = _family(
         _likelihood_estimator(_DETECTORS, frequencies, 1.0),
@@ -697,9 +697,9 @@ end
 
     full_rank = projected(count(mask))
     @test covariance(full_rank, Λ) ≈ covariance(full, Λ) rtol = 1.0e-12
-    parameters(x) = merge(Λ, (; H₀ = x[1], γ = x[2], xi_0 = x[3]))
+    parameters(x) = merge(Λ, (; H₀ = x[1], γ = x[2], Ξ₀ = x[3]))
     score(c, x) = logpdf(c(parameters(x)), data)
-    x = [Λ.H₀, Λ.γ, Λ.xi_0]
+    x = [Λ.H₀, Λ.γ, Λ.Ξ₀]
     @test score(full_rank, x) ≈ score(full, x) atol = 1.0e-12 rtol = 0
     @test ForwardDiff.gradient(y -> score(full_rank, y), x) ≈
         ForwardDiff.gradient(y -> score(full, y), x) rtol = 1.0e-10
@@ -1173,8 +1173,8 @@ end
     frequencies = [30.0, 60.0, 90.0]
     model = _projection_catalog()
     mask = Bool[1 0 1; 0 1 1; 1 1 0]
-    Λ₀ = merge(_Λ, (; γ = 1.6, xi_0 = 1.0, xi_n = 2.0))
-    Λ = merge(Λ₀, (; H₀ = 72.0, R₀ = 35.0, γ = 2.3, xi_0 = 0.92))
+    Λ₀ = merge(_Λ, (; γ = 1.6, Ξ₀ = 1.0, Ξₙ = 2.0))
+    Λ = merge(Λ₀, (; H₀ = 72.0, R₀ = 35.0, γ = 2.3, Ξ₀ = 0.92))
     strategies = (
         ShotNoise.None(),
         ShotNoise.Full(),
@@ -1208,9 +1208,9 @@ end
 
 @testset "joint Gaussian over composed bands" begin
     model = _projection_catalog()
-    Λ₀ = merge(_Λ, (; γ = 1.6, xi_0 = 1.0, xi_n = 2.0))
-    Λ = merge(Λ₀, (; H₀ = 72.0, R₀ = 35.0, γ = 2.3, xi_0 = 0.92))
-    kwargs = (; num_segments = 1, segment_duration = year_to_second(0.4))
+    Λ₀ = merge(_Λ, (; γ = 1.6, Ξ₀ = 1.0, Ξₙ = 2.0))
+    Λ = merge(Λ₀, (; H₀ = 72.0, R₀ = 35.0, γ = 2.3, Ξ₀ = 0.92))
+    kwargs = (; num_segments = 1, segment_duration = 0.4 * JULIAN_YEAR_SEC)
     whole = CrossCorrelationEstimator(_DETECTORS, [30.0, 40.0, 50.0, 60.0]; kwargs...)
     split = vcat(
         CrossCorrelationEstimator(_DETECTORS, [30.0, 40.0]; kwargs...),
@@ -1267,8 +1267,8 @@ end
 
 @testset "physical shot-noise components" begin
     model = _projection_catalog()
-    Λ = merge(_Λ, (; γ = 2.3, xi_0 = 0.92, xi_n = 2.0))
-    kwargs = (; num_segments = 1, segment_duration = year_to_second(0.4))
+    Λ = merge(_Λ, (; γ = 2.3, Ξ₀ = 0.92, Ξₙ = 2.0))
+    kwargs = (; num_segments = 1, segment_duration = 0.4 * JULIAN_YEAR_SEC)
     wide = vcat(
         CrossCorrelationEstimator(_DETECTORS, [30.0, 40.0]; kwargs...),
         CrossCorrelationEstimator(_DETECTORS, [60.0, 80.0]; kwargs...),

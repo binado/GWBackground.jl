@@ -123,7 +123,7 @@ function _project_polarizations!(strain, polarizations, source, network, frequen
             0.0,
             detector,
         )
-        delay = time_delay_from_geocenter(right_ascension, declination, 0.0, detector)
+        delay = time_delay(right_ascension, declination, 0.0, detector)
         @inbounds for f in eachindex(frequencies)
             strain[f, d] = (plus * polarizations[f, 1] + cross * polarizations[f, 2]) *
                 cis(-2π * frequencies[f] * delay)

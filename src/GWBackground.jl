@@ -36,7 +36,7 @@ using Random
 using AbstractWaveforms: polarizations, polarizations!
 import AbstractWaveforms: waveform_parameters
 using FrequencyDomainWaveforms: AbstractWaveformGenerator, FrequencyDomain
-using GWDetectors: Detector, antenna_pattern, detector_tensor, time_delay_from_geocenter
+using GWDetectors: Detector, antenna_pattern, detector_tensor, time_delay
 import GWDetectors
 using GWNoise: TabulatedPSD, psd
 using GWDistributions

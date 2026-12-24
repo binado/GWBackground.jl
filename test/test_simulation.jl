@@ -25,13 +25,13 @@ using GWBackground:
     with_luminosity_distance,
     σ
 using GWDistributions:
+    JULIAN_YEAR_SEC,
     MadauDickinson,
     OrderedUniformSourceMassPair,
     Population,
     RedshiftDistribution,
     UniformCosine,
-    extrinsic,
-    year_to_second
+    extrinsic
 using Hubble: FlatLCDM, luminosity_distance
 using JLD2: JLD2
 using Random: Xoshiro
@@ -65,7 +65,7 @@ _segment() = typeof(_event())[]
 # Population with an observer rate of about 0.47 Hz, so that 4 s segments hold about two
 # events. Detector-frame masses come from the source-frame pair and the redshift; no tides,
 # so TaylorF2 applies.
-function _cbc_population(; R₀ = 4.0e7, propagation = (; xi_0 = 1.2, xi_n = 1.91))
+function _cbc_population(; R₀ = 4.0e7, propagation = (; Ξ₀ = 1.2, Ξₙ = 1.91))
     params = (;
         H₀ = 67.66,
         Ωₘ = 0.3096,
@@ -115,7 +115,7 @@ function _reference_strains(event, network, grid)
             0.0,
             detector,
         )
-        delay = GWBackground.time_delay_from_geocenter(
+        delay = GWBackground.time_delay(
             event.right_ascension,
             event.declination,
             0.0,
@@ -153,7 +153,7 @@ function _worker_exception(f)
     return nothing
 end
 
-const _ONE_YEAR = (; num_segments = 1, segment_duration = year_to_second(1.0))
+const _ONE_YEAR = (; num_segments = 1, segment_duration = JULIAN_YEAR_SEC)
 
 @testset "noise-free fixed simulation sits on the overlap times the spectrum" begin
     detectors = Network([:H1, :L1, :V1])
@@ -360,7 +360,7 @@ end
     # One Julian year is not a whole number of 2048 s segments.
     @test_throws ArgumentError draw_num_events_per_segment(
         Xoshiro(1),
-        year_to_second(1.0),
+        JULIAN_YEAR_SEC,
         1.0e-3,
         2048,
     )
@@ -517,7 +517,7 @@ end
 @testset "tidal projection replaces reused polarizations" begin
     network = Network([:H1, :L1, :V1])
     grid = 20.0:10.0:200.0
-    generator = IMRPhenomXAS_NRTidalv3(; minimum_frequency = 30.0)
+    generator = IMRPhenomXAS_NRTidalv3(; fmin = 30.0)
     buffer = fill(complex(NaN, NaN), length(grid), 2)
     strain = Matrix{ComplexF64}(undef, length(grid), length(network))
     for distance in (400.0, 650.0)
@@ -865,7 +865,7 @@ end
         num_segments = 2,
         segment_duration = 4.0,
     )
-    for propagation in ((; Ξ₀ = 1.2, Ξₙ = 2.0), (; xi_n = 2.0), (; xi_0 = 1.2))
+    for propagation in ((; Ξₙ = 2.0), (; Ξ₀ = 1.2))
         pop = _cbc_population(; propagation)
         @test_throws ArgumentError simulate(Xoshiro(1), estimator, pop, TaylorF2())
     end
@@ -877,8 +877,8 @@ end
             γ = 2.35,
             κ = 4.4,
             z_peak = 2.14,
-            xi_0 = 1.2,
-            xi_n = 2.0,
+            Ξ₀ = 1.2,
+            Ξₙ = 2.0,
         ),
     )
     events = with_luminosity_distance(StructArray((; redshift = [1.0])), redshifts)

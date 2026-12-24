@@ -1,12 +1,12 @@
 using GWBackground: snr, snr²
-using GWDistributions: year_to_second
+using GWDistributions: JULIAN_YEAR_SEC
 using Test
 
 @testset "snr / snr²" begin
     s = [1.0, 2.0, 3.0]
     σ = [0.5, 1.0, 0.25]
     f = [10.0, 20.0, 30.0]
-    T = year_to_second(1.0)
+    T = JULIAN_YEAR_SEC
     # Same σ as the old `sgwb_scale` path: σ = effective_psd / sqrt(2 T df), df = 10 Hz
     df_bins = f[2] - f[1]
     eff = @. σ * sqrt(2.0 * T * df_bins)
