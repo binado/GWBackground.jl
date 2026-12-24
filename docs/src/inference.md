@@ -90,6 +90,15 @@ et_data = select_network(m, et)        # the ET rows of the same draw
 
 [`likelihood`](@ref)`(family, measurement)` binds a measurement only when its pair labels and bands match the family and throws `ArgumentError` otherwise. `likelihood(family, X)` still binds an unlabeled matrix without checks.
 
+[`frequency_series`](@ref)`(measurement)` returns one `GWSeries.FrequencySeries` per band, with a channel per pair, for labelled selection. With a Makie backend loaded, [`measurementplot`](@ref)`(measurement, estimator)` plots every pair with its detector-noise error bars, in units of `σ` with `standardized = true`.
+
+```julia
+using GWSeries: At
+
+series = first(frequency_series(m))
+series[Var = At(:C1_E1)]
+```
+
 ## Simulating CBC observations
 
 [`simulate`](@ref)`(rng, estimator, pop, generator; detector_noise, outside)` is the direct call. It takes a `GWDistributions.Population` with a `redshift` law, sky angles and the waveform parameters, for example `pop = merge(intrinsic, extrinsic(redshifts))`, and adds the gravitational-wave luminosity distance of each drawn redshift. Its `intrinsic` part is a `Population(; ...)` of the source laws the waveform needs. Its staged form passes only plain data between stages, so each stage can be cached:
@@ -115,6 +124,7 @@ measurement = project_background(rng, estimator, segments, generator;
 
 - The 2–200 Hz grid extends below the noise tables for C1 and C2. With `outside = :zero`, those detectors contribute signal but no noise in uncovered bins. The default `outside = :error` rejects uncovered frequencies.
 - The observation time must be a whole number of segments: one Julian year (`1u"yr"`) is not a multiple of 2048 s, so use `15_409 * 2048` or set `num_segments` directly.
+- Segments are contiguous from the estimator's `start_time`, a GPS time that defaults to zero. It sets the detector orientation at each arrival. With uniformly distributed right ascensions the choice does not change the statistics, but it matters for sources at fixed sky positions. The rotation of the Earth during one signal is neglected.
 - Counts are drawn once over the whole exposure and exactly `sum(counts)` events are sampled, so no pool size is guessed. A population with its own `arrival_time` law (seconds from the segment center) is used unchanged; otherwise the direct call adds the uniform law above.
 - Cache `counts`, the flat `events` and `T` together (for example with JLD2). `split_events_into_segments(events, counts)` rebuilds the per-segment views without copying, and [`project_background`](@ref) derives the counts from their lengths.
 - Projection replays exactly from the same RNG state at its entry: keep a copy (`copy(rng)`) or a seed to redraw the same detector noise with other settings. Quiet projection draws no random numbers. Results do not depend on the thread count beyond summation roundoff, and peak projection memory is bounded by the thread count rather than the number of segments.

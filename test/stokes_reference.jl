@@ -1,4 +1,5 @@
-using GWBackground: NORMALIZED_ORF_SCALE, antenna_pattern, detector_pairs, time_delay
+using GWBackground: NORMALIZED_ORF_SCALE, detector_pairs
+using GWDetectors: antenna_pattern, time_delay
 using FastGaussQuadrature: gausslegendre
 using LinearAlgebra: BLAS, LinearAlgebra
 

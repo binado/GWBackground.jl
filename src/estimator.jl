@@ -70,12 +70,21 @@ end
 _flatten_bands(bands::Tuple) = Float64[f for band in bands for f in band]
 
 """
-    CrossCorrelationEstimator(network, frequencies; num_segments, segment_duration)
+    CrossCorrelationEstimator(
+        network,
+        frequencies;
+        num_segments,
+        segment_duration,
+        start_time = 0.0,
+    )
 
 Shared observing setup for the per-pair cross-correlation statistic: a detector
 [`Network`](@ref) with at least two detectors, one or more uniform frequency bands in Hz,
 and a segmentation of `num_segments` segments of `segment_duration` each, a plain
-number of seconds or a DynamicQuantities quantity such as `2048u"s"`.
+number of seconds or a DynamicQuantities quantity such as `2048u"s"`. Segments are
+contiguous from `start_time`, the GPS time at which the first one begins. It sets the
+orientation of the Earth, so it matters for sources at fixed sky positions; for uniformly
+distributed right ascensions it does not change the statistics of a measurement.
 
 `frequencies` is a uniform ascending vector or range of at least two bin centers and
 becomes the single band. Estimators over the same network and segmentation compose with
@@ -93,17 +102,22 @@ struct CrossCorrelationEstimator{B <: Tuple}
     num_segments::Int
     segment_duration::Float64
     observation_time::Float64
+    start_time::Float64
     function CrossCorrelationEstimator(
         network::Network,
         bands::Tuple;
         num_segments::Integer,
         segment_duration::_RealOrQuantity,
+        start_time::_RealOrQuantity = 0.0,
     )
         length(network.names) >= 2 ||
             throw(ArgumentError("at least two detectors required"))
         num_segments > 0 || throw(ArgumentError("num_segments must be positive"))
         seconds = Float64(_seconds(segment_duration))
         isfinite(seconds) && seconds > 0 || throw(ArgumentError("invalid segment duration"))
+        start = Float64(_seconds(start_time))
+        isfinite(start) && start >= 0 ||
+            throw(ArgumentError("start_time must be a finite, nonnegative GPS time"))
         checked = _normalize_bands(bands)
         return new{typeof(checked)}(
             network,
@@ -111,6 +125,7 @@ struct CrossCorrelationEstimator{B <: Tuple}
             num_segments,
             seconds,
             num_segments * seconds,
+            start,
         )
     end
 end
@@ -120,12 +135,14 @@ function CrossCorrelationEstimator(
     frequencies::AbstractVector{<:Real};
     num_segments::Integer,
     segment_duration::_RealOrQuantity,
+    start_time::_RealOrQuantity = 0.0,
 )
     return CrossCorrelationEstimator(
         network,
         (_uniform_band(frequencies),);
         num_segments,
         segment_duration,
+        start_time,
     )
 end
 
@@ -145,7 +162,9 @@ function _check_composable(a::CrossCorrelationEstimator, b::CrossCorrelationEsti
         throw(ArgumentError("estimators must share the same detector geometry"))
     all(_same_curve.(a.network.psds, b.network.psds)) ||
         throw(ArgumentError("estimators must share the same detector noise curves"))
-    a.num_segments == b.num_segments && a.segment_duration == b.segment_duration ||
+    a.num_segments == b.num_segments &&
+        a.segment_duration == b.segment_duration &&
+        a.start_time == b.start_time ||
         throw(ArgumentError("estimators must share the same segmentation"))
     return nothing
 end
@@ -171,6 +190,7 @@ function Base.vcat(a::CrossCorrelationEstimator, rest::CrossCorrelationEstimator
         bands;
         num_segments = a.num_segments,
         segment_duration = a.segment_duration,
+        start_time = a.start_time,
     )
 end
 
@@ -180,8 +200,6 @@ end
 
 Flat `Vector{Float64}` of bin centers in Hz, in band order.
 """
-function frequencies end
-
 frequencies(e::CrossCorrelationEstimator) = _flatten_bands(e.bands)
 
 """

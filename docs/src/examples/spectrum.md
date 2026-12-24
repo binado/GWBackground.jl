@@ -4,7 +4,7 @@
 CurrentModule = GWBackground
 ```
 
-This example computes the one-sided strain spectral density $S_h(f)$ and dimensionless energy density $\Omega_{\mathrm{GW}}(f)$ of a binary neutron star stochastic background with a `MadauDickinson` merger-rate history. It compares a waveform catalog evaluated with [`MonteCarlo`](@ref) against the closed-form [`InspiralApproximation`](@ref).
+This example computes the one-sided strain spectral density $S_h(f)$ and dimensionless energy density $\Omega_{\mathrm{GW}}(f)$ of a binary neutron star stochastic background with a `MadauDickinson` merger-rate history. The spectrum is a [`MonteCarlo`](@ref) average over a catalog of `IMRPhenomXAS` waveforms.
 
 ## Setup and evaluation
 
@@ -19,7 +19,6 @@ using GWDistributions:
     UniformAlignedSpin,
     JULIAN_YEAR_SEC
 using Hubble: FlatLCDM
-using LaTeXStrings
 using QuasiMonteCarlo
 using Random: MersenneTwister
 
@@ -30,7 +29,6 @@ merger_rate = MadauDickinson()
 freqs = 6.0:2.0:1000.0
 window = (; minimum_redshift = 0.35, maximum_redshift = 10.0, num_redshift_nodes = 16)
 
-masses = Population(OrderedUniformSourceMassPair(; low = 1.0, high = 2.5))
 spin = UniformAlignedSpin(; a_max = 0.05)
 population = Population(
     OrderedUniformSourceMassPair(; low = 1.0, high = 2.5);
@@ -52,69 +50,37 @@ catalog = ReferenceIntensityCatalog(
     cosmology = FlatLCDM(fiducials.H₀, fiducials.Ωₘ),
 )
 
-S_h_mc = solve(
+S_h = solve(
     CBCBackgroundSpectrumProblem(merger_rate, freqs),
     MonteCarlo(catalog; window...);
     Λ = fiducials,
 )
-S_h_insp = solve(
-    CBCBackgroundSpectrumProblem(merger_rate, freqs; intrinsic = _ -> masses),
-    InspiralApproximation(; window...);
-    Λ = fiducials,
-)
-
-Ω_mc = Ωgw(S_h_mc, freqs, fiducials.H₀)
-Ω_insp = Ωgw(S_h_insp, freqs, fiducials.H₀)
 
 network = Network([:S1, :R1, :C1])
-ρ = snr(S_h_mc, effective_psd(network, freqs), JULIAN_YEAR_SEC, frequency_bin_width(freqs))
+ρ = snr(S_h, effective_psd(network, freqs), JULIAN_YEAR_SEC, frequency_bin_width(freqs))
 (; network = network.names, one_year_snr = round(ρ; digits = 1))
 ```
 
 ## Plotting $S_h(f)$ and $\Omega_{\mathrm{GW}}(f)$
 
-The merger and ringdown deviate from the $f^{-7/3}$ inspiral power law at high frequencies, where the catalog model captures the cutoff while the Newtonian approximation continues smoothly.
+At low frequencies the spectrum follows the $f^{-7/3}$ inspiral power law. It deviates from it at high frequencies, where the merger and ringdown contribute. [`spectrumplot`](@ref) shows $S_h$, or $\Omega_{\mathrm{GW}}$ when it is given `H₀`, and leaves bins without power empty.
 
 ```@example spectrum
-mask_mc = S_h_mc .> 0
-mask_insp = S_h_insp .> 0
-
 fig = Figure(size = (900, 380))
-
-ax1 = Axis(
-    fig[1, 1];
-    xlabel = L"f\;\mathrm{(Hz)}",
-    ylabel = L"S_h(f)\;\mathrm{(Hz^{-1})}",
-    xscale = log10,
-    yscale = log10,
-    title = "Strain spectral density",
+ax, _ = spectrumplot(
+    fig[1, 1],
+    freqs,
+    S_h;
+    label = "IMRPhenomXAS",
+    axis = (; title = "Strain spectral density"),
 )
-lines!(ax1, freqs[mask_mc], S_h_mc[mask_mc]; label = "MonteCarlo (IMRPhenomXAS)")
-lines!(
-    ax1,
-    freqs[mask_insp],
-    S_h_insp[mask_insp];
-    linestyle = :dash,
-    label = "InspiralApproximation",
+axislegend(ax)
+spectrumplot(
+    fig[1, 2],
+    freqs,
+    S_h;
+    H₀ = fiducials.H₀,
+    axis = (; title = "Energy density"),
 )
-
-ax2 = Axis(
-    fig[1, 2];
-    xlabel = L"f\;\mathrm{(Hz)}",
-    ylabel = L"\Omega_{\mathrm{GW}}(f)",
-    xscale = log10,
-    yscale = log10,
-    title = "Energy density",
-)
-lines!(ax2, freqs[mask_mc], Ω_mc[mask_mc]; label = "MonteCarlo (IMRPhenomXAS)")
-lines!(
-    ax2,
-    freqs[mask_insp],
-    Ω_insp[mask_insp];
-    linestyle = :dash,
-    label = "InspiralApproximation",
-)
-
-Legend(fig[2, 1:2], ax1; orientation = :horizontal, framevisible = false)
 fig
 ```

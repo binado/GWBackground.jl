@@ -36,9 +36,11 @@ using Random
 using AbstractWaveforms: polarizations, polarizations!
 import AbstractWaveforms: waveform_parameters
 using FrequencyDomainWaveforms: AbstractWaveformGenerator, FrequencyDomain
-using GWDetectors: Detector, antenna_pattern, detector_tensor, time_delay
+using GWDetectors: Detector, antenna_pattern, detector_tensor, project!
 import GWDetectors
-using GWNoise: TabulatedPSD, psd
+using GWNoise: GaussianNoise, TabulatedPSD, psd
+using GWSeries: FrequencySeries
+import GWSeries: frequencies
 using GWDistributions
 using GWSourceParameters: source_parameters
 using StructArrays: StructArray, StructArrays, StructVector
@@ -61,6 +63,8 @@ include("detector/observation.jl")
 include("inspiral.jl")
 include("estimator.jl")
 include("simulation.jl")
+include("series.jl")
+include("plotting.jl")
 include("snr.jl")
 include("shot_noise.jl")
 include("projected_shot_noise.jl")
@@ -125,7 +129,11 @@ export Network,
     effective_psd,
     σ,
     frequency_bin_width,
-    frequencies
+    frequencies,
+    frequency_series
+
+# Plots, with methods in the Makie extension
+export spectrumplot, spectrumplot!, orfplot, orfplot!, measurementplot, measurementplot!
 
 # Redshift grid
 export DEFAULT_Z_GRID
