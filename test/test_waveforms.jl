@@ -195,27 +195,8 @@ end
     @test catalog.intensity ≈ intensity(_FREQUENCIES, (source,), generator)
     @test catalog.intrinsic == samples
     @test catalog.proposal === proposal
-    c = FlatLCDM(67.66, 0.3)
-    modified = ReferenceIntensityCatalog(
-        _FREQUENCIES,
-        generator,
-        samples;
-        proposal,
-        reference_redshift = 1.0,
-        cosmology = c,
-        Ξ₀ = 1.2,
-        Ξₙ = 2.0,
-    )
-    @test modified.reference_distance ≈ 1.15 * luminosity_distance(c, 1.0)
-    @test_throws ArgumentError ReferenceIntensityCatalog(
-        _FREQUENCIES,
-        generator,
-        samples;
-        proposal,
-        reference_redshift = 1.0,
-        cosmology = c,
-        Ξ₀ = 1.2,
-    )
+    @test catalog.reference_distance ≈
+        luminosity_distance(FlatLCDM(67.66, 0.3), reference_redshift)
 end
 
 struct _TimeDomainGenerator <: AbstractWaveformGenerator{TimeDomain} end

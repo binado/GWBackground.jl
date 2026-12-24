@@ -37,16 +37,7 @@ const ESTIMATOR = CrossCorrelationEstimator(
 )
 const REDSHIFTS = RedshiftDistribution(
     MadauDickinson();
-    params = (;
-        H₀ = 67.66,
-        Ωₘ = 0.3096,
-        γ = 2.35,
-        κ = 4.4,
-        z_peak = 2.14,
-        R₀ = 240.0,
-        Ξ₀ = 1.0,
-        Ξₙ = 1.91,
-    ),
+    params = (; H₀ = 67.66, Ωₘ = 0.3096, γ = 2.35, κ = 4.4, z_peak = 2.14, R₀ = 240.0),
     minimum_redshift = 0.35,
     maximum_redshift = 20.0,
 )

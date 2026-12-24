@@ -5,13 +5,14 @@
         algorithm;
         intrinsic = nothing,
         cosmology = FlatLCDM,
+        distance_ratio = Returns(1.0),
         mask = nothing,
         shot_noise = ShotNoise.None(),
     )
 
 Prepare the Gaussian family of the counted cross-correlation vector for the background that
-`algorithm` predicts, observed with `estimator`. `merger_rate`, `intrinsic` and `cosmology`
-are those of a [`CBCBackgroundSpectrumProblem`](@ref), and `algorithm` is one of
+`algorithm` predicts, observed with `estimator`. `merger_rate`, `intrinsic`, `cosmology`
+and `distance_ratio` are those of a [`CBCBackgroundSpectrumProblem`](@ref), and `algorithm` is one of
 [`MonteCarlo`](@ref), [`ImportanceSampling`](@ref), [`InspiralApproximation`](@ref) or your
 own. The prediction is prepared once on the estimator's frequencies. The network, frequency
 grid and exposure come from the estimator; shot-noise covariances use its total observing
@@ -43,6 +44,7 @@ function distribution(
     algorithm;
     intrinsic = nothing,
     cosmology = FlatLCDM,
+    distance_ratio = Returns(1.0),
     mask = nothing,
     shot_noise = ShotNoise.None(),
 )
@@ -53,12 +55,14 @@ function distribution(
         frequencies;
         intrinsic,
         cosmology,
+        distance_ratio,
     )
     moments_problem = CBCBackgroundMomentsProblem(
         merger_rate,
         frequencies;
         intrinsic,
         cosmology,
+        distance_ratio,
     )
     solver = init(
         shot_noise isa ShotNoise.Full ? moments_problem : spectrum_problem,

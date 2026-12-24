@@ -162,11 +162,13 @@ end
 
 """
     shot_noise_components(estimator, merger_rate, algorithm, Λ::NamedTuple;
-        intrinsic = nothing, cosmology = FlatLCDM, mask = nothing)
+        intrinsic = nothing, cosmology = FlatLCDM, distance_ratio = Returns(1.0),
+        mask = nothing)
         -> (; count, intensity, linear, circular)
 
 Physical split of the `ShotNoise.Full()` shot covariance of `distribution(estimator,
-merger_rate, algorithm; intrinsic, cosmology, mask, shot_noise = ShotNoise.Full())` at `Λ`,
+merger_rate, algorithm; intrinsic, cosmology, distance_ratio, mask,
+shot_noise = ShotNoise.Full())` at `Λ`,
 as `N × N` matrices over the same counted pair-major entries. The four terms sum to the
 shot component of [`covariance_components`](@ref):
 
@@ -187,10 +189,17 @@ function shot_noise_components(
     Λ::NamedTuple;
     intrinsic = nothing,
     cosmology = FlatLCDM,
+    distance_ratio = Returns(1.0),
     mask = nothing,
 )
     (; index, duration, frequencies, overlap) = _prepare_observation(e; mask)
-    problem = CBCBackgroundMomentsProblem(merger_rate, frequencies; intrinsic, cosmology)
+    problem = CBCBackgroundMomentsProblem(
+        merger_rate,
+        frequencies;
+        intrinsic,
+        cosmology,
+        distance_ratio,
+    )
     moments = solve(problem, algorithm; Λ)
     rate = moments.total_merger_rate
     moment = moments.intensity_second_moment

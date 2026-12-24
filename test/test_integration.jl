@@ -175,8 +175,8 @@ using Turing: DynamicPPL
 end
 
 @testset "combined-network workflow: simulate, reload, select and score" begin
-    model = _projection_catalog()
-    Λ₀ = merge(_Λ, (; γ = 1.6, Ξ₀ = 1.0, Ξₙ = 2.0))
+    model = _projection_catalog(; distance_ratio = _modified_propagation)
+    Λ₀ = merge(_Λ, (; γ = 1.6, Ξ₀ = 1.0, n = 2.0))
     Λ = merge(Λ₀, (; H₀ = 72.0, R₀ = 35.0, γ = 2.3, Ξ₀ = 0.92))
     network = Network([:H1, :L1, :V1])
     sub = Network([:H1, :L1])

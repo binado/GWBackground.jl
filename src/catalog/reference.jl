@@ -122,9 +122,9 @@ Generate face-on intensities with `intensity`. The waveform uses
 detector-frame masses. If `samples` supplies `detector_frame_mass_1/2` or `mass_1/2`
 instead, those masses must already be in the detector frame at `reference_redshift`.
 `samples` is a `NamedTuple` of equal-length columns or a `StructVector` of events.
-Waveforms are generated with `theta_jn = 0` at the gravitational-wave luminosity
-distance `Ξ(z) d_L(z)`. Supply `Ξ₀` and `Ξₙ` together for modified propagation;
-omit both for GR.
+Waveforms are generated with `theta_jn = 0` at the luminosity distance of
+`reference_redshift` in `cosmology`. That distance only sets the scale of the stored
+intensities and cancels in predictions.
 
 `proposal` is the `GWDistributions.Population` that `samples` were drawn from. Its columns must
 be exactly those of `samples`, in any order, without a redshift. The catalog stores the
@@ -138,17 +138,12 @@ function ReferenceIntensityCatalog(
     proposal::Population,
     reference_redshift::Real,
     cosmology::AbstractCosmology,
-    Ξ₀::Union{Nothing, Real} = nothing,
-    Ξₙ::Union{Nothing, Real} = nothing,
 )
     isempty(samples) && throw(ArgumentError("samples must contain at least one column"))
     nsource = length(first(samples))
     all(column -> length(column) == nsource, samples) ||
         throw(DimensionMismatch("all sample columns must have the same length"))
-    isnothing(Ξ₀) == isnothing(Ξₙ) ||
-        throw(ArgumentError("Ξ₀ and Ξₙ must be supplied together"))
-    ratio = isnothing(Ξ₀) ? 1.0 : _distance_ratio(reference_redshift, Ξ₀, Ξₙ)
-    distance = luminosity_distance(cosmology, reference_redshift) * ratio
+    distance = luminosity_distance(cosmology, reference_redshift)
     sources = map(1:nsource) do index
         source = NamedTuple{keys(samples)}(ntuple(k -> samples[k][index], length(samples)))
         return merge(
@@ -184,25 +179,12 @@ function ReferenceIntensityCatalog(
     )
 end
 
-function _distance_ratio(redshift::Real, Ξ₀::Real, Ξₙ::Real)
-    return Ξ₀ + (1 - Ξ₀) / (1 + redshift)^Ξₙ
-end
-
-"""GW-to-EM luminosity-distance ratio using GWDistributions keys `Ξ₀` and `Ξₙ`; one when both are absent."""
-function propagation_distance_ratio(redshift::AbstractVector{<:Real}, Λ::NamedTuple)
-    (haskey(Λ, :xi_0) || haskey(Λ, :xi_n)) &&
-        throw(ArgumentError("use Ξ₀ and Ξₙ for modified propagation"))
-    haskey(Λ, :Ξ₀) == haskey(Λ, :Ξₙ) ||
-        throw(ArgumentError("Ξ₀ and Ξₙ must be supplied together"))
-    haskey(Λ, :Ξ₀) || return ones(length(redshift))
-    return [_distance_ratio(z, Λ.Ξ₀, Λ.Ξₙ) for z in redshift]
-end
-
 """
     phinney_kernel(redshift, merger_rate, distance_ratio, cosmology, reference_distance)
 
 `K(z)` in mergers per second per unit redshift. `merger_rate` is the source-frame
-rate density in Gpc⁻³ yr⁻¹.
+rate density in Gpc⁻³ yr⁻¹, and `distance_ratio` the ratio of the gravitational-wave to the
+electromagnetic luminosity distance.
 """
 function phinney_kernel(
     redshift::AbstractVector{<:Real},
@@ -350,11 +332,13 @@ end
 struct _PreparedCatalog{
     R <: AbstractSourceFrameDensity,
     K,
+    P,
     C <: ReferenceIntensityCatalog,
     D,
 }
     merger_rate::R
     cosmology::K
+    distance_ratio::P
     catalog::C
     redshift::Vector{Float64}
     redshift_weights::Vector{Float64}
@@ -414,6 +398,7 @@ function _prepare_catalog(problem::PredictionProblem, algorithm::_CatalogAlgorit
     return _PreparedCatalog(
         problem.merger_rate,
         problem.cosmology,
+        problem.distance_ratio,
         catalog,
         redshift,
         redshift_weights,
@@ -543,7 +528,7 @@ function _kernel_state(prepared::_PreparedCatalog, Λ::NamedTuple)
     (; redshift, redshift_weights, catalog) = prepared
     cosmo = _cosmology(prepared.cosmology, Λ)
     rate = source_frame_density(prepared.merger_rate, redshift, Λ)
-    ratio = propagation_distance_ratio(redshift, Λ)
+    ratio = _distance_ratios(prepared.distance_ratio, redshift, Λ)
     kernel = redshift_weights .*
         phinney_kernel(redshift, rate, ratio, cosmo, catalog.reference_distance)
     return (; cosmo, rate, ratio, kernel)

@@ -203,6 +203,15 @@ end
 solve(CBCBackgroundSpectrumProblem(merger_rate, frequencies), RateScaledPowerLaw(1e-49, 25.0); Λ)
 ```
 
+For modified gravitational-wave propagation, pass `distance_ratio`, a function of redshift and `Λ` that returns the ratio of the gravitational-wave to the electromagnetic luminosity distance. The problems, [`distribution`](@ref), [`simulate`](@ref) and [`with_luminosity_distance`](@ref) all take it:
+
+```julia
+modified_propagation(z, Λ) = Λ.Ξ₀ + (1 - Λ.Ξ₀) / (1 + z)^Λ.n
+problem = CBCBackgroundSpectrumProblem(rate, frequencies; distance_ratio = modified_propagation)
+```
+
+The default is one, as in general relativity, whatever parameters `Λ` holds. In simulations, `Λ` is the `params` of the population's redshift distribution.
+
 The problem requires a rate law, because the rate is part of what is predicted, not of how. A background without one, such as a cosmological power law, needs its own problem type. That type works with `solve`, but [`distribution`](@ref) only builds the `CBC` problems.
 
 The reusable-callable pattern also applies to a Gaussian family from [`distribution`](@ref):
@@ -212,7 +221,7 @@ The reusable-callable pattern also applies to a Gaussian family from [`distribut
 
 ## Pair-major counted mask ordering
 
-[`distribution`](@ref)`(estimator, merger_rate, algorithm; intrinsic = nothing, cosmology = FlatLCDM, mask = nothing, shot_noise = ShotNoise.None())` prepares the family once from the estimator's network, grid and exposure, an optional `mask` and a `shot_noise` strategy:
+[`distribution`](@ref)`(estimator, merger_rate, algorithm; intrinsic = nothing, cosmology = FlatLCDM, distance_ratio = Returns(1.0), mask = nothing, shot_noise = ShotNoise.None())` prepares the family once from the estimator's network, grid and exposure, an optional `mask` and a `shot_noise` strategy:
 
 - `mask` may be `nothing`, a `Bool` vector of length `F`, or a `Bool` matrix of size `(P, F)` in [`detector_pairs`](@ref) order.
 - Counted entries are those kept by `mask` that also have finite detector noise. The noise in each counted bin must be positive.
@@ -367,5 +376,6 @@ The table below maps removed transitional APIs to the current API. External call
 | `coba(mass)` | `Population(; ...)` | Name the source laws directly, such as `UniformAlignedSpin`, `UniformTidal` and `UniformCosine`. |
 | `with_luminosity_distance(events, pop)` | [`with_luminosity_distance`](@ref)`(events, pop[:redshift])` | [`simulate`](@ref) adds distances itself; see [Simulating CBC observations](@ref) for the staged form. |
 | `split_events_into_segments(columns, counts)` | [`split_events_into_segments`](@ref)`(events, counts)` | Takes a vector of events and returns views of it. |
+| `propagation_distance_ratio(redshift, Λ)`, and `Ξ₀` and `Ξₙ` in `Λ` or `ReferenceIntensityCatalog(...)` | `distance_ratio = (z, Λ) -> ...` in the problem, [`distribution`](@ref) or [`simulate`](@ref) | Without it, predictions and simulations use general relativity even if `Λ` holds propagation parameters. The catalog's reference distance is the electromagnetic one. |
 | `IsotropicDeclination()` | The `declination` entry of `extrinsic` | |
 | `read_population_file` | None | Read catalog files with HDF5 or CSV directly. |

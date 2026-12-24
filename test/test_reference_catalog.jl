@@ -10,12 +10,7 @@ using Hubble:
     luminosity_distance,
     solve
 using GWDistributions: JULIAN_YEAR_SEC, OrderedUniformSourceMassPair
-using GWBackground:
-    GWBackground,
-    ReferenceIntensityCatalog,
-    phinney_kernel,
-    propagation_distance_ratio,
-    relative_ess
+using GWBackground: GWBackground, ReferenceIntensityCatalog, phinney_kernel, relative_ess
 using Distributions: Normal
 using StructArrays: StructArray
 using Test
@@ -39,14 +34,14 @@ _rate(z, Λ) = Λ.R₀
 
 const _FREQS = [20.0, 40.0, 80.0]
 
-function _model(catalog; intrinsic = nothing)
+function _model(catalog; kwargs...)
     return _catalog_background(
         catalog;
         num_redshift_nodes = 8,
         merger_rate = _rate,
         minimum_redshift = 0.1,
         maximum_redshift = 2.0,
-        intrinsic,
+        kwargs...,
     )
 end
 
@@ -69,9 +64,9 @@ const _Λ = (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 100.0)
     @test _total_rate(matched, louder) ≈ 2 * _total_rate(matched, _Λ)
     farther = merge(_Λ, (; H₀ = 2 * _Λ.H₀))
     @test _spectrum(matched, _FREQS, farther) ≈ spectrum ./ 2
-    # Ξ(0) = 1 for any Ξ₀; a nonzero Ξₙ moves Ξ away from one across the window.
-    modified = merge(_Λ, (; Ξ₀ = 2.0, Ξₙ = 1.0))
-    @test all(_spectrum(matched, _FREQS, modified) .< spectrum)
+    # A constant distance ratio rescales the spectrum by its inverse square.
+    dimmer = _model(catalog; distance_ratio = (z, Λ) -> Λ.ratio)
+    @test _spectrum(dimmer, _FREQS, merge(_Λ, (; ratio = 2.0))) ≈ spectrum ./ 4
     @test_throws ArgumentError _catalog_background(
         catalog;
         num_redshift_nodes = 4,
@@ -275,21 +270,12 @@ end
     @test_throws MethodError _spectrum(bad_rate, [20.0, 40.0], _Λ)
 end
 
-@testset "propagation distance ratio and Phinney kernel" begin
+@testset "Phinney kernel" begin
     z = [0.0, 0.5, 2.0]
-    # Without Ξ₀ the propagation is GR, so the ratio is one.
-    @test propagation_distance_ratio(z, (; H₀ = 70.0)) == ones(3)
-    @test_throws ArgumentError propagation_distance_ratio(z, (; xi_0 = 1.5, xi_n = 2.0))
-    @test_throws ArgumentError propagation_distance_ratio(z, (; Ξ₀ = 1.5))
-    @test_throws ArgumentError propagation_distance_ratio(z, (; Ξₙ = 2.0))
-    Λ = (; Ξ₀ = 1.5, Ξₙ = 2.0)
-    @test propagation_distance_ratio(z, Λ) ≈ 1.5 .+ (1 - 1.5) ./ (1 .+ z).^2
-    # At z = 0 the ratio is exactly one for any Ξₙ.
-    @test propagation_distance_ratio([0.0], (; Ξ₀ = 1.7, Ξₙ = 3.0)) == [1.0]
     # The kernel is the documented closed form, linear in the rate.
     cosmology = FlatLCDM(67.66, 0.3)
     rate = [100.0, 200.0, 50.0]
-    ratio = propagation_distance_ratio(z, Λ)
+    ratio = [1.0, 1.2, 1.4]
     kernel = phinney_kernel(z, rate, ratio, cosmology, 500.0)
     expected = [
         1.0e-9 /

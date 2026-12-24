@@ -22,8 +22,15 @@ _cosmology_map(f) = f
 # a quantity-valued `H₀`, so the kernels only see plain numbers.
 _cosmology(cosmology_map, Λ::NamedTuple) = ustrip(cosmology_map(Λ)::AbstractCosmology)
 
+# GW-to-EM luminosity-distance ratio at every redshift.
+_distance_ratios(distance_ratio, redshift, Λ::NamedTuple) = [
+    distance_ratio(z, Λ)
+    for z in redshift
+]
+
 """
-    CBCBackgroundSpectrumProblem(merger_rate, frequencies; intrinsic = nothing, cosmology = FlatLCDM)
+    CBCBackgroundSpectrumProblem(merger_rate, frequencies; intrinsic = nothing,
+        cosmology = FlatLCDM, distance_ratio = Returns(1.0))
 
 Mean one-sided strain spectral density in Hz⁻¹ of a population of mergers on `frequencies`
 (Hz). Solve it once with `solve(problem, algorithm; Λ)`, or prepare the work that does not
@@ -39,8 +46,9 @@ read-only, so threads and chains can share it.
 - `cosmology` maps `Λ` to an `AbstractCosmology`. A cosmology type builds itself from the
   matching fields of `Λ` (`FlatWCDM` reads `H₀`, `Ωₘ`, `w0`), and any other callable
   reparametrises, e.g. `Λ -> FlatLCDM(100 * Λ.h, Λ.Ωₘ)`.
-
-`Λ` may hold `Ξ₀` and `Ξₙ` together for modified propagation.
+- `distance_ratio(z, Λ)` is the ratio of the gravitational-wave to the electromagnetic
+  luminosity distance at redshift `z`, one by default as in general relativity. For
+  example, `(z, Λ) -> Λ.Ξ₀ + (1 - Λ.Ξ₀) / (1 + z)^Λ.n`.
 
 To add an algorithm, define its type and a method
 `CommonSolve.init(problem::CBCBackgroundSpectrumProblem, algorithm::MyAlgorithm)` that returns a
@@ -51,29 +59,34 @@ struct CBCBackgroundSpectrumProblem{
     F <: AbstractVector,
     I,
     C,
+    D,
 }
     merger_rate::R
     frequencies::F
     intrinsic::I
     cosmology::C
+    distance_ratio::D
     function CBCBackgroundSpectrumProblem(
         merger_rate::R,
         frequencies::F;
         intrinsic::I = nothing,
         cosmology = FlatLCDM,
-    ) where {R <: AbstractSourceFrameDensity, F <: AbstractVector, I}
+        distance_ratio::D = Returns(1.0),
+    ) where {R <: AbstractSourceFrameDensity, F <: AbstractVector, I, D}
         cosmology_map = _cosmology_map(cosmology)
-        return new{R, F, I, typeof(cosmology_map)}(
+        return new{R, F, I, typeof(cosmology_map), D}(
             merger_rate,
             frequencies,
             intrinsic,
             cosmology_map,
+            distance_ratio,
         )
     end
 end
 
 """
-    CBCBackgroundMomentsProblem(merger_rate, frequencies; intrinsic = nothing, cosmology = FlatLCDM)
+    CBCBackgroundMomentsProblem(merger_rate, frequencies; intrinsic = nothing,
+        cosmology = FlatLCDM, distance_ratio = Returns(1.0))
 
 The spectrum of a [`CBCBackgroundSpectrumProblem`](@ref) together with the raw intensity second
 moment and the total merger rate, as [`BackgroundMoments`](@ref). The arguments are the
@@ -84,23 +97,27 @@ struct CBCBackgroundMomentsProblem{
     F <: AbstractVector,
     I,
     C,
+    D,
 }
     merger_rate::R
     frequencies::F
     intrinsic::I
     cosmology::C
+    distance_ratio::D
     function CBCBackgroundMomentsProblem(
         merger_rate::R,
         frequencies::F;
         intrinsic::I = nothing,
         cosmology = FlatLCDM,
-    ) where {R <: AbstractSourceFrameDensity, F <: AbstractVector, I}
+        distance_ratio::D = Returns(1.0),
+    ) where {R <: AbstractSourceFrameDensity, F <: AbstractVector, I, D}
         cosmology_map = _cosmology_map(cosmology)
-        return new{R, F, I, typeof(cosmology_map)}(
+        return new{R, F, I, typeof(cosmology_map), D}(
             merger_rate,
             frequencies,
             intrinsic,
             cosmology_map,
+            distance_ratio,
         )
     end
 end

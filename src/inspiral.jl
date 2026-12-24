@@ -160,9 +160,10 @@ Base.@kwdef struct InspiralApproximation
     end
 end
 
-struct _InspiralSolver{R <: AbstractSourceFrameDensity, K, I}
+struct _InspiralSolver{R <: AbstractSourceFrameDensity, K, P, I}
     merger_rate::R
     cosmology::K
+    distance_ratio::P
     intrinsic::I
     redshift::Vector{Float64}
     redshift_weights::Vector{Float64}
@@ -186,6 +187,7 @@ function CommonSolve.init(
     return _InspiralSolver(
         problem.merger_rate,
         problem.cosmology,
+        problem.distance_ratio,
         intrinsic,
         redshift,
         redshift_weights,
@@ -214,7 +216,10 @@ function (solver::_InspiralSolver)(Λ::NamedTuple)
     masses = _uniform_mass_law(solver.intrinsic(Λ))
     cosmo = _cosmology(solver.cosmology, Λ)
     rate = source_frame_density(solver.merger_rate, redshift, Λ)
-    integrand = @. redshift_weights * rate / (E(cosmo, redshift) * (1 + redshift)^(4 / 3))
+    ratio = _distance_ratios(solver.distance_ratio, redshift, Λ)
+    integrand = @. redshift_weights *
+        rate /
+        (E(cosmo, redshift) * (1 + redshift)^(4 / 3) * ratio^2)
     moments = uniform_cumulative_mass_moment(
         solver.cutoff_mass;
         minimum_component_mass = masses.low,
