@@ -354,6 +354,19 @@ end
         low,
         CrossCorrelationEstimator(Network([:H1, :L1]), 300.0:1.0:400.0; kwargs...),
     )
+
+    # The start time is kept by composition and must be shared.
+    started(band) = CrossCorrelationEstimator(network, band; kwargs..., start_time = 1.0e9)
+    @test vcat(started(5.0:1.0:200.0), started(300.0:1.0:400.0)).start_time == 1.0e9
+    @test_throws ArgumentError vcat(low, started(300.0:1.0:400.0))
+    for start_time in (-1.0, Inf, NaN)
+        @test_throws ArgumentError CrossCorrelationEstimator(
+            network,
+            5.0:1.0:200.0;
+            kwargs...,
+            start_time,
+        )
+    end
     @test_throws ArgumentError CrossCorrelationEstimator(
         network,
         [10.0, 20.0, 35.0];

@@ -32,6 +32,7 @@ StructArrays = "09ab397b-f2b6-538f-b94a-2f83cf4a842a"
 
 [weakdeps]
 ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
+Makie = "ee78f7c6-11fb-53f2-987a-cfe4a2b5a57a"
 Turing = "fce5fe82-541a-59a6-adf8-730c64b5f9a0"
 
 [sources]
@@ -49,6 +50,7 @@ Hubble = {url = "https://github.com/binado/Hubble.jl", rev = "dd23f61bdd4a8d4a0c
 
 [extensions]
 GWBackgroundForwardDiffExt = "ForwardDiff"
+GWBackgroundMakieExt = "Makie"
 GWBackgroundTuringExt = "Turing"
 
 [compat]
@@ -68,6 +70,7 @@ FrequencyDomainWaveforms = "0.8"
 GWDetectors = "0.4"
 GWDistributions = "0.6"
 GWNoise = "0.3"
+Makie = "0.24"
 PDMats = "0.11"
 StructArrays = "0.7"
 Turing = "0.45"

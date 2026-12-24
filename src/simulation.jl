@@ -88,7 +88,9 @@ function select_network(m::CrossCorrelationMeasurement, network::Network)
     )
 end
 
-function _event_sky(source::NamedTuple)
+# Sky position, polarization angle and geocentric GPS arrival time under the names that
+# `GWDetectors.project!` reads.
+function _event_sky(source::NamedTuple, segment_center::Real)
     for key in (:right_ascension, :declination, :polarization_angle)
         haskey(source, key) ||
             throw(ArgumentError(
@@ -96,7 +98,12 @@ function _event_sky(source::NamedTuple)
                     "are required (a default would silently collapse the sky distribution)",
             ))
     end
-    return (source.right_ascension, source.declination, source.polarization_angle)
+    return (;
+        ra = source.right_ascension,
+        dec = source.declination,
+        psi = source.polarization_angle,
+        geocent_time = segment_center + source.arrival_time,
+    )
 end
 
 function _projection_pairs(network::Network)
@@ -107,27 +114,27 @@ function _projection_pairs(network::Network)
     return [(index[a], index[b]) for (a, b) in pairs]
 end
 
-function _project_event!(strain, polarizations, source, generator, network, frequencies)
-    params = waveform_parameters(source, generator)
-    polarizations!(polarizations, frequencies, params, generator)
-    return _project_polarizations!(strain, polarizations, source, network, frequencies)
-end
-
-function _project_polarizations!(strain, polarizations, source, network, frequencies)
-    right_ascension, declination, polarization_angle = _event_sky(source)
-    for (d, detector) in enumerate(network.detectors)
-        plus, cross = antenna_pattern(
-            right_ascension,
-            declination,
-            polarization_angle,
-            0.0,
-            detector,
+# Detector strains of one event, with phases relative to the segment center.
+function _project_event!(
+    strain,
+    polarizations,
+    source,
+    generator,
+    network,
+    grid,
+    segment_center,
+)
+    sky = _event_sky(source, segment_center)
+    polarizations!(polarizations, grid, waveform_parameters(source, generator), generator)
+    for (column, detector) in zip(eachcol(strain), network.detectors)
+        project!(
+            column,
+            polarizations,
+            sky,
+            detector;
+            frequencies = grid,
+            start_time = segment_center,
         )
-        delay = time_delay(right_ascension, declination, 0.0, detector)
-        @inbounds for f in eachindex(frequencies)
-            strain[f, d] = (plus * polarizations[f, 1] + cross * polarizations[f, 2]) *
-                cis(-2π * frequencies[f] * delay)
-        end
     end
     return strain
 end
@@ -149,22 +156,16 @@ function _projection_frequencies(frequencies::AbstractRange{<:Real})
     )
 end
 
-function _detector_noise_amplitudes(network, frequencies, segment_duration, outside)
-    return [
-        sqrt(segment_duration * psd(f, curve; outside) / 4)
-        for f in frequencies, curve in network.psds
-    ]
+# Noise of one segment. Coefficients are those of the segment's own Fourier modes, so the
+# spacing is `1 / segment_duration` whatever the bin width.
+function _detector_noise(network, frequencies, segment_duration, outside)
+    S = [psd(f, curve; outside) for f in frequencies, curve in network.psds]
+    return GaussianNoise(S, inv(segment_duration))
 end
 
-function _add_detector_noise!(strain, rng, amplitudes)
-    for i in eachindex(strain, amplitudes)
-        strain[i] += amplitudes[i] * complex(randn(rng), randn(rng))
-    end
-    return strain
-end
-
-_add_segment_noise!(strain, rng, ::Nothing) = strain
-_add_segment_noise!(strain, rng, amplitudes) = _add_detector_noise!(strain, rng, amplitudes)
+# Start a segment from its detector noise, or from zero for quiet projection.
+_start_segment!(strain, rng, ::Nothing) = fill!(strain, 0)
+_start_segment!(strain, rng, noise::GaussianNoise) = rand!(rng, noise, strain)
 
 # Noise stream of segment `s`: none for quiet projection, else a local Xoshiro seeded from
 # the per-segment seed drawn before threading.
@@ -174,6 +175,13 @@ _segment_rng(seeds::AbstractVector{UInt64}, s) = Xoshiro(seeds[s])
 function _band_modes(e::CrossCorrelationEstimator, band)
     return e.segment_duration * step(band)
 end
+
+# GPS time of the center of each segment.
+_segment_centers(e::CrossCorrelationEstimator) = range(
+    e.start_time + e.segment_duration / 2;
+    step = e.segment_duration,
+    length = e.num_segments,
+)
 
 function _validate_projection(e::CrossCorrelationEstimator, outside::Symbol)
     outside in (:error, :zero) || throw(ArgumentError("outside must be :error or :zero"))
@@ -188,8 +196,8 @@ function _validate_projection(e::CrossCorrelationEstimator, outside::Symbol)
     return nothing
 end
 
-# Per-band projection grid, coherent weight `r` and optional detector noise amplitudes.
-# Evaluating the amplitudes here checks PSD coverage before any worker starts.
+# Per-band projection grid, coherent weight `r` and optional detector noise.
+# Preparing the noise here checks PSD coverage before any worker starts.
 function _projection_band(
     e::CrossCorrelationEstimator,
     band,
@@ -197,10 +205,10 @@ function _projection_band(
     outside::Symbol,
 )
     grid = _projection_frequencies(band)
-    amplitudes = detector_noise ?
-        _detector_noise_amplitudes(e.network, grid, e.segment_duration, outside) :
+    noise = detector_noise ?
+        _detector_noise(e.network, grid, e.segment_duration, outside) :
         nothing
-    return (; grid, ratio = inv(sqrt(round(_band_modes(e, band)))), amplitudes)
+    return (; grid, ratio = inv(sqrt(round(_band_modes(e, band)))), noise)
 end
 
 function _projection_buffers(band, num_detectors::Integer, num_pairs::Integer)
@@ -214,19 +222,18 @@ function _projection_buffers(band, num_detectors::Integer, num_pairs::Integer)
     )
 end
 
-function _add_arrival_strain!(segment_strain, event_strain, grid, arrival_time)
-    for f in eachindex(grid)
-        phase = cis(-2π * grid[f] * arrival_time)
-        for d in axes(event_strain, 2)
-            segment_strain[f, d] += phase * event_strain[f, d]
-        end
-    end
-    return segment_strain
-end
-
-function _project_segment!(buffers, bands, segment, noise_rng, pairs, generator, network)
-    for buffer in buffers
-        fill!(buffer.segment_strain, 0)
+function _project_segment!(
+    buffers,
+    bands,
+    segment,
+    segment_center,
+    noise_rng,
+    pairs,
+    generator,
+    network,
+)
+    for (band, buffer) in zip(bands, buffers)
+        _start_segment!(buffer.segment_strain, noise_rng, band.noise)
     end
     for source in segment
         for (band, buffer) in zip(bands, buffers)
@@ -237,18 +244,13 @@ function _project_segment!(buffers, bands, segment, noise_rng, pairs, generator,
                 generator,
                 network,
                 band.grid,
+                segment_center,
             )
             _add_pair_power!(buffer.incoherent, buffer.event_strain, pairs)
-            _add_arrival_strain!(
-                buffer.segment_strain,
-                buffer.event_strain,
-                band.grid,
-                source.arrival_time,
-            )
+            buffer.segment_strain .+= buffer.event_strain
         end
     end
-    for (band, buffer) in zip(bands, buffers)
-        _add_segment_noise!(buffer.segment_strain, noise_rng, band.amplitudes)
+    for buffer in buffers
         _add_pair_power!(buffer.coherent, buffer.segment_strain, pairs)
     end
     return buffers
@@ -257,13 +259,14 @@ end
 # Accumulated incoherent and coherent pair powers of a contiguous chunk of segments, one
 # `(incoherent, coherent)` entry per band. Scratch arrays are owned by the chunk and reused
 # for every segment in it.
-function _project_chunk(segments, indices, seeds, bands, pairs, generator, network)
+function _project_chunk(segments, centers, indices, seeds, bands, pairs, generator, network)
     buffers = _projection_buffers.(bands, length(network), length(pairs))
     for s in indices
         _project_segment!(
             buffers,
             bands,
             segments[s],
+            centers[s],
             _segment_rng(seeds, s),
             pairs,
             generator,
@@ -291,11 +294,12 @@ generator), including `luminosity_distance` in Mpc. Arrival times are read, neve
 
 Every band of a composed estimator evaluates the same events, each band with its own
 whole-mode check and coherent weight `r = 1 / sqrt(round(segment_duration * Δf))`.
-Detector geometry is fixed at GMST zero and each waveform is projected entirely into its
-segment with arrival phase `cis(-2π f arrival_time)`. Per segment and band the summed
-detector strains form the coherent pair power, after detector noise is added when
-`detector_noise` is set; individual events form the incoherent pair power. The returned
-[`CrossCorrelationMeasurement`](@ref) holds
+Segment `i` is centered at the GPS time `start_time + (i - 1/2) * segment_duration` of the
+estimator. `GWDetectors.project!` projects each waveform entirely into its segment with the
+detector orientation at the event's arrival; the rotation of the Earth during a signal is
+neglected. Per segment and band the summed detector strains form the coherent pair power,
+together with detector noise when `detector_noise` is set; individual events form the
+incoherent pair power. The returned [`CrossCorrelationMeasurement`](@ref) holds
 `2 * NORMALIZED_ORF_SCALE * ((1 - r) * incoherent + r * coherent) / (num_segments * segment_duration)`
 per pair, rows in [`detector_pairs`](@ref) order and columns in band order, so that
 ``\\mathbb{E}[X_{ab}(f)\\mid\\Lambda] = \\Gamma_{ab}(f) S_h(f\\mid\\Lambda)``.
@@ -326,11 +330,13 @@ function project_background(
         throw(DimensionMismatch(
             "expected $(e.num_segments) segments, got $(length(segments))",
         ))
+    Base.require_one_based_indexing(segments)
     counts = map(length, segments)
     _validate_projection(e, outside)
     network = e.network
     pairs = _projection_pairs(network)
     bands = _projection_band.(Ref(e), e.bands, detector_noise, outside)
+    centers = _segment_centers(e)
     seeds = detector_noise ?
         UInt64[rand(rng, UInt64) for _ in eachindex(segments)] :
         nothing
@@ -347,6 +353,7 @@ function project_background(
     Threads.@threads for c in eachindex(chunks)
         partials[c] = _project_chunk(
             segments,
+            centers,
             chunks[c],
             seeds,
             bands,

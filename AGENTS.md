@@ -5,7 +5,7 @@ Julia package for astrophysical stochastic gravitational-wave background (SGWB) 
 ## Layout
 
 - `src/`: cosmology-agnostic physics and array kernels, detectors, catalogs, and Gaussian likelihoods. Entry point: `src/GWBackground.jl`.
-- `ext/`: optional package extensions (`GWBackgroundForwardDiffExt`, `GWBackgroundTuringExt`).
+- `ext/`: optional package extensions (`GWBackgroundForwardDiffExt`, `GWBackgroundMakieExt`, `GWBackgroundTuringExt`).
 - `test/`: test suite (`test/Project.toml` is a workspace member).
 - `scripts/`: developer utilities (ORF fixture generation and package microbenchmarks).
 
@@ -15,8 +15,11 @@ Julia package for astrophysical stochastic gravitational-wave background (SGWB) 
 - `MonteCarlo` and `ImportanceSampling` (`src/catalog/reference.jl`) average a face-on `ReferenceIntensityCatalog`, which stores its original draws and their `proposal`. `InspiralApproximation` (`src/inspiral.jl`) is closed-form and has no moments. Production uses `MonteCarlo`.
 - A new way to predict the spectrum is an algorithm type with a `CommonSolve.init` method returning a callable of `Λ`. Solvers cache only what does not depend on `Λ` and are never mutated, so chains share them.
 - Evaluate the rate once per proposal with the vector method of `source_frame_density`, and take distances and `total_merger_rate` from one `CosmologySolution`.
-- `CrossCorrelationEstimator` (`src/estimator.jl`) holds the `Network`, frequency grid and segmentation (`num_segments`, `segment_duration` in seconds); its derived `observation_time` is in seconds. Simulation and inference share it.
+- `CrossCorrelationEstimator` (`src/estimator.jl`) holds the `Network`, frequency grid and segmentation (`num_segments`, `segment_duration` in seconds, GPS `start_time`); its derived `observation_time` is in seconds. Simulation and inference share it.
 - CBC simulation (`src/simulation.jl`) owns counts, segmentation and projection: `draw_num_events_per_segment` (Poisson counts over the whole exposure), `split_events_into_segments` (views of a vector of events, no copies) and threaded `project_background(rng, estimator, segments, generator; ...)`, each returning plain data with an explicit RNG. `simulate(rng, estimator, pop, generator; ...)` chains them for a `GWDistributions.Population` and adds the luminosity distances. Results may differ across thread counts only by summation roundoff; never key state by thread ID. Projection reuses per-chunk accumulators so memory stays bounded by the thread count rather than the number of segments.
+- Events are projected with `GWDetectors.project!` at the sidereal time of their arrival, and segment noise is a `GWNoise.GaussianNoise`. `frequencies` extends the GWSeries function.
+- `solve` and the likelihoods work on plain arrays. `frequency_series` (`src/series.jl`) converts results to one labelled `GWSeries.FrequencySeries` per band.
+- Plot functions are declared in `src/plotting.jl` and implemented in `ext/GWBackgroundMakieExt.jl`. Generic series plots belong in GWSeries.
 - `simulation(estimator, FixedSpectrumInjection(spectrum); detector_noise)` is the retained fixed-spectrum path; `rand(rng, experiment)` draws a full `CrossCorrelationMeasurement`.
 - `distribution(estimator, merger_rate, algorithm; intrinsic, cosmology, mask, shot_noise)` prepares a callable Gaussian family (`src/cross_correlation.jl`, `src/shot_noise.jl`); `family(Λ)` is the Gaussian law of the counted pair-major vector. `likelihood(family, measurement)` or `likelihood(family, X)` binds data (see `src/likelihood.jl` and `src/compressed_likelihood.jl`).
 - `ForwardDiff` is a `[weakdeps]` package extension (`ext/GWBackgroundForwardDiffExt.jl`) providing the `ForwardDiff.Dual` BLAS-packed `_contract_intensity` overload.

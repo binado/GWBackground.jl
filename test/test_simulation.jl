@@ -24,6 +24,7 @@ using GWBackground:
     waveform_parameters,
     with_luminosity_distance,
     σ
+using GWDetectors: antenna_pattern, gmst, time_delay
 using GWDistributions:
     JULIAN_YEAR_SEC,
     MadauDickinson,
@@ -103,24 +104,20 @@ function _with_distances(events)
 end
 
 # Independent serial detector strains of one event: plus and cross polarizations through
-# the antenna patterns at GMST zero, delayed from the geocenter, shifted to `arrival_time`.
-function _reference_strains(event, network, grid)
+# the antenna patterns at sidereal angle `θ`, delayed from the geocenter, shifted to
+# `arrival_time`.
+function _reference_strains(event, network, grid, θ)
     strain = polarizations(grid, waveform_parameters(event, TaylorF2()), TaylorF2())
     strains = Matrix{ComplexF64}(undef, length(grid), length(network))
     for (d, detector) in enumerate(network.detectors)
-        plus, cross = GWBackground.antenna_pattern(
+        plus, cross = antenna_pattern(
             event.right_ascension,
             event.declination,
             event.polarization_angle,
-            0.0,
+            θ,
             detector,
         )
-        delay = GWBackground.time_delay(
-            event.right_ascension,
-            event.declination,
-            0.0,
-            detector,
-        )
+        delay = time_delay(event.right_ascension, event.declination, θ, detector)
         for (i, f) in enumerate(grid)
             strains[i, d] = (plus * strain[i, 1] + cross * strain[i, 2]) *
                 cis(-2π * f * (delay + event.arrival_time))
@@ -321,7 +318,7 @@ end
         generator,
     )) ==
         0.7
-    @test_throws ArgumentError GWBackground._event_sky(source)
+    @test_throws ArgumentError GWBackground._event_sky(source, 0.0)
 end
 
 @testset "Poisson counts per segment" begin
@@ -440,7 +437,7 @@ end
     @test detector_pairs(measurement) == detector_pairs(network)
 
     # A lone event's arrival phase cancels from each pair power: incoherent = coherent.
-    strains = _reference_strains(event, network, _FREQUENCIES)
+    strains = _reference_strains(event, network, _FREQUENCIES, gmst(T / 2 + 1.3))
     index = Dict(name => i for (i, name) in enumerate(network.names))
     for (row, (a, b)) in enumerate(detector_pairs(network))
         expected = 2 *
@@ -450,22 +447,50 @@ end
         @test measurement.X[row, :] ≈ expected rtol = 1.0e-12
     end
     @test all(!iszero, measurement.X)
-    at_center = project_background(
-        Xoshiro(1),
-        estimator,
-        [_segment(_event()), _segment(), _segment()],
-        TaylorF2(),
-    )
-    @test at_center.X ≈ measurement.X rtol = 1.0e-12
 
-    # Doubling every distance quarters the power; segment order does not matter.
+    # Doubling every distance quarters the power.
     far = [
-        _segment(),
         _segment(_event(; luminosity_distance = 800.0, arrival_time = 1.3)),
+        _segment(),
         _segment(),
     ]
     @test project_background(Xoshiro(1), estimator, far, TaylorF2()).X ≈
         measurement.X ./ 4 rtol = 1.0e-12
+end
+
+@testset "projection follows the rotation of the Earth" begin
+    network = Network([:H1, :L1, :V1])
+    T = 4.0
+    project(start_time, segments) = project_background(
+        Xoshiro(1),
+        CrossCorrelationEstimator(
+            network,
+            _FREQUENCIES;
+            num_segments = 3,
+            segment_duration = T,
+            start_time,
+        ),
+        segments,
+        TaylorF2(),
+    ).X
+    start = 1.4e9
+    event = _event(; arrival_time = 1.3)
+    placed(event, k) = [i == k ? _segment(event) : _segment() for i in 1:3]
+    first_pair(strains) = 2 * NORMALIZED_ORF_SCALE .* _pair_power(strains, 1, 2) ./ (3 * T)
+    for k in 1:3
+        # Segment k is centered at start + (k - 1/2) T. Only right ascension minus sidereal
+        # angle enters, so the projection is that of a fixed Earth and a shifted source.
+        θ = gmst(start + (k - 0.5) * T + event.arrival_time)
+        shifted = merge(event, (; right_ascension = event.right_ascension - θ))
+        fixed_earth = _reference_strains(shifted, network, _FREQUENCIES, 0.0)
+        X = project(start, placed(event, k))
+        @test X[1, :] ≈ first_pair(fixed_earth) rtol = 1.0e-10
+    end
+    # A quarter turn changes the response; a full sidereal day restores it.
+    day = 86164.0905
+    X = project(start, placed(event, 1))
+    @test !isapprox(project(start + day / 4, placed(event, 1)), X; rtol = 1.0e-2)
+    @test project(start + day, placed(event, 1)) ≈ X rtol = 1.0e-5
 end
 
 @testset "two events interfere within a segment" begin
@@ -493,8 +518,14 @@ end
     allocating = project_background(Xoshiro(1), estimator, segments, _AllocatingTaylorF2())
     @test allocating.X == measurement.X
 
-    first_strain = _reference_strains(first_event, network, _FREQUENCIES)
-    second_strain = _reference_strains(second_event, network, _FREQUENCIES)
+    strains(event, center) = _reference_strains(
+        event,
+        network,
+        _FREQUENCIES,
+        gmst(center + event.arrival_time),
+    )
+    first_strain = strains(first_event, T / 2)
+    second_strain = strains(second_event, T / 2)
     incoherent = _pair_power(first_strain, 1, 2) .+ _pair_power(second_strain, 1, 2)
     coherent = _pair_power(first_strain .+ second_strain, 1, 2)
     r = 1 / sqrt(T * step(_FREQUENCIES))
@@ -511,7 +542,9 @@ end
         [_segment(first_event), _segment(second_event)],
         TaylorF2(),
     )
-    @test vec(apart.X) ≈ 2 * NORMALIZED_ORF_SCALE .* incoherent ./ (2 * T) rtol = 1.0e-10
+    separate = _pair_power(first_strain, 1, 2) .+
+        _pair_power(strains(second_event, 3T / 2), 1, 2)
+    @test vec(apart.X) ≈ 2 * NORMALIZED_ORF_SCALE .* separate ./ (2 * T) rtol = 1.0e-10
 end
 
 @testset "tidal projection replaces reused polarizations" begin
@@ -528,7 +561,7 @@ end
             lambda_1 = 250.0,
             lambda_2 = 650.0,
         )
-        GWBackground._project_event!(strain, buffer, event, generator, network, grid)
+        GWBackground._project_event!(strain, buffer, event, generator, network, grid, 2.0)
         @test buffer ==
             polarizations(grid, waveform_parameters(event, generator), generator)
     end
