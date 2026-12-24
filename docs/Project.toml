@@ -1,9 +1,33 @@
 [deps]
+CairoMakie = "13f3f980-e62b-5c42-98c6-ff1f3baf88f0"
+Distributions = "31c24e10-a181-5473-b8eb-7969acd0382f"
 Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
 DocumenterVitepress = "4710194d-e776-4893-9690-8d956a29c365"
+FrequencyDomainWaveforms = "ebce0e49-e927-4bc6-bbb0-6e114e9e4884"
 GWBackground = "6a24b920-6d62-45b7-87dc-84df6f794d62"
+GWDistributions = "04d2795f-0c6c-4919-9dae-19f280fe5e84"
+Hubble = "2d447719-857e-46c1-9a42-11db63d1a3c6"
+JLD2 = "033835bb-8acc-5ee8-8aae-3f567f8a3819"
+LaTeXStrings = "b964fa9f-0449-5b57-a5c2-d3ea65f4040f"
+QuasiMonteCarlo = "8a4e6c94-4038-4cdc-81c3-7e6ffdb2a71b"
+Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+Turing = "fce5fe82-541a-59a6-adf8-730c64b5f9a0"
+
+[sources]
+GWDistributions = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWDistributions", rev = "a277ae9ce8f6ca205d9474682c938950bf749579"}
+FrequencyDomainWaveforms = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/FrequencyDomainWaveforms", rev = "a277ae9ce8f6ca205d9474682c938950bf749579"}
+Hubble = {url = "https://github.com/binado/Hubble.jl", rev = "dd23f61bdd4a8d4a0c1c4c864215aacb9f592e68"}
 
 [compat]
+CairoMakie = "0.15"
+Distributions = "0.25.123"
 Documenter = "1"
 DocumenterVitepress = "0.3"
+FrequencyDomainWaveforms = "0.7"
+GWDistributions = "0.5"
+Hubble = "0.7"
+JLD2 = "0.6"
+LaTeXStrings = "1"
+QuasiMonteCarlo = "0.5.1"
+Turing = "0.45"
 julia = "1.13"

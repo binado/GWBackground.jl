@@ -12,6 +12,10 @@ makedocs(;
     pages = [
         "Home" => "index.md",
         "Getting started" => "getting-started.md",
+        "Examples" => [
+            "Background spectrum" => "examples/spectrum.md",
+            "Overlap reduction function" => "examples/orf.md",
+        ],
         "User guide" => [
             "Noise models" => "noise-models.md",
             "Inference" => "inference.md",
