@@ -1,0 +1,43 @@
+name: Restore the Julia depot
+description: >-
+  Restore installed and precompiled packages. Only main saves them, with actions/cache/save and
+  the outputs of this action, so that pull requests do not crowd out each other's caches.
+
+inputs:
+  name:
+    description: Environment that the depot serves, such as tests or docs
+    required: true
+
+outputs:
+  key:
+    description: Key of this week's cache
+    value: ${{ steps.restore.outputs.cache-primary-key }}
+  paths:
+    description: Cached paths
+    value: ${{ steps.key.outputs.paths }}
+  hit:
+    description: Whether this week's cache was found
+    value: ${{ steps.restore.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    - id: key
+      shell: bash
+      env:
+        NAME: ${{ inputs.name }}
+      run: |
+        {
+          echo "prefix=julia-depot-$RUNNER_OS-$RUNNER_ARCH-$(julia --startup-file=no -e 'print(VERSION)')-$NAME-"
+          echo "week=$(date -u +%G-%V)"
+          echo "paths<<EOF"
+          printf '%s\n' ~/.julia/artifacts ~/.julia/compiled ~/.julia/packages ~/.julia/scratchspaces
+          echo "EOF"
+        } >> "$GITHUB_OUTPUT"
+    # Nothing removes outdated packages, so main starts each new cache from an empty depot.
+    - id: restore
+      uses: actions/cache/restore@v6
+      with:
+        path: ${{ steps.key.outputs.paths }}
+        key: ${{ steps.key.outputs.prefix }}${{ steps.key.outputs.week }}-${{ hashFiles('**/Project.toml') }}
+        restore-keys: ${{ github.ref != 'refs/heads/main' && steps.key.outputs.prefix || '' }}

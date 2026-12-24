@@ -9,21 +9,29 @@ on:
   pull_request:
 
 permissions:
-  actions: write
   contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
 
+env:
+  # Runners have different CPUs. Precompile for a baseline and AVX2 instead of the CPU at hand,
+  # so that cached package images load on all of them.
+  JULIA_CPU_TARGET: generic;haswell,-rdrnd,clone_all
+
 jobs:
   test:
-    name: Julia ${{ matrix.version }} - ${{ matrix.os }} - ${{ matrix.arch }}
+    name: ${{ matrix.group }} - Julia ${{ matrix.version }} - ${{ matrix.os }} - ${{ matrix.arch }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
+        # Groups of test/runtests.jl
+        group:
+          - core
+          - turing
         version:
           - '1.13'
         os:
@@ -34,12 +42,23 @@ jobs:
       - uses: actions/checkout@v6
       - uses: julia-actions/setup-julia@v3
         with:
+          show-versioninfo: 'true'
           version: ${{ matrix.version }}
           arch: ${{ matrix.arch }}
-      - uses: julia-actions/cache@v3
+      - id: depot
+        uses: ./.github/actions/restore-depot
+        with:
+          name: tests
       - uses: julia-actions/julia-runtest@v1
         with:
           coverage: false
+          test_args: ${{ matrix.group }}
+      - name: Save the Julia depot
+        if: github.ref == 'refs/heads/main' && matrix.group == 'core' && steps.depot.outputs.hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ steps.depot.outputs.paths }}
+          key: ${{ steps.depot.outputs.key }}
 
   fatou:
     runs-on: ubuntu-latest

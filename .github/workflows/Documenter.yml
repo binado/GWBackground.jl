@@ -15,6 +15,11 @@ concurrency:
   group: documentation-${{ github.event.pull_request.number || 'pages' }}
   queue: max
 
+env:
+  # Runners have different CPUs. Precompile for a baseline and AVX2 instead of the CPU at hand,
+  # so that cached package images load on all of them.
+  JULIA_CPU_TARGET: generic;haswell,-rdrnd,clone_all
+
 jobs:
   docs:
     if: github.event_name == 'pull_request'
@@ -27,8 +32,12 @@ jobs:
           persist-credentials: false
       - uses: julia-actions/setup-julia@v3
         with:
+          show-versioninfo: 'true'
           version: '1.13'
-      - uses: julia-actions/cache@v3
+      - id: depot
+        uses: ./.github/actions/restore-depot
+        with:
+          name: docs
       - name: Instantiate the docs environment
         run: julia --project=docs -e 'using Pkg; Pkg.instantiate()'
       - name: Build documentation
@@ -47,14 +56,24 @@ jobs:
           persist-credentials: false
       - uses: julia-actions/setup-julia@v3
         with:
+          show-versioninfo: 'true'
           version: '1.13'
-      - uses: julia-actions/cache@v3
+      - id: depot
+        uses: ./.github/actions/restore-depot
+        with:
+          name: docs
       - name: Instantiate the docs environment
         run: julia --project=docs -e 'using Pkg; Pkg.instantiate()'
       - name: Build and update gh-pages
         run: julia --project=docs docs/make.jl
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Save the Julia depot
+        if: github.ref == 'refs/heads/main' && steps.depot.outputs.hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ steps.depot.outputs.paths }}
+          key: ${{ steps.depot.outputs.key }}
       - uses: actions/checkout@v6
         with:
           ref: gh-pages
