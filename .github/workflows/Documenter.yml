@@ -15,6 +15,11 @@ concurrency:
   group: documentation-${{ github.event.pull_request.number || 'pages' }}
   queue: max
 
+env:
+  # Runners have different CPUs. Precompile for every CPU that Julia supports, so that the
+  # cached package images load on all of them.
+  JULIA_CPU_TARGET: sysimage
+
 jobs:
   docs:
     if: github.event_name == 'pull_request'
@@ -27,6 +32,7 @@ jobs:
           persist-credentials: false
       - uses: julia-actions/setup-julia@v3
         with:
+          show-versioninfo: 'true'
           version: '1.13'
       - uses: julia-actions/cache@v3
       - name: Instantiate the docs environment
@@ -47,6 +53,7 @@ jobs:
           persist-credentials: false
       - uses: julia-actions/setup-julia@v3
         with:
+          show-versioninfo: 'true'
           version: '1.13'
       - uses: julia-actions/cache@v3
       - name: Instantiate the docs environment
