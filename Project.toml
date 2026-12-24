@@ -6,7 +6,6 @@ authors = ["binado <bernardopveronese@gmail.com>"]
 [workspace]
 projects = [
     "test",
-    "notebooks",
     "docs",
 ]
 

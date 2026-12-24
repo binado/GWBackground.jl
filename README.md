@@ -41,7 +41,7 @@ algorithm = InspiralApproximation(; minimum_redshift = 0.05, maximum_redshift = 
 S_h = solve(problem, algorithm; Λ = (; H₀ = 67.66, Ωₘ = 0.3096, R₀ = 30.0))
 ```
 
-See the [documentation](https://binado.github.io/GWBackground.jl/dev/) for catalog-based spectra, compact-binary simulation, shot-noise models, and Turing MCMC inference. Example notebooks live in [`notebooks/`](notebooks/).
+See the [documentation](https://binado.github.io/GWBackground.jl/dev/) for catalog-based spectra, compact-binary simulation, shot-noise models, and Turing MCMC inference.
 
 ## Features
 

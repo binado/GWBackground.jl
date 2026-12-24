@@ -7,8 +7,7 @@ Julia package for astrophysical stochastic gravitational-wave background (SGWB) 
 - `src/`: cosmology-agnostic physics and array kernels, detectors, catalogs, and Gaussian likelihoods. Entry point: `src/GWBackground.jl`.
 - `ext/`: optional package extensions (`GWBackgroundForwardDiffExt`, `GWBackgroundTuringExt`).
 - `test/`: test suite (`test/Project.toml` is a workspace member).
-- `notebooks/mcmc.jl`: the single, config-free production MCMC entry point; all settings live in its configuration cell.
-- `scripts/`: developer utilities (chain tools, fixture generation, noise-curve sync).
+- `scripts/`: developer utilities (ORF fixture generation and package microbenchmarks).
 
 ## Architecture
 
@@ -33,7 +32,6 @@ Julia package for astrophysical stochastic gravitational-wave background (SGWB) 
 - `just fmt` / `just fmt-check` / `just lint`: format, check, or lint Julia sources with Fatou (`fatou.toml`); `prek install` runs the same checks on staged files.
 - `just test`: run the package test suite through `Pkg.test()`.
 - Narrow check: `julia --project=test test/test_<area>.jl`.
-- `just pluto`: launch Pluto for the notebooks.
 
 ## Conventions
 
