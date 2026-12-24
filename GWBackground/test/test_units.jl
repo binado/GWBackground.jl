@@ -1,3 +1,4 @@
+isdefined((@__MODULE__), :_RateLaw) || include("background_models.jl")
 using DynamicQuantities: @u_str, @us_str, DimensionError, RealQuantity
 using ForwardDiff
 using GWBackground
@@ -52,15 +53,15 @@ end
 
     rate(z, Λ) = Λ.R₀
     Λ = (; H₀ = 67.0, Ωₘ = 0.3, R₀ = 30.0)
-    inspiral = InspiralBackground(
+    inspiral = _inspiral_background(
         rate;
         minimum_redshift = 0.0,
         maximum_redshift = 2.0,
         minimum_component_mass = 1.0,
         maximum_component_mass = 2.5,
-        redshift_quadrature_order = 8,
+        num_redshift_nodes = 8,
     )
-    spectrum = spectral_density(inspiral, f)
+    spectrum = _spectrum_solver(inspiral, f)
     @test spectrum(merge(Λ, (; H₀))) isa Vector{Float64}
     @test spectrum(merge(Λ, (; H₀))) ≈ spectrum(Λ)
 

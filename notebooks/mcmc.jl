@@ -13,7 +13,7 @@ In this notebook, we perform Bayesian inference on the cosmological and astrophy
 This notebook is the only MCMC entry point and reads no configuration file: every setting lives in the configuration cell below.
 
 !!! note "Catalog"
-    The reference catalog is 2^19 (524,288) face-on BNS-like sources drawn from a COBA-like population via Owen-scrambled Sobol sampling with a uniform mass pair and waveforms from `IMRPhenomXAS` on a 5–200 Hz grid. Tidal deformabilities and inclination are omitted from the draw: the generator has no tides and the catalog is face-on. The merger rate is still a constant `R₀`; swap in a redshift-dependent scalar `merger_rate(z, Λ)` for a physical population.
+    The reference catalog is 2^19 (524,288) face-on BNS-like sources drawn from a COBA-like population via Owen-scrambled Sobol sampling with a uniform mass pair and waveforms from `IMRPhenomXAS` on a 5–200 Hz grid. Tidal deformabilities and inclination are omitted from the draw: the generator has no tides and the catalog is face-on. The merger rate is still a constant `R₀`; swap in a redshift-dependent law such as `MadauDickinson()` for a physical population.
 """
 
 # ╔═╡ 9a4b3c2d-5f6e-4b7a-8c1d-2e3f4a5b6c7d
@@ -26,11 +26,18 @@ end
 md"""
 ## Catalog model
 
-The spectrum is a `CompactBinaryBackground` built from a face-on `ReferenceIntensityCatalog` and scored by
-`gwbackground_turing_model` via a Gaussian family from `distribution(estimator, model; shot_noise = ShotNoise.None())`. The `CrossCorrelationEstimator` holds the network, frequency grid and exposure. The catalog is face-on, so the model applies the `2/5` inclination average itself and there is no average mode to choose.
+The spectrum solves a `SpectralDensityProblem` with the `MonteCarlo` algorithm, which averages a face-on `ReferenceIntensityCatalog`. It is scored by
+`gwbackground_turing_model` via a Gaussian family from `distribution(estimator, merger_rate, algorithm; shot_noise = ShotNoise.None())`. The `CrossCorrelationEstimator` holds the network, frequency grid and exposure. The catalog is face-on, so the prediction applies the `2/5` inclination average itself and there is no average mode to choose.
 
 Hyperparameter *names* are declared by the prior `@model` in the sampling cell, whose `~` sites fix the variable creation order. Fixing a hyperparameter is Turing conditioning (`model | fixed`), so the chain carries exactly the sampled variables.
 """
+
+# ╔═╡ 6e5d4c3b-2a1f-4e0d-9c8b-7a6f5e4d3c2b
+begin
+    # Source-frame merger rate that does not evolve with redshift, in Gpc⁻³ yr⁻¹.
+    struct ConstantRate <: AbstractSourceFrameDensity end
+    GWDistributions.source_frame_density(::ConstantRate, z::Real, Λ) = Λ.R₀
+end
 
 # ╔═╡ b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e
 md"""
@@ -125,16 +132,7 @@ begin
         spin_2z = spin,
     )
     draws = QuasiMonteCarlo.sample(num_sources, population, catalog_sampler)
-    # `ReferenceIntensityCatalog` wants detector-frame masses at `reference_redshift` and bilby
-    # aligned spins. COBA tides and inclination are omitted (no tides; face-on catalog).
-    samples = (
-        mass_1 = (1 + reference_redshift) .* draws.source_frame_mass_1,
-        mass_2 = (1 + reference_redshift) .* draws.source_frame_mass_2,
-        a_1 = abs.(draws.spin_1z),
-        a_2 = abs.(draws.spin_2z),
-        tilt_1 = ifelse.(draws.spin_1z .>= 0, 0.0, π),
-        tilt_2 = ifelse.(draws.spin_2z .>= 0, 0.0, π),
-    )
+    # COBA tides and inclination are omitted (no tides; face-on catalog).
     generator = IMRPhenomXAS(;
         minimum_frequency = first(catalog_frequencies),
         reference_frequency = 50.0,
@@ -142,15 +140,15 @@ begin
     reference = ReferenceIntensityCatalog(
         catalog_frequencies,
         generator,
-        samples;
-        proposal_log_prob = zeros(num_sources),
+        draws;
+        proposal = population,
         reference_redshift,
         cosmology = fiducial_cosmology,
     )
-    model = CompactBinaryBackground(
+    merger_rate = ConstantRate()
+    algorithm = MonteCarlo(
         reference;
         num_redshift_nodes = 16,
-        merger_rate = (z, Λ) -> Λ.R₀,
         minimum_redshift = reference_redshift,
         maximum_redshift,
     )
@@ -160,7 +158,7 @@ begin
         num_segments = 1,
         segment_duration = year_to_second(observation_time),
     )
-    family = distribution(estimator, model; shot_noise = ShotNoise.None())
+    family = distribution(estimator, merger_rate, algorithm; shot_noise = ShotNoise.None())
     signal = expected_cross_correlation(family, fiducials)
     eff_psd = effective_psd(network, frequencies)
     @info "reference catalog built" n_frequency_bins = length(frequencies) n_sources = size(
@@ -186,8 +184,15 @@ In the cells below, we plot ``\Omega_{\mathrm{GW}}(f)`` as a function of the fre
 """
 
 # ╔═╡ d4e5f6a7-b8c9-4d0e-1f2a-3b4c5d6e7f8a
-function plot_fiducial_omega_gw(model, fiducials, frequencies, eff_psd, observation_time)
-    Sh0 = spectral_density(model, frequencies, fiducials)
+function plot_fiducial_omega_gw(
+    merger_rate,
+    algorithm,
+    fiducials,
+    frequencies,
+    eff_psd,
+    observation_time,
+)
+    Sh0 = solve(SpectralDensityProblem(merger_rate, frequencies), algorithm; Λ = fiducials)
     f = frequencies
     df = frequency_bin_width(f)
     ρ = snr(Sh0, eff_psd, observation_time, df)
@@ -214,7 +219,14 @@ function plot_fiducial_omega_gw(model, fiducials, frequencies, eff_psd, observat
 end
 
 # ╔═╡ 5f9a8b7c-0e1d-4a2f-3b6c-7d8e9f0a1b2c
-plot_fiducial_omega_gw(model, fiducials, frequencies, eff_psd, estimator.observation_time)
+plot_fiducial_omega_gw(
+    merger_rate,
+    algorithm,
+    fiducials,
+    frequencies,
+    eff_psd,
+    estimator.observation_time,
+)
 
 # ╔═╡ ccf43d43-7f31-41e9-85db-12842561973c
 md"""
@@ -326,19 +338,22 @@ begin
     using FrequencyDomainWaveforms: IMRPhenomXAS
     using Hubble: FlatLCDM
     using GWBackground:
-        CompactBinaryBackground,
         CrossCorrelationEstimator,
+        MonteCarlo,
         Network,
         ReferenceIntensityCatalog,
         ShotNoise,
+        SpectralDensityProblem,
         distribution,
         effective_psd,
         expected_cross_correlation,
         gwbackground_turing_model,
         likelihood,
-        spectral_density,
+        solve,
         Ωgw
     using GWDistributions:
+        AbstractSourceFrameDensity,
+        GWDistributions,
         OrderedUniformSourceMassPair,
         Population,
         UniformAlignedSpin,
@@ -373,6 +388,7 @@ end
 # ╠═1b5c4d3e-6a7f-4c8b-9d2e-3f4a5b6c7d8e
 # ╠═a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d
 # ╠═2c6d5e4f-7b8a-4d9c-0e3f-4a5b6c7d8e9f
+# ╠═6e5d4c3b-2a1f-4e0d-9c8b-7a6f5e4d3c2b
 # ╟─b2c3d4e5-f6a7-4b8c-9d0e-1f2a3b4c5d6e
 # ╠═c3d4e5f6-a7b8-4c9d-0e1f-2a3b4c5d6e7f
 # ╠═3d7e6f5a-8c9b-4e0d-1f4a-5b6c7d8e9f0a

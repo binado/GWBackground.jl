@@ -70,9 +70,9 @@ oriented quadrupoles, the code uses
 
 ## Linear structure in the redshift nodes
 
-A [`CompactBinaryBackground`](@ref) approximates the integral over redshift by a
+The catalog algorithms approximate the integral over redshift by a
 weighted sum over ``K`` redshifts, called *quadrature nodes*. With
-`UniformWeights()`, the average spectrum and second moment of the catalog
+[`MonteCarlo`](@ref), the average spectrum and second moment of the catalog
 events at each node stay fixed as ``\Lambda`` changes.
 
 This lets us separate the calculation into two steps. First, compute each
@@ -91,7 +91,7 @@ The mean uses weights ``a_k(\Lambda)``. The second moment uses
 ratio. Each ``S_k`` is positive semidefinite. Since ``v_k \ge 0``, their
 weighted sum ``S(\Lambda)`` is also positive semidefinite.
 
-With a `Reweighting`, the weights of individual events change too. If event
+With [`ImportanceSampling`](@ref), the weights of individual events change too. If event
 ``i`` contributes ``s_{ik}`` at node ``k``, the mean becomes
 
 ```math
@@ -366,20 +366,20 @@ and use them to compute ``y`` at each proposal.
 1. **The whitening stays fixed.** This holds for detector noise, fixed
    shot noise and the complement of the projected modes. With
    `ShotNoise.Full()`, the covariance factor changes at each proposal.
-2. **The response matrix ``F`` stays fixed.** With `UniformWeights()`,
+2. **The response matrix ``F`` stays fixed.** With `MonteCarlo`,
    you can vary the redshift evolution, rate and cosmology while keeping
-   the intrinsic population fixed. With a `Reweighting`, the event weights
+   the intrinsic population fixed. With `ImportanceSampling`, the event weights
    ``w_i(\Lambda)`` change the node spectra, so we would have to rebuild
    and factor ``F`` at every proposal.
 
 When compression is unavailable, the sampler evaluates the likelihood
 directly. If you infer intrinsic population parameters with importance
 weights and want to include shot noise, use `Full` or `Fixed`.
-`ShotNoise.Projected` raises an `ArgumentError` with a `Reweighting`.
+`ShotNoise.Projected` raises an `ArgumentError` with `ImportanceSampling`.
 
 ## Physical shot-noise budget
 
-`ShotNoise.Full()` is a sum of physical terms, and [`shot_noise_components`](@ref)`(estimator, background, Λ; mask = nothing)` returns them without adding work to ordinary likelihood evaluations. For the counted vector with exposure ``T`` (seconds), total merger rate ``\mathcal{R}`` and mean ``\mu``, it returns `(; count, intensity, linear, circular)` with
+`ShotNoise.Full()` is a sum of physical terms, and [`shot_noise_components`](@ref)`(estimator, merger_rate, algorithm, Λ; mask = nothing)` returns them without adding work to ordinary likelihood evaluations. For the counted vector with exposure ``T`` (seconds), total merger rate ``\mathcal{R}`` and mean ``\mu``, it returns `(; count, intensity, linear, circular)` with
 
 ```math
 \text{count}_{ij} = \frac{\mu_i\mu_j}{\mathcal{R}T},\qquad
@@ -401,10 +401,10 @@ where ``M`` is the raw intensity second moment per unit time, ``QQ+UU`` is retur
 
 | Variant | Covariance | QR compression | When to use it |
 |:--|:--|:--|:--|
-| `ShotNoise.None()` | ``N`` | With a uniform CBC catalog | Default. Shot noise is negligible (``S\approx 0``). |
+| `ShotNoise.None()` | ``N`` | With `MonteCarlo` | Default. Shot noise is negligible (``S\approx 0``). |
 | `ShotNoise.Full()` | ``N + S(\Lambda)`` | No | You need the full likelihood or a reference for comparison. |
-| `ShotNoise.Fixed(Λ₀)` | ``N + S(\Lambda_0)`` | With a uniform CBC catalog | Shot noise varies little across the posterior and ``\Lambda_0`` is representative. |
-| `ShotNoise.Projected(Λ₀; rank)` | ``\Sigma_r(\Lambda)`` | Yes. Requires a uniform CBC catalog. | A few modes capture most of the shot noise. The result approaches `Full` as ``r\to n``. |
+| `ShotNoise.Fixed(Λ₀)` | ``N + S(\Lambda_0)`` | With `MonteCarlo` | Shot noise varies little across the posterior and ``\Lambda_0`` is representative. |
+| `ShotNoise.Projected(Λ₀; rank)` | ``\Sigma_r(\Lambda)`` | Yes. Requires `MonteCarlo`. | A few modes capture most of the shot noise. The result approaches `Full` as ``r\to n``. |
 
 Before sampling, choose a few points spread across the prior. At each
 point, subtract the `Full` log likelihood from the faster variant's log

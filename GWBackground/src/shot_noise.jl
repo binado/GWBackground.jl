@@ -21,8 +21,8 @@ end
         Projected(Λ₀::NamedTuple; rank = 40)
 
     Project the population-dependent covariance onto the leading `rank` modes of
-    the detector-whitened shot covariance at `Λ₀`. Requires a uniformly weighted
-    `CompactBinaryBackground` and `1 <= rank <= N`.
+    the detector-whitened shot covariance at `Λ₀`. Requires the `MonteCarlo`
+    algorithm and `1 <= rank <= N`.
     """
     struct Projected{P <: NamedTuple}
     fiducials::P
@@ -56,29 +56,6 @@ struct _ProjectedShotNoise
     detector_logdet::Float64
 end
 
-_validate_shot_noise(::ShotNoise.None, ::AbstractBackground, ::Int) = nothing
-
-function _validate_shot_noise(
-    strategy::Union{ShotNoise.Full, ShotNoise.Fixed, ShotNoise.Projected},
-    background::AbstractBackground,
-    n::Int,
-)
-    background isa CompactBinaryBackground ||
-        throw(ArgumentError(
-            "shot noise requires a background supporting intensity_second_moment (CompactBinaryBackground)",
-        ))
-    if strategy isa ShotNoise.Projected
-        background.weighting isa _UniformContraction ||
-            throw(ArgumentError(
-                "ShotNoise.Projected requires a CompactBinaryBackground with UniformWeights()",
-            ))
-        r = strategy.rank
-        1 <= r <= n ||
-            throw(ArgumentError("projection rank must be between 1 and $n, got $r"))
-    end
-    return nothing
-end
-
 function _connected_stokes_overlap(network, frequencies)
     stokes = orf(Stokes(), network, frequencies)
     return @. stokes.II + stokes.linear / 71 + (69 / 71) * stokes.VV
@@ -107,17 +84,17 @@ function _catalog_covariance(index, nfreq, duration, overlap, moment::AbstractMa
     return _catalog_covariance!(cov, index, nfreq, duration, overlap, moment)
 end
 
-_prepare_shot_noise(::ShotNoise.None, prepared, observation) = _NoShotNoise()
+_prepare_shot_noise(::ShotNoise.None, problem, algorithm, observation) = _NoShotNoise()
 
-function _prepare_shot_noise(::ShotNoise.Full, prepared, observation)
+function _prepare_shot_noise(::ShotNoise.Full, problem, algorithm, observation)
     (; network, frequencies, duration) = observation
     return _FullShotNoise(duration, _connected_stokes_overlap(network, frequencies))
 end
 
-function _prepare_shot_noise(strategy::ShotNoise.Fixed, prepared, observation)
+function _prepare_shot_noise(strategy::ShotNoise.Fixed, problem, algorithm, observation)
     (; network, frequencies, duration, index, variance) = observation
+    moment = solve(problem, algorithm; Λ = strategy.fiducials).intensity_second_moment
     overlap = _connected_stokes_overlap(network, frequencies)
-    moment = intensity_second_moment(prepared, strategy.fiducials)
     shot_cov = _catalog_covariance(index, length(frequencies), duration, overlap, moment)
     shot_diagonal = diag(shot_cov)
     shot_cov[diagind(shot_cov)] .+= variance.diag
@@ -125,26 +102,31 @@ function _prepare_shot_noise(strategy::ShotNoise.Fixed, prepared, observation)
     return _FixedShotNoise(Σ, shot_diagonal)
 end
 
-function _prepare_shot_noise(strategy::ShotNoise.Projected, prepared, observation)
+_prepare_shot_noise(::ShotNoise.Projected, problem, algorithm, observation) = throw(
+    ArgumentError(
+        "ShotNoise.Projected requires MonteCarlo, got $(nameof(typeof(algorithm)))",
+    ),
+)
+
+function _prepare_shot_noise(
+    strategy::ShotNoise.Projected,
+    problem,
+    algorithm::MonteCarlo,
+    observation,
+)
     (; network, frequencies, duration, index, variance) = observation
-    background = prepared.background
     n = length(index)
     r = strategy.rank
+    1 <= r <= n || throw(ArgumentError("projection rank must be between 1 and $n, got $r"))
     nfreq = length(frequencies)
     overlap = _connected_stokes_overlap(network, frequencies)
     std = sqrt.(variance.diag)
     whitening = inv.(std)
 
-    gram = _gram(prepared, nothing)
-    cosmo, _, ratio, kernel = _kernel_state(background, strategy.fiducials)
-    distances = _redshift_distances(cosmo, background.redshift)
-    weights = _second_moment_weights(
-        background,
-        distances.luminosity_distance,
-        kernel,
-        ratio,
-    )
-    moment = _second_moment_from_gram(prepared, gram, weights)
+    (; prepared, gram) = init(problem, algorithm)
+    state = _kernel_state(prepared, strategy.fiducials)
+    weights = _second_moment_weights(prepared, state, _distance_solution(prepared, state))
+    moment = _second_moment(prepared, gram, weights)
     scratch = _catalog_covariance(index, nfreq, duration, overlap, moment)
     scratch .*= whitening .* transpose(whitening)
     all(isfinite, scratch) ||
@@ -179,38 +161,37 @@ function _prepare_shot_noise(strategy::ShotNoise.Projected, prepared, observatio
 end
 
 """
-    shot_noise_components(estimator, background, Λ::NamedTuple; mask = nothing)
+    shot_noise_components(estimator, merger_rate, algorithm, Λ::NamedTuple;
+        intrinsic = nothing, cosmology = FlatLCDM, mask = nothing)
         -> (; count, intensity, linear, circular)
 
 Physical split of the `ShotNoise.Full()` shot covariance of `distribution(estimator,
-background; mask, shot_noise = ShotNoise.Full())` at `Λ`, as `N × N` matrices over the
+merger_rate, algorithm; intrinsic, cosmology, mask, shot_noise = ShotNoise.Full())` at `Λ`, as `N × N` matrices over the
 same counted pair-major entries. The four terms sum to the shot component of
 [`covariance_components`](@ref):
 
 - `count`: the Poisson fluctuation of the number of mergers, ``\\mu\\mu^T / (\\mathcal{R} T)``
-  for the mean ``\\mu`` and the total merger rate ``\\mathcal{R}`` ([`total_merger_rate`](@ref)),
+  for the mean ``\\mu`` and the total merger rate ``\\mathcal{R}``,
 - `intensity`: the ``II`` contribution less `count`, the spread of source intensities,
 - `linear`: the ``(QQ + UU)/71`` contribution,
 - `circular`: the ``(69/71)\\,VV`` contribution.
 
 Every matrix is zero when the merger rate is zero. The diagnostic is computed on demand
-and does not add work to regular families or likelihood evaluations. `background` must be
-a [`CompactBinaryBackground`](@ref).
+and does not add work to regular families or likelihood evaluations. `algorithm` must
+solve a [`BackgroundMomentsProblem`](@ref).
 """
 function shot_noise_components(
     e::CrossCorrelationEstimator,
-    background::CompactBinaryBackground,
+    merger_rate,
+    algorithm,
     Λ::NamedTuple;
+    intrinsic = nothing,
+    cosmology = FlatLCDM,
     mask = nothing,
 )
-    prepared, observation = _prepare_observation(
-        e,
-        background;
-        mask,
-        shot_noise = ShotNoise.Full(),
-    )
-    (; index, duration, frequencies, overlap) = observation
-    moments = first(_catalog_moments(prepared, Λ, Val(true)))
+    (; index, duration, frequencies, overlap) = _prepare_observation(e; mask)
+    problem = BackgroundMomentsProblem(merger_rate, frequencies; intrinsic, cosmology)
+    moments = solve(problem, algorithm; Λ)
     rate = moments.total_merger_rate
     moment = moments.intensity_second_moment
     n = length(index)

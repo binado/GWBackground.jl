@@ -2,6 +2,7 @@ using Test
 using GWBackground
 
 @test Base.get_extension(GWBackground, :GWBackgroundTuringExt) === nothing
+include("background_models.jl")
 include("test_units.jl")
 include("test_detector.jl")
 include("test_spectral_density.jl")
@@ -10,7 +11,7 @@ include("test_frequency.jl")
 include("test_waveforms.jl")
 include("test_reference_catalog.jl")
 include("test_inspiral.jl")
-include("test_background_factories.jl")
+include("test_prediction_problems.jl")
 include("test_simulation.jl")
 include("test_io.jl")
 include("test_model_construction.jl")

@@ -1,18 +1,16 @@
+isdefined((@__MODULE__), :_RateLaw) || include("background_models.jl")
 using Hubble: FlatLCDM, luminosity_distance
 using Distributions: Uniform, logpdf
 using LinearAlgebra: Symmetric, dot, logdet
 using Random: Xoshiro
 using ForwardDiff: ForwardDiff
 using GWBackground:
-    CompactBinaryBackground,
     CrossCorrelationEstimator,
     CrossCorrelationMeasurement,
     GWBackground,
-    InspiralBackground,
     Network,
     ReferenceIntensityCatalog,
     ShotNoise,
-    UniformWeights,
     _direct_likelihood,
     amplitude_estimate,
     amplitude_weights,
@@ -20,17 +18,12 @@ using GWBackground:
     covariance_components,
     cross_correlation_vector,
     detector_pairs,
-    distribution,
     expected_cross_correlation,
     gwbackground_turing_model,
-    importance_relative_ess,
     likelihood,
     loglikelihood,
     select_network,
-    shot_noise_components,
-    simulate,
-    spectral_density,
-    total_merger_rate
+    simulate
 using JLD2: JLD2
 using GWDistributions: year_to_second
 using Test
@@ -57,34 +50,33 @@ using Turing: DynamicPPL
         frequencies = ref_freqs,
         intensity,
         intrinsic = (mass_1 = [30.0, 36.0], mass_2 = [20.0, 29.0]),
-        proposal_log_prob = zeros(2),
+        proposal = _flat_proposal(:mass_1, :mass_2),
         reference_redshift = 0.05,
         reference_distance = luminosity_distance(cosmology, 0.05),
     )
     merger_rate = (z, Λ) -> Λ.R₀ * (1 + z)^Λ.Ωₘ
 
-    cbc = CompactBinaryBackground(
+    cbc = _catalog_background(
         catalog;
-        weighting = UniformWeights(),
         num_redshift_nodes = 6,
         merger_rate,
         minimum_redshift = 0.05,
         maximum_redshift = 1.0,
     )
-    inspiral = InspiralBackground(
+    inspiral = _inspiral_background(
         merger_rate;
         minimum_redshift = 0.05,
         maximum_redshift = 1.0,
         minimum_component_mass = 1.0,
         maximum_component_mass = 2.5,
-        redshift_quadrature_order = 6,
+        num_redshift_nodes = 6,
     )
 
     Λ = (; H₀ = 67.66, Ωₘ = 0.3096, R₀ = 30.0)
-    @test length(spectral_density(cbc, grid, Λ)) == 5
-    @test length(spectral_density(inspiral, grid, Λ)) == 5
-    @test spectral_density(cbc, grid)(Λ) ≈ spectral_density(cbc, grid, Λ)
-    @test spectral_density(inspiral, grid)(Λ) ≈ spectral_density(inspiral, grid, Λ)
+    @test length(_spectrum(cbc, grid, Λ)) == 5
+    @test length(_spectrum(inspiral, grid, Λ)) == 5
+    @test _spectrum_solver(cbc, grid)(Λ) ≈ _spectrum(cbc, grid, Λ)
+    @test _spectrum_solver(inspiral, grid)(Λ) ≈ _spectrum(inspiral, grid, Λ)
 
     # Round-trip a uniformly-spaced CrossCorrelationMeasurement through JLD2 for likelihood scoring.
     network = Network([:H1, :L1, :V1])
@@ -96,7 +88,7 @@ using Turing: DynamicPPL
     ]
     tmp_h5 = tempname() * ".jld2"
     try
-        template_corr = distribution(
+        template_corr = _family(
             _integration_estimator(network, uniform_freqs, 1.0),
             cbc;
             mask,
@@ -116,12 +108,9 @@ using Turing: DynamicPPL
         x = [70.0, 0.31, 35.0]
         params(v) = (; H₀ = v[1], Ωₘ = v[2], R₀ = v[3])
 
-        for (label, bg) in (
-                ("CompactBinaryBackground", cbc),
-                ("InspiralBackground", inspiral),
-            )
+        for (label, bg) in (("MonteCarlo", cbc), ("InspiralApproximation", inspiral))
             @testset "$label masked likelihood and gradients" begin
-                corr = distribution(
+                corr = _family(
                     _integration_estimator(
                         network,
                         GWBackground.frequencies(measurement),
@@ -143,7 +132,7 @@ using Turing: DynamicPPL
         end
 
         # Construct and score a conditioned Turing model on the masked reloaded measurement.
-        corr = distribution(
+        corr = _family(
             _integration_estimator(network, GWBackground.frequencies(measurement), 1.0),
             cbc;
             mask,
@@ -177,9 +166,9 @@ using Turing: DynamicPPL
             DynamicPPL.InitFromParams((; H₀ = proposal_H₀)),
             tm,
         ).params
-        @test recorded[@varname(total_merger_rate)] ≈ total_merger_rate(cbc, full_proposal)
+        @test recorded[@varname(total_merger_rate)] ≈ _total_rate(cbc, full_proposal)
         @test recorded[@varname(importance_relative_ess)] ≈
-            importance_relative_ess(cbc, full_proposal)
+            _expected_ess(cbc, full_proposal)
     finally
         isfile(tmp_h5) && rm(tmp_h5)
     end
@@ -221,8 +210,8 @@ end
     selected = select_network(reloaded, sub)
     @test detector_pairs(selected) == [(:H1, :L1)]
     @test selected.X == reloaded.X[1:1, :]
-    @test_throws ArgumentError likelihood(distribution(sub_estimator, model), reloaded)
-    @test_throws ArgumentError likelihood(distribution(union_estimator, model), selected)
+    @test_throws ArgumentError likelihood(_family(sub_estimator, model), reloaded)
+    @test_throws ArgumentError likelihood(_family(union_estimator, model), selected)
 
     masks = (
         union = Bool[1 0 1 1 1 1; 1 1 0 1 1 1; 1 1 1 1 0 1],
@@ -239,7 +228,7 @@ end
         (sub_estimator, masks.sub, selected),
     )
     for (estimator, mask, data) in scored, shot_noise in strategies
-        family = distribution(estimator, model; mask, shot_noise)
+        family = _family(estimator, model; mask, shot_noise)
         x = cross_correlation_vector(family, data.X)
         μ = cross_correlation_vector(family, expected_cross_correlation(family, Λ))
         Σ = Matrix(covariance(family, Λ))
@@ -259,8 +248,8 @@ end
 
     # The physical shot-noise budget reconstructs the Full shot covariance on both networks.
     for (estimator, mask, _) in scored
-        full = distribution(estimator, model; mask, shot_noise = ShotNoise.Full())
-        parts = shot_noise_components(estimator, model, Λ; mask)
+        full = _family(estimator, model; mask, shot_noise = ShotNoise.Full())
+        parts = _shot_noise_components(estimator, model, Λ; mask)
         total = sum(Matrix, values(parts))
         @test total ≈ Matrix(covariance_components(full, Λ).shot) rtol = 1.0e-10
     end

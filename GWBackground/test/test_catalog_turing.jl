@@ -1,25 +1,18 @@
+isdefined((@__MODULE__), :_RateLaw) || include("background_models.jl")
 using Distributions: Uniform, logpdf
 using ForwardDiff: ForwardDiff
 using Hubble: FlatLCDM, luminosity_distance
 using GWBackground:
-    AbstractBackground,
-    CompactBinaryBackground,
     CrossCorrelationEstimator,
     GWBackground,
-    InspiralBackground,
     Network,
     ReferenceIntensityCatalog,
-    Reweighting,
     ShotNoise,
-    UniformWeights,
     cross_correlation_vector,
-    distribution,
     expected_cross_correlation,
     gwbackground_turing_model,
-    importance_relative_ess,
     likelihood,
-    loglikelihood,
-    total_merger_rate
+    loglikelihood
 using LinearAlgebra: diag
 using GWDistributions: year_to_second
 using Test
@@ -41,13 +34,6 @@ end
     return (; A, α)
 end
 
-struct _TuringPowerLawToy <: AbstractBackground end
-GWBackground.spectral_density(
-    ::_TuringPowerLawToy,
-    frequencies::AbstractVector{<:Real},
-    Λ::NamedTuple,
-) = Λ.A .* (frequencies ./ 30.0).^Λ.α
-
 const _BAND = range(30.0; step = 30.0, length = 3)
 const _DETECTORS = Network([:H1, :L1, :V1])
 const _Λ = (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 30.0)
@@ -68,7 +54,7 @@ function _prior_density(Λ)
         logpdf(Uniform(10.0, 80.0), Λ.R₀)
 end
 
-function _catalog(weighting = UniformWeights(); merger_rate = (z, Λ) -> Λ.R₀)
+function _turing_catalog(intrinsic = nothing; merger_rate = (z, Λ) -> Λ.R₀)
     cosmology = FlatLCDM(67.66, 0.3)
     reference_frequencies = range(20.0; step = 20.0, length = 6)
     intensity = hcat(
@@ -79,13 +65,13 @@ function _catalog(weighting = UniformWeights(); merger_rate = (z, Λ) -> Λ.R₀
         frequencies = reference_frequencies,
         intensity,
         intrinsic = (mass_1 = [30.0, 36.0], mass_2 = [20.0, 29.0]),
-        proposal_log_prob = zeros(2),
+        proposal = _flat_proposal(:mass_1, :mass_2),
         reference_redshift = 0.05,
         reference_distance = luminosity_distance(cosmology, 0.05),
     )
-    return CompactBinaryBackground(
+    return _catalog_background(
         catalog;
-        weighting,
+        intrinsic,
         num_redshift_nodes = 6,
         merger_rate,
         minimum_redshift = 0.05,
@@ -114,9 +100,13 @@ end
     frequencies = collect(range(25.0; step = 5.0, length = 8))
     mask = [!iszero(mod(pair + bin, 3)) for pair in 1:3, bin in eachindex(frequencies)]
 
-    uniform_cbc = _catalog(; merger_rate = (z, Λ) -> Λ.R₀ * (1 + z)^(5 * Λ.Ωₘ))
-    reweighted_cbc = _catalog(
-        Reweighting((intrinsic, Λ) -> [0.0, (Λ.H₀ - 67.66) / 3.0 + Λ.Ωₘ]);
+    uniform_cbc = _turing_catalog(; merger_rate = (z, Λ) -> Λ.R₀ * (1 + z)^(5 * Λ.Ωₘ))
+    reweighted_cbc = _turing_catalog(
+        # Only the second draw, with mass_1 = 36, is reweighted.
+        Λ -> Population(;
+        mass_1 = _LogDensity(m -> m > 33 ? (Λ.H₀ - 67.66) / 3.0 + Λ.Ωₘ : zero(Λ.H₀)),
+        mass_2 = _FLAT,
+    );
         merger_rate = (z, Λ) -> Λ.R₀ * (1 + z)^Λ.Ωₘ,
     )
 
@@ -137,7 +127,7 @@ end
 
     for (label, bg, shot_noise) in configs
         @testset "$label (masked)" begin
-            corr = distribution(
+            corr = _family(
                 _turing_estimator(_DETECTORS, frequencies, 1.0),
                 bg;
                 mask,
@@ -152,14 +142,13 @@ end
             @test Turing.loglikelihood(tm, proposal) ≈ ll_ref atol = 1.0e-10 rtol = 0
             @test Turing.logjoint(tm, proposal) ≈ prior_val + ll_ref atol = 1.0e-10 rtol = 0
 
-            # Derived sites are recorded for CompactBinaryBackground.
+            # Derived sites are recorded for catalog algorithms.
             recorded = DynamicPPL.ParamsWithStats(
                 DynamicPPL.InitFromParams(proposal),
                 tm,
             ).params
-            @test recorded[@varname(total_merger_rate)] ≈ total_merger_rate(bg, proposal)
-            @test recorded[@varname(importance_relative_ess)] ≈
-                importance_relative_ess(bg, proposal)
+            @test recorded[@varname(total_merger_rate)] ≈ _total_rate(bg, proposal)
+            @test recorded[@varname(importance_relative_ess)] ≈ _expected_ess(bg, proposal)
 
             # ForwardDiff gradients through Turing.loglikelihood and Turing.logjoint.
             ll_turing(v) = Turing.loglikelihood(tm, params(v))
@@ -189,16 +178,16 @@ end
     end
 end
 
-@testset "InspiralBackground and custom AbstractBackground omit catalog derived sites" begin
-    inspiral = InspiralBackground(
+@testset "the inspiral and a custom algorithm omit catalog derived sites" begin
+    inspiral = _inspiral_background(
         (z, Λ) -> Λ.R₀;
         minimum_redshift = 0.0,
         maximum_redshift = 1.0,
         minimum_component_mass = 10.0,
         maximum_component_mass = 30.0,
-        redshift_quadrature_order = 8,
+        num_redshift_nodes = 8,
     )
-    insp_corr = distribution(_turing_estimator(_DETECTORS, _BAND, 1.0), inspiral)
+    insp_corr = _family(_turing_estimator(_DETECTORS, _BAND, 1.0), inspiral)
     insp_X = _observed_matrix(insp_corr, _Λ)
     insp_ℒ = likelihood(insp_corr, insp_X)
     insp_tm = gwbackground_turing_model(insp_ℒ, _full_prior())
@@ -224,9 +213,9 @@ end
     @test !haskey(insp_recorded, @varname(total_merger_rate))
     @test !haskey(insp_recorded, @varname(importance_relative_ess))
 
-    toy = _TuringPowerLawToy()
+    toy = _POWER_LAW
     toy_Λ = (; A = 2.0e-47, α = -0.6)
-    toy_corr = distribution(_turing_estimator(_DETECTORS, _BAND, 1.0), toy)
+    toy_corr = _family(_turing_estimator(_DETECTORS, _BAND, 1.0), toy)
     toy_X = _observed_matrix(toy_corr, toy_Λ)
     toy_ℒ = likelihood(toy_corr, toy_X)
     toy_tm = gwbackground_turing_model(toy_ℒ, _power_law_prior())
@@ -244,11 +233,14 @@ end
 end
 
 @testset "nonfinite proposals reject with -Inf and programming errors propagate" begin
-    bad_reweighting = _catalog(Reweighting(
-        (intrinsic, Λ) -> Λ.R₀ > 40 ? [NaN, 0.0] : zeros(2),
-    ))
+    bad_reweighting = _turing_catalog(
+        Λ -> Population(;
+            mass_1 = _LogDensity(m -> Λ.R₀ > 40 && m < 33 ? NaN : 0.0),
+            mass_2 = _FLAT,
+        ),
+    )
     for shot_noise in (ShotNoise.None(), ShotNoise.Full(), ShotNoise.Fixed(_Λ))
-        corr = distribution(
+        corr = _family(
             _turing_estimator(_DETECTORS, _BAND, 1.0),
             bad_reweighting;
             shot_noise,
@@ -267,8 +259,8 @@ end
         Λ.R₀ > 40 && return NaN
         return Λ.R₀ * (1 + z)^Λ.Ωₘ
     end
-    proj_bg = _catalog(; merger_rate = rate)
-    proj_corr = distribution(
+    proj_bg = _turing_catalog(; merger_rate = rate)
+    proj_corr = _family(
         _turing_estimator(_DETECTORS, _BAND, 1.0),
         proj_bg;
         shot_noise = ShotNoise.Projected(_Λ; rank = 2),
@@ -282,8 +274,8 @@ end
 
     # Unrelated programming errors in user-supplied callables propagate rather than returning -Inf.
     struct _BoomError <: Exception end
-    boom_bg = _catalog(; merger_rate = (z, Λ) -> throw(_BoomError()))
-    boom_corr = distribution(_turing_estimator(_DETECTORS, _BAND, 1.0), boom_bg)
+    boom_bg = _turing_catalog(; merger_rate = (z, Λ) -> throw(_BoomError()))
+    boom_corr = _family(_turing_estimator(_DETECTORS, _BAND, 1.0), boom_bg)
     boom_tm = gwbackground_turing_model(
         likelihood(boom_corr, zeros(3, length(_BAND))),
         _full_prior(),
@@ -292,8 +284,8 @@ end
 end
 
 @testset "NUTS smoke sample on conditioned bound likelihood" begin
-    bg = _catalog()
-    corr = distribution(
+    bg = _turing_catalog()
+    corr = _family(
         _turing_estimator(_DETECTORS, _BAND, 1.0),
         bg;
         shot_noise = ShotNoise.Full(),

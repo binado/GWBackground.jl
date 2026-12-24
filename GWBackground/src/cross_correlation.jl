@@ -1,13 +1,19 @@
 """
     distribution(
         estimator::CrossCorrelationEstimator,
-        background::AbstractBackground;
+        merger_rate,
+        algorithm;
+        intrinsic = nothing,
+        cosmology = FlatLCDM,
         mask = nothing,
         shot_noise = ShotNoise.None(),
     )
 
-Prepare the Gaussian family of the counted cross-correlation vector for `background`
-observed with `estimator`. The network, frequency grid and exposure come from the
+Prepare the Gaussian family of the counted cross-correlation vector for the background that
+`algorithm` predicts, observed with `estimator`. `merger_rate`, `intrinsic` and `cosmology`
+are those of a [`SpectralDensityProblem`](@ref), and `algorithm` is one of
+[`MonteCarlo`](@ref), [`ImportanceSampling`](@ref), [`InspiralApproximation`](@ref) or your
+own. The prediction is prepared once on the estimator's frequencies. The network, frequency grid and exposure come from the
 estimator; shot-noise covariances use its total observing time `num_segments *
 segment_duration` in seconds.
 
@@ -25,24 +31,42 @@ innermost). Convert a `(P, F)` data matrix to a counted vector with
 [`cross_correlation_vector`](@ref).
 
 `shot_noise` selects `ShotNoise.None()`, `ShotNoise.Full()`, `ShotNoise.Fixed(Λ₀)`, or
-`ShotNoise.Projected(Λ₀; rank = 40)`. All non-`None` options require a
-background supporting [`intensity_second_moment`](@ref)
-([`CompactBinaryBackground`](@ref)); `ShotNoise.Projected` additionally requires
-[`UniformWeights`](@ref) and `1 <= rank <= N`. For `ShotNoise.Projected`, `logpdf` and
+`ShotNoise.Projected(Λ₀; rank = 40)`. All non-`None` options require an algorithm that
+solves a [`BackgroundMomentsProblem`](@ref); `ShotNoise.Projected` additionally requires
+[`MonteCarlo`](@ref) and `1 <= rank <= N`. For `ShotNoise.Projected`, `logpdf` and
 `rand` on `family(Λ)` work in the reduced representation without rebuilding the dense
 `N × N` covariance.
 """
 function distribution(
     e::CrossCorrelationEstimator,
-    background::AbstractBackground;
+    merger_rate,
+    algorithm;
+    intrinsic = nothing,
+    cosmology = FlatLCDM,
     mask = nothing,
     shot_noise = ShotNoise.None(),
 )
-    prepared, observation = _prepare_observation(e, background; mask, shot_noise)
-    shot = _prepare_shot_noise(shot_noise, prepared, observation)
+    observation = _prepare_observation(e; mask)
     (; frequencies, overlap, counted, index, variance) = observation
+    spectrum_problem = SpectralDensityProblem(
+        merger_rate,
+        frequencies;
+        intrinsic,
+        cosmology,
+    )
+    moments_problem = BackgroundMomentsProblem(
+        merger_rate,
+        frequencies;
+        intrinsic,
+        cosmology,
+    )
+    solver = init(
+        shot_noise isa ShotNoise.Full ? moments_problem : spectrum_problem,
+        algorithm,
+    )
+    shot = _prepare_shot_noise(shot_noise, moments_problem, algorithm, observation)
     return _CrossCorrelationFamily(
-        prepared,
+        solver,
         frequencies,
         e.bands,
         detector_pairs(e.network),
@@ -55,9 +79,9 @@ function distribution(
 end
 
 # Gaussian family of the counted cross-correlation vector prepared once per estimator and
-# background: overlap matrix, counted entries, detector variance and shot strategy.
-struct _CrossCorrelationFamily{B, S, R <: Tuple}
-    background::B
+# prediction: solver, overlap matrix, counted entries, detector variance and shot strategy.
+struct _CrossCorrelationFamily{P, S, R <: Tuple}
+    solver::P
     frequencies::Vector{Float64}
     bands::R
     pairs::Vector{Tuple{Symbol, Symbol}}
@@ -82,12 +106,7 @@ function _pair_mask(mask::AbstractMatrix{Bool}, npair, nfreq)
     return BitMatrix(mask)
 end
 
-function _prepare_observation(
-    e::CrossCorrelationEstimator,
-    background::AbstractBackground;
-    mask,
-    shot_noise,
-)
+function _prepare_observation(e::CrossCorrelationEstimator; mask)
     network = e.network
     freq_vec = frequencies(e)
     overlap = _pair_overlap_matrix(e)
@@ -107,23 +126,8 @@ function _prepare_observation(
     index = findall(vec(permutedims(counted)))
     variance = Diagonal(vec(permutedims(sigma))[index].^2)
 
-    _validate_shot_noise(shot_noise, background, length(index))
-    prepared = _prepare_background(
-        background,
-        freq_vec;
-        need_gram = Val(shot_noise isa ShotNoise.Full),
-    )
     duration = e.num_segments * e.segment_duration
-    observation = (;
-        network,
-        frequencies = freq_vec,
-        duration,
-        index,
-        variance,
-        overlap,
-        counted,
-    )
-    return prepared, observation
+    return (; network, frequencies = freq_vec, duration, index, variance, overlap, counted)
 end
 
 """
@@ -158,7 +162,7 @@ Expected `(npair, nfreq)` cross-correlation matrix ``\\Gamma_{ab}(f) S_h(f \\mid
 on the bound frequency grid. The one-argument form returns a reusable callable `Λ -> ...`.
 """
 function expected_cross_correlation(family::_CrossCorrelationFamily, Λ::NamedTuple)
-    spectrum = spectral_density(family.background, Λ)
+    spectrum = _spectral_density(family.solver, Λ)
     _check_spectrum_length(family, spectrum)
     return family.overlap .* transpose(spectrum)
 end
@@ -228,7 +232,7 @@ covariance(family::_CrossCorrelationFamily{<:Any, _NoShotNoise}, ::NamedTuple) =
 )
 
 function covariance(family::_CrossCorrelationFamily{<:Any, _FullShotNoise}, Λ::NamedTuple)
-    moment = intensity_second_moment(family.background, Λ)
+    moment = family.solver(Λ).intensity_second_moment
     return _full_covariance(family, moment)
 end
 
@@ -262,7 +266,7 @@ function _shot_component(
     family::_CrossCorrelationFamily{<:Any, _FullShotNoise},
     Λ::NamedTuple,
 )
-    moment = intensity_second_moment(family.background, Λ)
+    moment = family.solver(Λ).intensity_second_moment
     return Symmetric(_full_shot_covariance(family, moment))
 end
 
@@ -279,29 +283,25 @@ function _shot_component(
     family::_CrossCorrelationFamily{<:Any, _ProjectedShotNoise},
     Λ::NamedTuple,
 )
-    bg = family.background.background
-    cosmo, _, ratio, kernel = _kernel_state(bg, Λ)
-    distances = _redshift_distances(cosmo, bg.redshift)
-    weights = _second_moment_weights(bg, distances.luminosity_distance, kernel, ratio)
-    reduced = _reduced_shot_covariance(family.shot, weights)
+    reduced = _projected_prediction(family, Λ).reduced
     return _dense_projected_shot(family.shot.basis, family.shot.detector_std, reduced)
 end
 
 # Gaussian law of the counted vector at `Λ`; `family(Λ)` forwards here. Projected shot noise
 # keeps the reduced representation instead of a dense `N × N` covariance.
 function _gaussian(family::_CrossCorrelationFamily{<:Any, _NoShotNoise}, Λ::NamedTuple)
-    μ = _mean_cross_power(family, spectral_density(family.background, Λ))
+    μ = _mean_cross_power(family, family.solver(Λ))
     return MvNormal(μ, copy(family.variance))
 end
 
 function _gaussian(family::_CrossCorrelationFamily{<:Any, _FullShotNoise}, Λ::NamedTuple)
-    m = first(_catalog_moments(family.background, Λ, Val(true)))
+    m = family.solver(Λ)
     μ = _mean_cross_power(family, m.spectral_density)
     return MvNormal(μ, _full_covariance(family, m.intensity_second_moment))
 end
 
 function _gaussian(family::_CrossCorrelationFamily{<:Any, <:_FixedShotNoise}, Λ::NamedTuple)
-    μ = _mean_cross_power(family, spectral_density(family.background, Λ))
+    μ = _mean_cross_power(family, family.solver(Λ))
     Σ = family.shot.covariance
     T = promote_type(eltype(μ), eltype(Σ))
     owned = PDMat(copy(Σ.mat), copy(Σ.chol))
@@ -312,14 +312,9 @@ function _gaussian(
     family::_CrossCorrelationFamily{<:Any, _ProjectedShotNoise},
     Λ::NamedTuple,
 )
-    bg = family.background.background
     shot = family.shot
-    cosmo, _, ratio, kernel = _kernel_state(bg, Λ)
-    distances = _redshift_distances(cosmo, bg.redshift)
-    weights = _second_moment_weights(bg, distances.luminosity_distance, kernel, ratio)
-    reduced = _reduced_shot_covariance(shot, weights)
-    spectrum = _contract_intensity(shot.mean_nodes, kernel)
-    μ = _mean_cross_power(family, spectrum)
+    (; spectral_density, reduced) = _projected_prediction(family, Λ)
+    μ = _mean_cross_power(family, spectral_density)
     factor = cholesky(reduced + I)
     return _ProjectedNormal(
         μ,
