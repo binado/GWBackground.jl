@@ -144,7 +144,7 @@ end
     window = (; minimum_redshift = 0.5, maximum_redshift = 1.5)
     algorithm = MonteCarlo(_prediction_catalog(); window..., num_redshift_nodes = 32)
     moments = solve(
-        BackgroundMomentsProblem(MadauDickinson(), _PREDICTION_FREQS),
+        CBCBackgroundMomentsProblem(MadauDickinson(), _PREDICTION_FREQS),
         algorithm;
         Λ,
     )
@@ -186,7 +186,10 @@ end
     rate = _RateLaw((z, Λ) -> Λ.R₀)
     # The lowest cutoff masses fall inside the mass range at 1500 Hz and above.
     frequencies = [40.0, 800.0, 1500.0]
-    solver = init(SpectralDensityProblem(rate, frequencies; intrinsic = law), algorithm)
+    solver = init(
+        CBCBackgroundSpectrumProblem(rate, frequencies; intrinsic = law),
+        algorithm,
+    )
     for (low, high) in ((1.0, 2.5), (1.2, 2.0))
         fixed = _inspiral_background(
             (z, Λ) -> Λ.R₀;
@@ -264,8 +267,8 @@ end
     for (Algorithm, intrinsic, reweights) in cases
         algorithm = Algorithm(catalog; _PREDICTION_WINDOW...)
         for (Problem, distances) in (
-                (SpectralDensityProblem, 0),
-                (BackgroundMomentsProblem, 1),
+                (CBCBackgroundSpectrumProblem, 0),
+                (CBCBackgroundMomentsProblem, 1),
             )
             problem = Problem(
                 _CountedRate(rates),
@@ -335,17 +338,21 @@ end
     mc = MonteCarlo(catalog; _PREDICTION_WINDOW...)
     is = ImportanceSampling(catalog; _PREDICTION_WINDOW...)
     rate = _RateLaw((z, Λ) -> Λ.R₀)
-    problem(; kwargs...) = SpectralDensityProblem(rate, _PREDICTION_FREQS; kwargs...)
+    problem(; kwargs...) = CBCBackgroundSpectrumProblem(rate, _PREDICTION_FREQS; kwargs...)
     @test_throws ArgumentError init(problem(; intrinsic = _prediction_target), mc)
     @test_throws ArgumentError init(problem(), is)
     @test_throws ArgumentError init(problem(), inspiral)
     @test_throws ArgumentError init(
-        BackgroundMomentsProblem(rate, _PREDICTION_FREQS; intrinsic = _prediction_target),
+        CBCBackgroundMomentsProblem(
+            rate,
+            _PREDICTION_FREQS;
+            intrinsic = _prediction_target,
+        ),
         inspiral,
     )
     function_rate = (z, Λ) -> Λ.R₀
     @test_throws ArgumentError init(
-        SpectralDensityProblem(function_rate, _PREDICTION_FREQS),
+        CBCBackgroundSpectrumProblem(function_rate, _PREDICTION_FREQS),
         mc,
     )
 

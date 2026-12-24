@@ -6,7 +6,7 @@ Dimensionless gravitational-wave energy density per logarithmic frequency,
 ``\\Omega_{\\mathrm{GW}}(f) = \\frac{4\\pi^2}{3 H_0^2} f^3 S_h(f)``,
 
 where `Sₕ` is the strain spectral density in Hz⁻¹, the solution of a
-[`SpectralDensityProblem`](@ref),
+[`CBCBackgroundSpectrumProblem`](@ref),
 and ``H_0`` is the Hubble constant.
 
 `H₀` is a plain number in **km/s/Mpc** (matching hyperparameter `H₀` and `FlatLCDM`.`H₀`) or a

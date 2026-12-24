@@ -277,7 +277,7 @@ end
 
 Average a [`ReferenceIntensityCatalog`](@ref) with equal weights: the intrinsic population is
 the catalog proposal at every `Λ`, so the average over draws is done once in `init`. It
-solves [`SpectralDensityProblem`](@ref) and [`BackgroundMomentsProblem`](@ref).
+solves [`CBCBackgroundSpectrumProblem`](@ref) and [`CBCBackgroundMomentsProblem`](@ref).
 
 The redshift integral is Gauss–Legendre in the scale factor. The catalog is face-on, so the
 spectrum applies the `2/5` inclination average itself. Observed frequencies must lie inside
@@ -377,11 +377,14 @@ end
 const _CatalogAlgorithm = Union{MonteCarlo, ImportanceSampling}
 
 CommonSolve.init(
-    problem::SpectralDensityProblem,
+    problem::CBCBackgroundSpectrumProblem,
     algorithm::_CatalogAlgorithm,
 ) = _CatalogSpectrumSolver(_prepare_catalog(problem, algorithm))
 
-function CommonSolve.init(problem::BackgroundMomentsProblem, algorithm::_CatalogAlgorithm)
+function CommonSolve.init(
+    problem::CBCBackgroundMomentsProblem,
+    algorithm::_CatalogAlgorithm,
+)
     prepared = _prepare_catalog(problem, algorithm)
     return _CatalogMomentsSolver(prepared, _prepare_gram(algorithm))
 end

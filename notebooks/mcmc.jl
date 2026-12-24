@@ -26,7 +26,7 @@ end
 md"""
 ## Catalog model
 
-The spectrum solves a `SpectralDensityProblem` with the `MonteCarlo` algorithm, which averages a face-on `ReferenceIntensityCatalog`. It is scored by
+The spectrum solves a `CBCBackgroundSpectrumProblem` with the `MonteCarlo` algorithm, which averages a face-on `ReferenceIntensityCatalog`. It is scored by
 `gwbackground_turing_model` via a Gaussian family from `distribution(estimator, merger_rate, algorithm; shot_noise = ShotNoise.None())`. The `CrossCorrelationEstimator` holds the network, frequency grid and exposure. The catalog is face-on, so the prediction applies the `2/5` inclination average itself and there is no average mode to choose.
 
 Hyperparameter *names* are declared by the prior `@model` in the sampling cell, whose `~` sites fix the variable creation order. Fixing a hyperparameter is Turing conditioning (`model | fixed`), so the chain carries exactly the sampled variables.
@@ -192,7 +192,11 @@ function plot_fiducial_omega_gw(
     eff_psd,
     observation_time,
 )
-    Sh0 = solve(SpectralDensityProblem(merger_rate, frequencies), algorithm; Λ = fiducials)
+    Sh0 = solve(
+        CBCBackgroundSpectrumProblem(merger_rate, frequencies),
+        algorithm;
+        Λ = fiducials,
+    )
     f = frequencies
     df = frequency_bin_width(f)
     ρ = snr(Sh0, eff_psd, observation_time, df)
@@ -338,12 +342,12 @@ begin
     using FrequencyDomainWaveforms: IMRPhenomXAS
     using Hubble: FlatLCDM
     using GWBackground:
+        CBCBackgroundSpectrumProblem,
         CrossCorrelationEstimator,
         MonteCarlo,
         Network,
         ReferenceIntensityCatalog,
         ShotNoise,
-        SpectralDensityProblem,
         distribution,
         effective_psd,
         expected_cross_correlation,

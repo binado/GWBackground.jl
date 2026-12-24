@@ -136,7 +136,7 @@ end
         alpha = ISCO_ALPHA)
 
 Closed-form Newtonian inspiral spectrum for a uniform ordered component-mass population, cut
-off at `alpha / (M_det t_⊙)`. It solves [`SpectralDensityProblem`](@ref) only. The redshift
+off at `alpha / (M_det t_⊙)`. It solves [`CBCBackgroundSpectrumProblem`](@ref) only. The redshift
 integral is Gauss–Legendre in redshift.
 
 The `intrinsic` function of the problem must return a population whose masses follow an
@@ -170,7 +170,10 @@ struct _InspiralSolver{R <: AbstractSourceFrameDensity, K, I}
     frequency_factor::Vector{Float64}
 end
 
-function CommonSolve.init(problem::SpectralDensityProblem, algorithm::InspiralApproximation)
+function CommonSolve.init(
+    problem::CBCBackgroundSpectrumProblem,
+    algorithm::InspiralApproximation,
+)
     merger_rate = _check_merger_rate(problem.merger_rate)
     intrinsic = _check_intrinsic_factory(problem.intrinsic, algorithm)
     frequencies = Float64.(collect(problem.frequencies))

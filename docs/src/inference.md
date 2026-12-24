@@ -23,7 +23,7 @@ At fixed hyperparameters $\Lambda$, the mean across realizations is
 \mathbb{E}[X_{ab}(f)\mid\Lambda] = \Gamma_{ab}(f)\,S_h(f \mid \Lambda),
 ```
 
-where $S_h(f \mid \Lambda)$ is the one-sided strain spectral density that solves a [`SpectralDensityProblem`](@ref). The normalized sky measure $d\Omega/(4\pi)$ gives `NORMALIZED_ORF_SCALE` = $5/2$, equivalent to a prefactor of $5/(8\pi)$ with $d\Omega$.
+where $S_h(f \mid \Lambda)$ is the one-sided strain spectral density that solves a [`CBCBackgroundSpectrumProblem`](@ref). The normalized sky measure $d\Omega/(4\pi)$ gives `NORMALIZED_ORF_SCALE` = $5/2$, equivalent to a prefactor of $5/(8\pi)$ with $d\Omega$.
 
 At an overlap zero, $X_{ab}(f)$ is still defined and can fluctuate around its zero mean. Dividing by $\Gamma_{ab}(f)$ would be undefined there. The likelihood works directly with $X$ and its covariance, so these bins remain eligible for analysis.
 
@@ -140,7 +140,7 @@ A problem states what to predict and an algorithm states how. Both use the [Comm
 using GWDistributions: MadauDickinson, OrderedUniformSourceMassPair, Population
 
 merger_rate = MadauDickinson()                       # reads R₀, γ, κ and z_peak from Λ
-problem = SpectralDensityProblem(merger_rate, frequencies)
+problem = CBCBackgroundSpectrumProblem(merger_rate, frequencies)
 algorithm = MonteCarlo(catalog;
     minimum_redshift = 0.1, maximum_redshift = 2.0, num_redshift_nodes = 16)
 
@@ -149,7 +149,7 @@ solver = init(problem, algorithm)                    # prepare once
 S_h = solver(Λ)                                      # reuse for many Λ
 ```
 
-[`BackgroundMomentsProblem`](@ref) takes the same arguments and also returns the intensity second moment and the total merger rate, as [`BackgroundMoments`](@ref). Solvers are read-only, so threads and chains can share one.
+[`CBCBackgroundMomentsProblem`](@ref) takes the same arguments and also returns the intensity second moment and the total merger rate, as [`BackgroundMoments`](@ref). Solvers are read-only, so threads and chains can share one.
 
 | Algorithm | Intrinsic population at `Λ` | Spectrum | Moments |
 |:--|:--|:--|:--|
@@ -161,7 +161,7 @@ To infer intrinsic parameters, pass a function from `Λ` to the target populatio
 
 ```julia
 target(Λ) = Population(OrderedUniformSourceMassPair(; low = Λ.low, high = Λ.high))
-problem = BackgroundMomentsProblem(merger_rate, frequencies; intrinsic = target)
+problem = CBCBackgroundMomentsProblem(merger_rate, frequencies; intrinsic = target)
 moments = solve(problem, ImportanceSampling(catalog; window...); Λ)
 ```
 
@@ -174,20 +174,23 @@ struct ConstantRate <: GWDistributions.AbstractSourceFrameDensity end
 GWDistributions.source_frame_density(::ConstantRate, z::Real, Λ) = Λ.R₀
 ```
 
-A model with its own spectrum defines an algorithm type and one `init` method. It then works with `solve` and, with `ShotNoise.None()`, with [`distribution`](@ref). Adding a method for `BackgroundMomentsProblem` that returns [`BackgroundMoments`](@ref) also enables `ShotNoise.Full()` and `ShotNoise.Fixed`:
+A model with its own spectrum defines an algorithm type and one `init` method. It then works with `solve` and, with `ShotNoise.None()`, with [`distribution`](@ref). Adding a method for `CBCBackgroundMomentsProblem` that returns [`BackgroundMoments`](@ref) also enables `ShotNoise.Full()` and `ShotNoise.Fixed`:
 
 ```julia
 using CommonSolve: CommonSolve
+using GWDistributions: source_frame_density
 
-struct PowerLaw
-    pivot::Float64
+# A fixed inspiral shape whose amplitude scales with the local merger rate.
+struct RateScaledPowerLaw
+    amplitude::Float64  # Hz⁻¹ at `pivot`, per Gpc⁻³ yr⁻¹
+    pivot::Float64      # Hz
 end
-function CommonSolve.init(problem::SpectralDensityProblem, algorithm::PowerLaw)
-    x = problem.frequencies ./ algorithm.pivot
-    return Λ -> Λ.A .* x .^ Λ.α
+function CommonSolve.init(problem::CBCBackgroundSpectrumProblem, algorithm::RateScaledPowerLaw)
+    shape = algorithm.amplitude .* (problem.frequencies ./ algorithm.pivot) .^ (-7 / 3)
+    return Λ -> source_frame_density(problem.merger_rate, 0.0, Λ) .* shape
 end
 
-solve(SpectralDensityProblem(nothing, frequencies), PowerLaw(25.0); Λ = (; A = 1e-47, α = -7 / 3))
+solve(CBCBackgroundSpectrumProblem(merger_rate, frequencies), RateScaledPowerLaw(1e-49, 25.0); Λ)
 ```
 
 The reusable-callable pattern also applies to a Gaussian family from [`distribution`](@ref):
@@ -206,7 +209,7 @@ The reusable-callable pattern also applies to a Gaussian family from [`distribut
 
 ## Shot-noise variants and likelihoods
 
-The default `ShotNoise.None()` uses detector noise alone. `ShotNoise.Full()` is the reference for proposal-dependent shot covariance. `ShotNoise.Fixed(Λ₀)` and `ShotNoise.Projected(Λ₀; rank = 40)` approximate it. All three require an algorithm that solves a [`BackgroundMomentsProblem`](@ref). The projected variant requires [`MonteCarlo`](@ref).
+The default `ShotNoise.None()` uses detector noise alone. `ShotNoise.Full()` is the reference for proposal-dependent shot covariance. `ShotNoise.Fixed(Λ₀)` and `ShotNoise.Projected(Λ₀; rank = 40)` approximate it. All three require an algorithm that solves a [`CBCBackgroundMomentsProblem`](@ref). The projected variant requires [`MonteCarlo`](@ref).
 
 Bind a measurement or a `(P, F)` cross-correlation matrix `X` to `family` with [`likelihood`](@ref)`(family, measurement)` or `likelihood(family, X)`, and score proposals with `loglikelihood(ℒ, Λ)`. See [Noise models and shot-noise variants](noise-models.md) for the mathematical details and automatic QR compression.
 
@@ -276,7 +279,7 @@ estimator = CrossCorrelationEstimator(
 
 # Simulate one detector-noise realization and round-trip it through JLD2.
 spectra = map(models) do (; algorithm, intrinsic)
-    solve(SpectralDensityProblem(ConstantRate(), grid; intrinsic), algorithm; Λ = Λ₀)
+    solve(CBCBackgroundSpectrumProblem(ConstantRate(), grid; intrinsic), algorithm; Λ = Λ₀)
 end
 injection = FixedSpectrumInjection(spectra.cbc)
 mock = rand(Xoshiro(42), simulation(estimator, injection; detector_noise = true))
@@ -313,14 +316,14 @@ The table below maps removed transitional APIs to the current API. External call
 | Removed API | Current API | Notes |
 |:--|:--|:--|
 | `ReferenceCatalog` | [`ReferenceIntensityCatalog`](@ref) | Stores face-on intensities on a reference frequency grid. |
-| `AbstractBackgroundModel`, `AbstractBackground` | An algorithm type with a `CommonSolve.init(problem::SpectralDensityProblem, algorithm)` method | The method returns a callable `Λ -> spectrum`. |
+| `AbstractBackgroundModel`, `AbstractBackground` | An algorithm type with a `CommonSolve.init(problem::CBCBackgroundSpectrumProblem, algorithm)` method | The method returns a callable `Λ -> spectrum`. |
 | `CatalogModel(ref; ...)`, `CompactBinaryBackground(ref; merger_rate, cosmology, weighting = UniformWeights(), window...)` | [`MonteCarlo`](@ref)`(ref; window...)` | The rate law and cosmology go in the problem, or in [`distribution`](@ref). |
 | `CompactBinaryBackground(ref; weighting = Reweighting(log_prob), ...)` | [`ImportanceSampling`](@ref)`(ref; window...)` with `intrinsic = Λ -> Population(; ...)` | The densities come from the target population and `ref.proposal`. |
 | `InspiralBackground(rate; minimum_component_mass, maximum_component_mass, redshift_quadrature_order, ...)` | [`InspiralApproximation`](@ref)`(; ..., num_redshift_nodes)` with `intrinsic = Λ -> Population(OrderedUniformSourceMassPair(; low, high))` | The mass bounds may depend on `Λ`. |
 | `ReferenceIntensityCatalog(...; proposal_log_prob)` | [`ReferenceIntensityCatalog`](@ref)`(...; proposal)` | Pass the `Population` the draws came from. Regenerate stored catalogs from their draws. |
 | `merger_rate(z, Λ)` functions | A `GWDistributions.AbstractSourceFrameDensity` | |
-| `spectral_density(bg, frequencies, Λ)` | `solve(`[`SpectralDensityProblem`](@ref)`(rate, frequencies), algorithm; Λ)` | `init(problem, algorithm)` replaces the two-argument form. |
-| `background_moments(bg, frequencies, Λ)`, `intensity_second_moment(bg, frequencies, Λ)`, `total_merger_rate(bg, Λ)` | `solve(`[`BackgroundMomentsProblem`](@ref)`(rate, frequencies), algorithm; Λ)` | Fields `spectral_density`, `intensity_second_moment` and `total_merger_rate`. `total_merger_rate` of a distribution comes from GWDistributions. |
+| `spectral_density(bg, frequencies, Λ)` | `solve(`[`CBCBackgroundSpectrumProblem`](@ref)`(rate, frequencies), algorithm; Λ)` | `init(problem, algorithm)` replaces the two-argument form. |
+| `background_moments(bg, frequencies, Λ)`, `intensity_second_moment(bg, frequencies, Λ)`, `total_merger_rate(bg, Λ)` | `solve(`[`CBCBackgroundMomentsProblem`](@ref)`(rate, frequencies), algorithm; Λ)` | Fields `spectral_density`, `intensity_second_moment` and `total_merger_rate`. `total_merger_rate` of a distribution comes from GWDistributions. |
 | `importance_relative_ess(bg, Λ)` | The Turing site `importance_relative_ess`, or [`relative_ess`](@ref)`(log_weights)` | |
 | `BackgroundDraw` | [`CrossCorrelationMeasurement`](@ref) | Store it with `JLD2.save_object`; the Julia `X` field replaces `pair_spectral_density`. |
 | `simulate_background(...)` | [`simulate`](@ref)`(rng, estimator, pop, generator; detector_noise)` | Each call is a full-grid measurement; for a fixed strain spectrum use `rand(rng, `[`simulation`](@ref)`(estimator, `[`FixedSpectrumInjection`](@ref)`(Sₕ)))`. |

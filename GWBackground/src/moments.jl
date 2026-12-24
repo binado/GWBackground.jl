@@ -4,7 +4,7 @@
     BackgroundMoments(spectral_density, intensity_second_moment, total_merger_rate)
 
 Mean strain spectrum in Hz⁻¹, raw intensity second moment per unit time and observer-frame
-merger rate in Hz. This is the solution of a [`BackgroundMomentsProblem`](@ref).
+merger rate in Hz. This is the solution of a [`CBCBackgroundMomentsProblem`](@ref).
 """
 struct BackgroundMoments{S <: AbstractVector, M <: AbstractMatrix, R <: Real}
     spectral_density::S
@@ -23,7 +23,7 @@ _cosmology_map(f) = f
 _cosmology(cosmology_map, Λ::NamedTuple) = ustrip(cosmology_map(Λ)::AbstractCosmology)
 
 """
-    SpectralDensityProblem(merger_rate, frequencies; intrinsic = nothing, cosmology = FlatLCDM)
+    CBCBackgroundSpectrumProblem(merger_rate, frequencies; intrinsic = nothing, cosmology = FlatLCDM)
 
 Mean one-sided strain spectral density in Hz⁻¹ of a population of mergers on `frequencies`
 (Hz). Solve it once with `solve(problem, algorithm; Λ)`, or prepare the work that does not
@@ -43,15 +43,15 @@ read-only, so threads and chains can share it.
 `Λ` may hold `xi_0` and `xi_n` together for modified propagation.
 
 To add a model, define an algorithm type and a method
-`CommonSolve.init(problem::SpectralDensityProblem, algorithm::MyAlgorithm)` that returns a
+`CommonSolve.init(problem::CBCBackgroundSpectrumProblem, algorithm::MyAlgorithm)` that returns a
 callable `Λ -> spectrum`. The problem fields are then free to hold whatever that model needs.
 """
-struct SpectralDensityProblem{R, F <: AbstractVector, I, C}
+struct CBCBackgroundSpectrumProblem{R, F <: AbstractVector, I, C}
     merger_rate::R
     frequencies::F
     intrinsic::I
     cosmology::C
-    function SpectralDensityProblem(
+    function CBCBackgroundSpectrumProblem(
         merger_rate::R,
         frequencies::F;
         intrinsic::I = nothing,
@@ -68,18 +68,18 @@ struct SpectralDensityProblem{R, F <: AbstractVector, I, C}
 end
 
 """
-    BackgroundMomentsProblem(merger_rate, frequencies; intrinsic = nothing, cosmology = FlatLCDM)
+    CBCBackgroundMomentsProblem(merger_rate, frequencies; intrinsic = nothing, cosmology = FlatLCDM)
 
-The spectrum of a [`SpectralDensityProblem`](@ref) together with the raw intensity second
+The spectrum of a [`CBCBackgroundSpectrumProblem`](@ref) together with the raw intensity second
 moment and the total merger rate, as [`BackgroundMoments`](@ref). The arguments are the
 same. Algorithms without an `init` method for this problem throw an `ArgumentError`.
 """
-struct BackgroundMomentsProblem{R, F <: AbstractVector, I, C}
+struct CBCBackgroundMomentsProblem{R, F <: AbstractVector, I, C}
     merger_rate::R
     frequencies::F
     intrinsic::I
     cosmology::C
-    function BackgroundMomentsProblem(
+    function CBCBackgroundMomentsProblem(
         merger_rate::R,
         frequencies::F;
         intrinsic::I = nothing,
@@ -95,14 +95,14 @@ struct BackgroundMomentsProblem{R, F <: AbstractVector, I, C}
     end
 end
 
-const PredictionProblem = Union{SpectralDensityProblem, BackgroundMomentsProblem}
+const PredictionProblem = Union{CBCBackgroundSpectrumProblem, CBCBackgroundMomentsProblem}
 
 CommonSolve.solve(problem::PredictionProblem, algorithm; Λ::NamedTuple) = CommonSolve.init(
     problem,
     algorithm,
 )(Λ)
 
-CommonSolve.init(::BackgroundMomentsProblem, algorithm) = throw(ArgumentError(
+CommonSolve.init(::CBCBackgroundMomentsProblem, algorithm) = throw(ArgumentError(
     "$(nameof(typeof(algorithm))) predicts only the mean spectrum, not the intensity " *
         "second moment that shot noise needs",
 ))

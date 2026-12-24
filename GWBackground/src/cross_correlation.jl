@@ -11,7 +11,7 @@
 
 Prepare the Gaussian family of the counted cross-correlation vector for the background that
 `algorithm` predicts, observed with `estimator`. `merger_rate`, `intrinsic` and `cosmology`
-are those of a [`SpectralDensityProblem`](@ref), and `algorithm` is one of
+are those of a [`CBCBackgroundSpectrumProblem`](@ref), and `algorithm` is one of
 [`MonteCarlo`](@ref), [`ImportanceSampling`](@ref), [`InspiralApproximation`](@ref) or your
 own. The prediction is prepared once on the estimator's frequencies. The network, frequency
 grid and exposure come from the estimator; shot-noise covariances use its total observing
@@ -32,7 +32,7 @@ innermost). Convert a `(P, F)` data matrix to a counted vector with
 
 `shot_noise` selects `ShotNoise.None()`, `ShotNoise.Full()`, `ShotNoise.Fixed(Λ₀)`, or
 `ShotNoise.Projected(Λ₀; rank = 40)`. All non-`None` options require an algorithm that
-solves a [`BackgroundMomentsProblem`](@ref); `ShotNoise.Projected` additionally requires
+solves a [`CBCBackgroundMomentsProblem`](@ref); `ShotNoise.Projected` additionally requires
 [`MonteCarlo`](@ref) and `1 <= rank <= N`. For `ShotNoise.Projected`, `logpdf` and
 `rand` on `family(Λ)` work in the reduced representation without rebuilding the dense
 `N × N` covariance.
@@ -48,13 +48,13 @@ function distribution(
 )
     observation = _prepare_observation(e; mask)
     (; frequencies, overlap, counted, index, variance) = observation
-    spectrum_problem = SpectralDensityProblem(
+    spectrum_problem = CBCBackgroundSpectrumProblem(
         merger_rate,
         frequencies;
         intrinsic,
         cosmology,
     )
-    moments_problem = BackgroundMomentsProblem(
+    moments_problem = CBCBackgroundMomentsProblem(
         merger_rate,
         frequencies;
         intrinsic,

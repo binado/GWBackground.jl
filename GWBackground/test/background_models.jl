@@ -4,12 +4,12 @@
 using CommonSolve: CommonSolve
 using Distributions: ContinuousUnivariateDistribution, Distributions, logpdf
 using GWBackground:
-    BackgroundMomentsProblem,
+    CBCBackgroundMomentsProblem,
+    CBCBackgroundSpectrumProblem,
     GWBackground,
     ImportanceSampling,
     InspiralApproximation,
     MonteCarlo,
-    SpectralDensityProblem,
     init,
     relative_ess,
     solve
@@ -87,7 +87,7 @@ _custom_background(algorithm) = (;
 # Power law with hyperparameters `A` and `α`: the smallest custom algorithm.
 struct _PowerLawToy end
 CommonSolve.init(
-    problem::SpectralDensityProblem,
+    problem::CBCBackgroundSpectrumProblem,
     ::_PowerLawToy,
 ) = let f = problem.frequencies
     Λ -> Λ.A .* (f ./ 30.0).^Λ.α
@@ -95,13 +95,13 @@ end
 
 const _POWER_LAW = _custom_background(_PowerLawToy())
 
-_spectrum_problem(bg, f) = SpectralDensityProblem(
+_spectrum_problem(bg, f) = CBCBackgroundSpectrumProblem(
     bg.merger_rate,
     f;
     bg.intrinsic,
     bg.cosmology,
 )
-_moments_problem(bg, f) = BackgroundMomentsProblem(
+_moments_problem(bg, f) = CBCBackgroundMomentsProblem(
     bg.merger_rate,
     f;
     bg.intrinsic,

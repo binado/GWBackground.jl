@@ -6,8 +6,8 @@ redshift grids, detector networks, spectral-density models, Gaussian likelihoods
 optional Turing inference.
 
 Production catalogs are [`ReferenceIntensityCatalog`](@ref)s built from `FrequencyDomainWaveforms`
-and evaluated by solving a [`SpectralDensityProblem`](@ref) or
-[`BackgroundMomentsProblem`](@ref) with [`MonteCarlo`](@ref) or
+and evaluated by solving a [`CBCBackgroundSpectrumProblem`](@ref) or
+[`CBCBackgroundMomentsProblem`](@ref) with [`MonteCarlo`](@ref) or
 [`ImportanceSampling`](@ref). A [`CrossCorrelationEstimator`](@ref)
 defines the observing setup shared by [`project_background`](@ref) (segmented compact-binary
 events), [`simulation`](@ref) (fixed spectra) and [`distribution`](@ref).
@@ -90,8 +90,8 @@ Load `Turing` to activate this extension.
 # Catalogs, prediction problems and observations
 export ReferenceIntensityCatalog,
     CrossCorrelationEstimator,
-    SpectralDensityProblem,
-    BackgroundMomentsProblem,
+    CBCBackgroundSpectrumProblem,
+    CBCBackgroundMomentsProblem,
     BackgroundMoments,
     MonteCarlo,
     ImportanceSampling,

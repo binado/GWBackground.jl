@@ -51,12 +51,12 @@ begin
     using GWBackground
     using Hubble: FlatLCDM
     using GWBackground:
+        CBCBackgroundSpectrumProblem,
         CrossCorrelationEstimator,
         MonteCarlo,
         Network,
         ReferenceIntensityCatalog,
         ShotNoise,
-        SpectralDensityProblem,
         distribution,
         effective_psd,
         expected_cross_correlation,
@@ -315,7 +315,11 @@ function plot_fiducial_omega_gw(
     eff_psd,
     observation_time,
 )
-    Sh0 = solve(SpectralDensityProblem(merger_rate, frequencies), algorithm; Λ = fiducials)
+    Sh0 = solve(
+        CBCBackgroundSpectrumProblem(merger_rate, frequencies),
+        algorithm;
+        Λ = fiducials,
+    )
     f = frequencies
     df = frequency_bin_width(f)
     ρ = snr(Sh0, eff_psd, observation_time, df)

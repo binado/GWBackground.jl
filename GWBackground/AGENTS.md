@@ -2,7 +2,7 @@
 
 Kernels, Gaussian likelihoods, and Turing extension: cosmology-agnostic physics, detectors, catalogs. Entry point: `src/GWBackground.jl`.
 
-- Prediction goes through CommonSolve: `SpectralDensityProblem(rate, f; intrinsic, cosmology)` or `BackgroundMomentsProblem` (`src/moments.jl`), solved by an algorithm with `solve(problem, algorithm; Λ)`, or `init(problem, algorithm)(Λ)` to reuse the preparation. The rate is a `GWDistributions.AbstractSourceFrameDensity` and `intrinsic` maps `Λ` to the target `Population`.
+- Prediction goes through CommonSolve: `CBCBackgroundSpectrumProblem(rate, f; intrinsic, cosmology)` or `CBCBackgroundMomentsProblem` (`src/moments.jl`), solved by an algorithm with `solve(problem, algorithm; Λ)`, or `init(problem, algorithm)(Λ)` to reuse the preparation. The rate is a `GWDistributions.AbstractSourceFrameDensity` and `intrinsic` maps `Λ` to the target `Population`.
 - `MonteCarlo` and `ImportanceSampling` (`src/catalog/reference.jl`) average a face-on `ReferenceIntensityCatalog`, which stores its original draws and their `proposal`. `InspiralApproximation` (`src/inspiral.jl`) is closed-form and has no moments. Production uses `MonteCarlo`.
 - A new model is an algorithm type with a `CommonSolve.init` method returning a callable of `Λ`. Solvers cache only what does not depend on `Λ` and are never mutated, so chains share them.
 - Evaluate the rate once per proposal with the vector method of `source_frame_density`, and take distances and `total_merger_rate` from one `CosmologySolution`.

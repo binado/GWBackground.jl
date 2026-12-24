@@ -103,7 +103,7 @@ end
 
 # Returns the spectrum held in `Λ`, whatever its length.
 struct _SpectrumToy end
-CommonSolve.init(::SpectralDensityProblem, ::_SpectrumToy) = Λ -> Λ.spectrum
+CommonSolve.init(::CBCBackgroundSpectrumProblem, ::_SpectrumToy) = Λ -> Λ.spectrum
 
 const _DETECTORS = Network([:H1, :L1, :V1])
 const _Λ = (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 30.0)

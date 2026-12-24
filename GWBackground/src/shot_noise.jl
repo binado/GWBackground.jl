@@ -178,7 +178,7 @@ shot component of [`covariance_components`](@ref):
 
 Every matrix is zero when the merger rate is zero. The diagnostic is computed on demand
 and does not add work to regular families or likelihood evaluations. `algorithm` must
-solve a [`BackgroundMomentsProblem`](@ref).
+solve a [`CBCBackgroundMomentsProblem`](@ref).
 """
 function shot_noise_components(
     e::CrossCorrelationEstimator,
@@ -190,7 +190,7 @@ function shot_noise_components(
     mask = nothing,
 )
     (; index, duration, frequencies, overlap) = _prepare_observation(e; mask)
-    problem = BackgroundMomentsProblem(merger_rate, frequencies; intrinsic, cosmology)
+    problem = CBCBackgroundMomentsProblem(merger_rate, frequencies; intrinsic, cosmology)
     moments = solve(problem, algorithm; Λ)
     rate = moments.total_merger_rate
     moment = moments.intensity_second_moment
