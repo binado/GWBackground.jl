@@ -17,7 +17,7 @@ using GWDistributions:
     OrderedUniformSourceMassPair,
     Population,
     UniformAlignedSpin,
-    year_to_second
+    JULIAN_YEAR_SEC
 using Hubble: FlatLCDM
 using LaTeXStrings
 using QuasiMonteCarlo
@@ -42,7 +42,7 @@ sampler = QuasiMonteCarlo.SobolSample(;
     R = QuasiMonteCarlo.OwenScramble(; base = 2, rng = MersenneTwister(42)),
 )
 draws = QuasiMonteCarlo.sample(512, population, sampler)
-generator = IMRPhenomXAS(; minimum_frequency = 5.0, reference_frequency = 20.0)
+generator = IMRPhenomXAS(; fmin = 5.0, fref = 20.0)
 catalog = ReferenceIntensityCatalog(
     5.0:2.0:3000.0,
     generator,
@@ -67,7 +67,7 @@ S_h_insp = solve(
 Ω_insp = Ωgw(S_h_insp, freqs, fiducials.H₀)
 
 network = Network([:S1, :R1, :C1])
-ρ = snr(S_h_mc, effective_psd(network, freqs), year_to_second(1.0), frequency_bin_width(freqs))
+ρ = snr(S_h_mc, effective_psd(network, freqs), JULIAN_YEAR_SEC, frequency_bin_width(freqs))
 (; network = network.names, one_year_snr = round(ρ; digits = 1))
 ```
 

@@ -35,16 +35,16 @@ ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
 Turing = "fce5fe82-541a-59a6-adf8-730c64b5f9a0"
 
 [sources]
-# GravitationalWaves.jl#272: joint laws that name their own columns.
-GWDistributions = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWDistributions", rev = "a277ae9ce8f6ca205d9474682c938950bf749579"}
-FrequencyDomainWaveforms = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/FrequencyDomainWaveforms", rev = "a277ae9ce8f6ca205d9474682c938950bf749579"}
+# GravitationalWaves.jl#273: shorter public names and Unicode parameters.
+GWDistributions = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWDistributions", rev = "ced51712bc215da40c04c3f4b9c06e97bfd4ca86"}
+FrequencyDomainWaveforms = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/FrequencyDomainWaveforms", rev = "ced51712bc215da40c04c3f4b9c06e97bfd4ca86"}
 # FrequencyDomainWaveforms' own [sources] are relative paths. Those siblings are not
 # on disk during resolve, so the same commit is declared here.
-AbstractWaveforms = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/AbstractWaveforms", rev = "a277ae9ce8f6ca205d9474682c938950bf749579"}
-GWSourceParameters = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWSourceParameters", rev = "a277ae9ce8f6ca205d9474682c938950bf749579"}
-GWSeries = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWSeries", rev = "a277ae9ce8f6ca205d9474682c938950bf749579"}
-GWDetectors = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWDetectors", rev = "a277ae9ce8f6ca205d9474682c938950bf749579"}
-GWNoise = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWNoise", rev = "a277ae9ce8f6ca205d9474682c938950bf749579"}
+AbstractWaveforms = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/AbstractWaveforms", rev = "ced51712bc215da40c04c3f4b9c06e97bfd4ca86"}
+GWSourceParameters = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWSourceParameters", rev = "ced51712bc215da40c04c3f4b9c06e97bfd4ca86"}
+GWSeries = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWSeries", rev = "ced51712bc215da40c04c3f4b9c06e97bfd4ca86"}
+GWDetectors = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWDetectors", rev = "ced51712bc215da40c04c3f4b9c06e97bfd4ca86"}
+GWNoise = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWNoise", rev = "ced51712bc215da40c04c3f4b9c06e97bfd4ca86"}
 Hubble = {url = "https://github.com/binado/Hubble.jl", rev = "dd23f61bdd4a8d4a0c1c4c864215aacb9f592e68"}
 
 [extensions]
@@ -55,18 +55,18 @@ GWBackgroundTuringExt = "Turing"
 Bessels = "0.2.8"
 SpheriCart = "0.3.2"
 StaticArrays = "1.9.26"
-GWSourceParameters = "0.2"
-GWSeries = "0.3"
-AbstractWaveforms = "0.6"
+GWSourceParameters = "0.3"
+GWSeries = "0.4"
+AbstractWaveforms = "0.7"
 Hubble = "0.7"
 CommonSolve = "0.2"
 Distributions = "0.25.123"
 DynamicQuantities = "1.14"
 FastGaussQuadrature = "1"
 ForwardDiff = "1.3.3"
-FrequencyDomainWaveforms = "0.7"
-GWDetectors = "0.3"
-GWDistributions = "0.5"
+FrequencyDomainWaveforms = "0.8"
+GWDetectors = "0.4"
+GWDistributions = "0.6"
 GWNoise = "0.3"
 PDMats = "0.11"
 StructArrays = "0.7"

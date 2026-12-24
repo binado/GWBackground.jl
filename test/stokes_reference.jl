@@ -1,8 +1,4 @@
-using GWBackground:
-    NORMALIZED_ORF_SCALE,
-    antenna_pattern,
-    detector_pairs,
-    time_delay_from_geocenter
+using GWBackground: NORMALIZED_ORF_SCALE, antenna_pattern, detector_pairs, time_delay
 using FastGaussQuadrature: gausslegendre
 using LinearAlgebra: BLAS, LinearAlgebra
 
@@ -34,7 +30,7 @@ function _sky_antenna(detector, sky)
     for k in 1:n
         ra, dec = sky.right_ascension[k], sky.declination[k]
         plus[k], cross[k] = antenna_pattern(ra, dec, 0.0, 0.0, detector)
-        delay[k] = time_delay_from_geocenter(ra, dec, 0.0, detector)
+        delay[k] = time_delay(ra, dec, 0.0, detector)
     end
     return plus, cross, delay
 end
