@@ -166,9 +166,9 @@ end
         -> (; count, intensity, linear, circular)
 
 Physical split of the `ShotNoise.Full()` shot covariance of `distribution(estimator,
-merger_rate, algorithm; intrinsic, cosmology, mask, shot_noise = ShotNoise.Full())` at `Λ`, as `N × N` matrices over the
-same counted pair-major entries. The four terms sum to the shot component of
-[`covariance_components`](@ref):
+merger_rate, algorithm; intrinsic, cosmology, mask, shot_noise = ShotNoise.Full())` at `Λ`,
+as `N × N` matrices over the same counted pair-major entries. The four terms sum to the
+shot component of [`covariance_components`](@ref):
 
 - `count`: the Poisson fluctuation of the number of mergers, ``\\mu\\mu^T / (\\mathcal{R} T)``
   for the mean ``\\mu`` and the total merger rate ``\\mathcal{R}``,

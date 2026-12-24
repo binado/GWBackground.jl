@@ -39,7 +39,7 @@ const _CompressibleShotNoise = Union{_NoShotNoise, _FixedShotNoise, _ProjectedSh
 
 Store the whitened mean-node matrix ``W`` and data ``b`` in coordinates from a
 Householder QR, so that ``\lVert b - Wa \rVert^2`` costs ``O(K^2)`` per proposal.
-See the "Noise prepareds" page of the user guide for the derivation.
+See the "Noise models" page of the user guide for the derivation.
 """ function _compress_mean(W, b)
     factor = qr(W)
     R = factor.R

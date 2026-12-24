@@ -75,8 +75,8 @@ Construct a Turing `@model` from a bound cross-correlation likelihood `ℒ` (cre
 [`likelihood`](@ref)) and a caller-supplied `prior_model` returning a hyperparameter
 `NamedTuple` `Λ`.
 
-With a catalog algorithm ([`MonteCarlo`](@ref) or [`ImportanceSampling`](@ref)), evaluations record the derived
-sites `total_merger_rate` (Hz) and `importance_relative_ess`.
+With a catalog algorithm ([`MonteCarlo`](@ref) or [`ImportanceSampling`](@ref)), evaluations
+record the derived sites `total_merger_rate` (Hz) and `importance_relative_ess`.
 
 The normalized log likelihood is accumulated directly via `Turing.@addlogprob!` without an
 explicit `data ~ ...` observed site. For predictive workflows, sample the counted pair-major

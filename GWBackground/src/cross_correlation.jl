@@ -13,9 +13,9 @@ Prepare the Gaussian family of the counted cross-correlation vector for the back
 `algorithm` predicts, observed with `estimator`. `merger_rate`, `intrinsic` and `cosmology`
 are those of a [`SpectralDensityProblem`](@ref), and `algorithm` is one of
 [`MonteCarlo`](@ref), [`ImportanceSampling`](@ref), [`InspiralApproximation`](@ref) or your
-own. The prediction is prepared once on the estimator's frequencies. The network, frequency grid and exposure come from the
-estimator; shot-noise covariances use its total observing time `num_segments *
-segment_duration` in seconds.
+own. The prediction is prepared once on the estimator's frequencies. The network, frequency
+grid and exposure come from the estimator; shot-noise covariances use its total observing
+time `num_segments * segment_duration` in seconds.
 
 The returned family is callable: `family(Λ)` is the multivariate Gaussian law of the
 length-`N` pair-major counted vector at hyperparameters `Λ`, so `rand(rng, family(Λ))`
