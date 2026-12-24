@@ -16,10 +16,12 @@ using GWBackground:
 using LinearAlgebra: diag
 using GWDistributions: JULIAN_YEAR_SEC
 using Test
-using Turing
-using Turing: DynamicPPL
+using DynamicPPL: DynamicPPL
 
-@test Base.get_extension(GWBackground, :GWBackgroundTuringExt) !== nothing
+# DynamicPPL is enough to activate the extension.
+@test Base.get_extension(GWBackground, :GWBackgroundDynamicPPLExt) !== nothing
+
+using Turing
 
 @model function _full_prior()
     H₀ ~ Uniform(40.0, 100.0)

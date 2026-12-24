@@ -5,7 +5,7 @@ using GWBackground
 const _GROUP = isempty(ARGS) ? "all" : only(ARGS)
 _GROUP in ("all", "core", "turing") || throw(ArgumentError("unknown test group $_GROUP"))
 
-@test Base.get_extension(GWBackground, :GWBackgroundTuringExt) === nothing
+@test Base.get_extension(GWBackground, :GWBackgroundDynamicPPLExt) === nothing
 include("background_models.jl")
 if _GROUP in ("all", "core")
     include("test_units.jl")

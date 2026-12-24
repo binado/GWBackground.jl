@@ -238,9 +238,9 @@ For predictive workflows or diagnostics, sample a length-`N` counted vector from
 
 ## Turing inference and site behavior
 
-[`gwbackground_turing_model`](@ref)`(ℒ, prior_model)` constructs a Turing `@model` from a bound likelihood `ℒ` and a `prior_model` returning a hyperparameter `NamedTuple` `Λ`:
+[`gwbackground_turing_model`](@ref)`(ℒ, prior_model)` constructs a Turing `@model` from a bound likelihood `ℒ` and a `prior_model` returning a hyperparameter `NamedTuple` `Λ`. It needs `Turing`, or only `DynamicPPL` to build and evaluate models without sampling:
 
-- The normalized log likelihood is accumulated directly via `Turing.@addlogprob!`; there is **no** explicit `data ~ ...` observed site. Use `family(Λ)` for counted-vector draws or [`simulate`](@ref) for full measurements in posterior predictive workflows.
+- The normalized log likelihood is accumulated directly via `DynamicPPL.@addlogprob!`; there is **no** explicit `data ~ ...` observed site. Use `family(Λ)` for counted-vector draws or [`simulate`](@ref) for full measurements in posterior predictive workflows.
 - With [`MonteCarlo`](@ref) and [`ImportanceSampling`](@ref), evaluations record the derived sites `total_merger_rate` (observer-frame Hz) and `importance_relative_ess`.
 - Pin nuisance parameters with standard Turing conditioning (`tm | (; R₀ = 30.0)`).
 
