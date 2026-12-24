@@ -1,3 +1,4 @@
+isdefined((@__MODULE__), :_RateLaw) || include("background_models.jl")
 using Distributions: Poisson, Uniform
 using AbstractWaveforms: AbstractWaveformGenerator, mode_angles, polarizations
 import AbstractWaveforms
@@ -66,7 +67,7 @@ _segment() = typeof(_event())[]
 # Population with an observer rate of about 0.47 Hz, so that 4 s segments hold about two
 # events. Detector-frame masses come from the source-frame pair and the redshift; no tides,
 # so TaylorF2 applies.
-function _cbc_population(; R₀ = 4.0e7, propagation = (; Ξ₀ = 1.2, Ξₙ = 1.91))
+function _cbc_population(; R₀ = 4.0e7)
     params = (;
         H₀ = 67.66,
         Ωₘ = 0.3096,
@@ -74,7 +75,8 @@ function _cbc_population(; R₀ = 4.0e7, propagation = (; Ξ₀ = 1.2, Ξₙ = 1
         κ = 4.4,
         z_peak = 2.14,
         R₀,
-        propagation...,
+        Ξ₀ = 1.2,
+        n = 1.91,
     )
     redshifts = RedshiftDistribution(
         MadauDickinson();
@@ -833,7 +835,14 @@ end
             (; detector_noise = true, outside = :zero),
         )
         direct_rng, staged_rng = Xoshiro(21), Xoshiro(21)
-        direct = simulate(direct_rng, estimator, pop, TaylorF2(); options...)
+        direct = simulate(
+            direct_rng,
+            estimator,
+            pop,
+            TaylorF2();
+            distance_ratio = _modified_propagation,
+            options...,
+        )
         expected, events = staged(staged_rng, uniform; options...)
         @test direct isa CrossCorrelationMeasurement
         @test direct.segment_counts == expected.segment_counts
@@ -849,11 +858,12 @@ end
 
     # A supplied arrival law is used unchanged.
     early = merge(pop, Population(; arrival_time = Uniform(-T / 2, -T / 4)))
-    direct = simulate(Xoshiro(22), estimator, early, TaylorF2())
+    modified = (; distance_ratio = _modified_propagation)
+    direct = simulate(Xoshiro(22), estimator, early, TaylorF2(); modified...)
     expected, events = staged(Xoshiro(22), early)
     @test direct.X == expected.X
     @test all(t -> -T / 2 <= t <= -T / 4, events.arrival_time)
-    @test direct.X != simulate(Xoshiro(22), estimator, pop, TaylorF2()).X
+    @test direct.X != simulate(Xoshiro(22), estimator, pop, TaylorF2(); modified...).X
 
     # Counts follow the derived exposure and the population rate.
     long = CrossCorrelationEstimator(
@@ -891,17 +901,13 @@ end
     )
 end
 
-@testset "simulated distances follow the propagation parameters" begin
+@testset "simulated distances follow the distance ratio" begin
     estimator = CrossCorrelationEstimator(
         Network([:H1, :L1]),
         _FREQUENCIES;
         num_segments = 2,
         segment_duration = 4.0,
     )
-    for propagation in ((; Ξₙ = 2.0), (; Ξ₀ = 1.2))
-        pop = _cbc_population(; propagation)
-        @test_throws ArgumentError simulate(Xoshiro(1), estimator, pop, TaylorF2())
-    end
     redshifts = RedshiftDistribution(
         MadauDickinson();
         params = (;
@@ -911,11 +917,19 @@ end
             κ = 4.4,
             z_peak = 2.14,
             Ξ₀ = 1.2,
-            Ξₙ = 2.0,
+            n = 2.0,
         ),
     )
-    events = with_luminosity_distance(StructArray((; redshift = [1.0])), redshifts)
+    sources = StructArray((; redshift = [1.0]))
     electromagnetic = luminosity_distance(FlatLCDM(67.66, 0.3096), 1.0)
+    # The propagation parameters act only through `distance_ratio`.
+    default = with_luminosity_distance(sources, redshifts)
+    @test only(default.luminosity_distance) ≈ electromagnetic rtol = 1.0e-12
+    events = with_luminosity_distance(
+        sources,
+        redshifts;
+        distance_ratio = _modified_propagation,
+    )
     @test only(events.luminosity_distance) ≈ 1.15 * electromagnetic rtol = 1.0e-12
 
     # A distance that is already there is rejected rather than overwritten.

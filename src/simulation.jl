@@ -546,24 +546,28 @@ function split_events_into_segments(
 end
 
 """
-    with_luminosity_distance(events::StructVector, redshifts::RedshiftDistribution)
+    with_luminosity_distance(events::StructVector, redshifts::RedshiftDistribution;
+                             distance_ratio = Returns(1.0))
 
 A copy of `events` with a `luminosity_distance` field, the gravitational-wave luminosity
 distance in Mpc of each event's `redshift`: `Hubble.luminosity_distance` in the cosmology
-of `redshifts.params`, times [`propagation_distance_ratio`](@ref) for those parameters. The
-other columns are shared with `events`.
+of `redshifts.params`, times `distance_ratio(z, redshifts.params)`, which is one by default
+as in general relativity. The other columns are shared with `events`.
 
-Throws an `ArgumentError` when `events` already has a `luminosity_distance` field, or for
-propagation parameters that [`propagation_distance_ratio`](@ref) rejects.
+Throws an `ArgumentError` when `events` already has a `luminosity_distance` field.
 """
-function with_luminosity_distance(events::StructVector, redshifts::RedshiftDistribution)
+function with_luminosity_distance(
+    events::StructVector,
+    redshifts::RedshiftDistribution;
+    distance_ratio = Returns(1.0),
+)
     :luminosity_distance in propertynames(StructArrays.components(events)) &&
         throw(ArgumentError(
             "events already have a `luminosity_distance` field; it is derived from `redshift`",
         ))
     cosmology = Hubble.ustrip(Hubble.cosmology(redshifts.params))
     distance = Hubble.luminosity_distance.(Ref(cosmology), events.redshift) .*
-        propagation_distance_ratio(events.redshift, redshifts.params)
+        _distance_ratios(distance_ratio, events.redshift, redshifts.params)
     return StructArray((;
         StructArrays.components(events)...,
         luminosity_distance = distance,
@@ -572,7 +576,8 @@ end
 
 """
     simulate(rng, estimator, pop, generator;
-                                 detector_noise=false, outside=:error)
+                                 distance_ratio=Returns(1.0), detector_noise=false,
+                                 outside=:error)
         -> CrossCorrelationMeasurement
 
 Simulate a compact-binary background measurement on `estimator` from the `GWDistributions`
@@ -583,10 +588,10 @@ Simulate a compact-binary background measurement on `estimator` from the `GWDist
    `segment_duration` `T` and the observer-frame rate `total_merger_rate(pop[:redshift])`;
 2. `rand(rng, timed, sum(counts))` with `timed = pop` when `pop` has an `arrival_time` entry
    and otherwise `pop` merged with `arrival_time = Uniform(-T / 2, T / 2)`;
-3. [`with_luminosity_distance`](@ref) with `pop[:redshift]`, so `pop` must not have a
+3. [`with_luminosity_distance`](@ref) with `pop[:redshift]` and `distance_ratio`, so `pop` must not have a
    `luminosity_distance` entry of its own;
 4. [`split_events_into_segments`](@ref) and [`project_background`](@ref) with the same `rng`
-   and keywords.
+   and remaining keywords.
 
 Every random stage draws from `rng` in that order, so the measurement replays from an equal
 RNG state.
@@ -596,6 +601,7 @@ function simulate(
     estimator::CrossCorrelationEstimator,
     pop::Population,
     generator::AbstractWaveformGenerator{FrequencyDomain};
+    distance_ratio = Returns(1.0),
     detector_noise::Bool = false,
     outside::Symbol = :error,
 )::CrossCorrelationMeasurement
@@ -610,7 +616,11 @@ function simulate(
     timed = :arrival_time in keys(pop) ?
         pop :
         merge(pop, Population(; arrival_time = Uniform(-T / 2, T / 2)))
-    events = with_luminosity_distance(rand(rng, timed, sum(counts)), redshifts)
+    events = with_luminosity_distance(
+        rand(rng, timed, sum(counts)),
+        redshifts;
+        distance_ratio,
+    )
     segments = split_events_into_segments(events, counts)
     return project_background(rng, estimator, segments, generator; detector_noise, outside)
 end

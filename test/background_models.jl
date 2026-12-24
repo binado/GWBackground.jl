@@ -45,17 +45,27 @@ _gaussian_target(width) = Λ -> Population(;
     mass_2 = _FLAT,
 )
 
+# Modified-propagation ratio of the GW to the electromagnetic luminosity distance.
+_modified_propagation(z, Λ) = Λ.Ξ₀ + (1 - Λ.Ξ₀) / (1 + z)^Λ.n
+
 function _catalog_background(
     catalog;
     merger_rate,
     intrinsic = nothing,
     cosmology = FlatLCDM,
+    distance_ratio = Returns(1.0),
     window...,
 )
     algorithm = isnothing(intrinsic) ?
         MonteCarlo(catalog; window...) :
         ImportanceSampling(catalog; window...)
-    return (; merger_rate = _RateLaw(merger_rate), algorithm, intrinsic, cosmology)
+    return (;
+        merger_rate = _RateLaw(merger_rate),
+        algorithm,
+        intrinsic,
+        cosmology,
+        distance_ratio,
+    )
 end
 
 function _inspiral_background(
@@ -63,6 +73,7 @@ function _inspiral_background(
     minimum_component_mass,
     maximum_component_mass,
     cosmology = FlatLCDM,
+    distance_ratio = Returns(1.0),
     window...,
 )
     masses = OrderedUniformSourceMassPair(;
@@ -74,6 +85,7 @@ function _inspiral_background(
         algorithm = InspiralApproximation(; window...),
         intrinsic = Λ -> Population(masses),
         cosmology,
+        distance_ratio,
     )
 end
 
@@ -84,6 +96,7 @@ _custom_background(algorithm) = (;
     algorithm,
     intrinsic = nothing,
     cosmology = FlatLCDM,
+    distance_ratio = Returns(1.0),
 )
 
 # Power law with index `Λ.α`, scaled by the local merger rate: the smallest custom algorithm.
@@ -102,12 +115,14 @@ _spectrum_problem(bg, f) = CBCBackgroundSpectrumProblem(
     f;
     bg.intrinsic,
     bg.cosmology,
+    bg.distance_ratio,
 )
 _moments_problem(bg, f) = CBCBackgroundMomentsProblem(
     bg.merger_rate,
     f;
     bg.intrinsic,
     bg.cosmology,
+    bg.distance_ratio,
 )
 _spectrum_solver(bg, f) = init(_spectrum_problem(bg, f), bg.algorithm)
 _moments_solver(bg, f) = init(_moments_problem(bg, f), bg.algorithm)
@@ -136,6 +151,7 @@ _family(estimator, bg; kwargs...) = GWBackground.distribution(
     bg.algorithm;
     bg.intrinsic,
     bg.cosmology,
+    bg.distance_ratio,
     kwargs...,
 )
 _shot_noise_components(
@@ -150,5 +166,6 @@ _shot_noise_components(
     Λ;
     bg.intrinsic,
     bg.cosmology,
+    bg.distance_ratio,
     mask,
 )

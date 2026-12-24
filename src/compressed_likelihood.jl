@@ -28,7 +28,7 @@ end
 
 # Catalogs whose intensity average does not depend on the hyperparameters.
 const _UniformCatalogSolver = _CatalogSpectrumSolver{
-    <:_PreparedCatalog{<:Any, <:Any, <:Any, _ProposalDraws},
+    <:_PreparedCatalog{<:Any, <:Any, <:Any, <:Any, _ProposalDraws},
 }
 # The mean can be compressed after whitening. For projected noise, compress the
 # complement of the fixed basis and keep the population-dependent modes separately.

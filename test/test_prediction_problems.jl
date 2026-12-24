@@ -6,9 +6,16 @@ using Hubble:
     Flat,
     FlatLCDM,
     Hubble,
+    comoving_volume_element,
     luminosity_distance
-using GWBackground: BackgroundMoments, ReferenceIntensityCatalog
-using GWDistributions: MadauDickinson, RedshiftDistribution
+using FrequencyDomainWaveforms: TaylorF2
+using GWBackground:
+    BackgroundMoments,
+    ReferenceIntensityCatalog,
+    intensity,
+    with_luminosity_distance
+using GWDistributions: JULIAN_YEAR_SEC, MadauDickinson, RedshiftDistribution
+using StructArrays: StructArray
 using Distributions: Normal, Uniform
 using Test
 
@@ -152,26 +159,140 @@ end
     @test moments.total_merger_rate ≈ GWDistributions.total_merger_rate(law) rtol = 1.0e-6
 end
 
-@testset "gradients match finite differences" begin
-    function check(f, x; step = 1.0e-5)
-        gradient = ForwardDiff.gradient(f, x)
-        for i in eachindex(x)
-            h = step * x[i]
-            up, down = copy(x), copy(x)
-            up[i] += h
-            down[i] -= h
-            @test gradient[i] ≈ (f(up) - f(down)) / 2h rtol = 1.0e-5
-        end
+# Central-difference check of a `ForwardDiff` gradient.
+function _check_gradient(f, x; step = 1.0e-5)
+    gradient = ForwardDiff.gradient(f, x)
+    for i in eachindex(x)
+        h = step * x[i]
+        up, down = copy(x), copy(x)
+        up[i] += h
+        down[i] -= h
+        @test gradient[i] ≈ (f(up) - f(down)) / 2h rtol = 1.0e-5
     end
+end
+
+@testset "gradients match finite differences" begin
     params(x) = (; H₀ = x[1], Ωₘ = x[2], R₀ = x[3], μ = x[4], σ = x[5])
     solver = _moments_solver(
         _prediction_background(; intrinsic = _prediction_target),
         _PREDICTION_FREQS,
     )
     x = [67.66, 0.3, 100.0, 1.7, 0.4]
-    check(v -> 1.0e50 * sum(solver(params(v)).spectral_density), x)
-    check(v -> 1.0e96 * sum(solver(params(v)).intensity_second_moment), x)
-    check(v -> solver(params(v)).total_merger_rate, x)
+    _check_gradient(v -> 1.0e50 * sum(solver(params(v)).spectral_density), x)
+    _check_gradient(v -> 1.0e96 * sum(solver(params(v)).intensity_second_moment), x)
+    _check_gradient(v -> solver(params(v)).total_merger_rate, x)
+end
+
+@testset "distance ratio in every solver" begin
+    g = _modified_propagation
+    Λ = merge(_PREDICTION_Λ, (; Ξ₀ = 1.4, n = 1.9))
+    rate(z, Λ) = Λ.R₀ * (1 + z)
+    dimmed(power) = (z, Λ) -> rate(z, Λ) / g(z, Λ)^power
+    inspiral(; merger_rate = rate, kwargs...) = _inspiral_background(
+        merger_rate;
+        minimum_redshift = 0,
+        maximum_redshift = 2,
+        minimum_component_mass = 1.0,
+        maximum_component_mass = 3.0,
+        num_redshift_nodes = 8,
+        kwargs...,
+    )
+    importance(; kwargs...) = _prediction_background(;
+        intrinsic = _prediction_target,
+        kwargs...,
+    )
+    # Intensities scale as g^-2, so the ratio acts on the spectrum as a rate divided by g^2
+    # and on the second moment as a rate divided by g^4. It leaves the merger rate alone.
+    for background in (_prediction_background, importance, inspiral)
+        modified = background(; distance_ratio = g)
+        spectrum = _spectrum(modified, _PREDICTION_FREQS, Λ)
+        @test spectrum ≈
+            _spectrum(
+                background(; merger_rate = dimmed(2)),
+                _PREDICTION_FREQS,
+                Λ,
+            ) rtol = 1.0e-12
+        @test !isapprox(
+            spectrum,
+            _spectrum(background(), _PREDICTION_FREQS, Λ);
+            rtol = 1.0e-2,
+        )
+        solver = _spectrum_solver(modified, _PREDICTION_FREQS)
+        @test @inferred(solver(Λ)) == spectrum
+        _check_gradient(
+            x -> 1.0e50 * sum(solver(merge(Λ, (; Ξ₀ = x[1], n = x[2])))),
+            [1.4, 1.9],
+        )
+    end
+    for background in (_prediction_background, importance)
+        moments = _moments(background(; distance_ratio = g), _PREDICTION_FREQS, Λ)
+        @test moments.intensity_second_moment ≈
+            _second_moment(
+                background(; merger_rate = dimmed(4)),
+                _PREDICTION_FREQS,
+                Λ,
+            ) rtol = 1.0e-12
+        @test moments.total_merger_rate ==
+            _moments(background(), _PREDICTION_FREQS, Λ).total_merger_rate
+    end
+end
+
+@testset "predictions and simulated distances share the distance ratio" begin
+    Λ = (;
+        H₀ = 67.66,
+        Ωₘ = 0.3,
+        R₀ = 20.0,
+        γ = 2.7,
+        κ = 3.0,
+        z_peak = 2.0,
+        Ξ₀ = 1.4,
+        n = 1.9,
+    )
+    frequencies = 20.0:20.0:80.0
+    c = FlatLCDM(Λ.H₀, Λ.Ωₘ)
+    window = (; minimum_redshift = 0.1, maximum_redshift = 2.0)
+    masses = (; source_frame_mass_1 = [30.0], source_frame_mass_2 = [20.0])
+    catalog = ReferenceIntensityCatalog(
+        5.0:0.25:250.0,
+        TaylorF2(),
+        masses;
+        proposal = _flat_proposal(keys(masses)...),
+        reference_redshift = 0.1,
+        cosmology = c,
+    )
+    problem = CBCBackgroundSpectrumProblem(
+        MadauDickinson(),
+        frequencies;
+        distance_ratio = _modified_propagation,
+    )
+    solver = init(problem, MonteCarlo(catalog; window..., num_redshift_nodes = 8))
+    # Sum the waveforms of face-on sources placed at the quadrature nodes, at the distances
+    # that a simulation gives them.
+    (; redshift, redshift_weights) = solver.prepared
+    events = with_luminosity_distance(
+        StructArray((; redshift)),
+        RedshiftDistribution(MadauDickinson(); params = Λ, window...);
+        distance_ratio = _modified_propagation,
+    )
+    sources = [
+        (;
+            mass_1 = 30.0 * (1 + event.redshift),
+            mass_2 = 20.0 * (1 + event.redshift),
+            event.luminosity_distance,
+            theta_jn = 0.0,
+        )
+        for event in events
+    ]
+    rate = source_frame_density(MadauDickinson(), redshift, Λ)
+    volume = 4π .* comoving_volume_element.(Ref(c), redshift)
+    weights = @. redshift_weights *
+        1.0e-9 *
+        rate *
+        volume /
+        ((1 + redshift) * JULIAN_YEAR_SEC)
+    expected = GWBackground.INCLINATION_MEAN .*
+        (intensity(frequencies, sources, TaylorF2()) * weights)
+    @test solver(Λ) ≈ expected rtol = 1.0e-4
 end
 
 @testset "inferred mass bounds of the inspiral" begin

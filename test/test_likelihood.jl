@@ -83,7 +83,7 @@ function _reweighted_model()
     )
 end
 
-function _projection_catalog()
+function _projection_catalog(; distance_ratio = Returns(1.0))
     reference = ReferenceIntensityCatalog(;
         frequencies = [10.0, 20.0, 45.0, 65.0, 85.0, 120.0],
         intensity = 1.0e-42 .* [4 2; 2 4; 3 2; 2 1; 1 2; 0.1 1],
@@ -98,6 +98,7 @@ function _projection_catalog()
         merger_rate = (z, Λ) -> Λ.R₀ * (1 + z)^Λ.γ,
         minimum_redshift = 0.05,
         maximum_redshift = 1.4,
+        distance_ratio,
     )
 end
 
@@ -121,16 +122,7 @@ end
 # Nearby compact-binary population with an observer rate of about 0.47 Hz and no tides,
 # for TaylorF2 projections on short segments.
 function _likelihood_population()
-    params = (;
-        H₀ = 67.66,
-        Ωₘ = 0.3096,
-        γ = 2.35,
-        κ = 4.4,
-        z_peak = 2.14,
-        R₀ = 4.0e7,
-        Ξ₀ = 1.0,
-        Ξₙ = 1.91,
-    )
+    params = (; H₀ = 67.66, Ωₘ = 0.3096, γ = 2.35, κ = 4.4, z_peak = 2.14, R₀ = 4.0e7)
     redshifts = RedshiftDistribution(
         MadauDickinson();
         params,
@@ -641,9 +633,9 @@ end
 
 @testset "ShotNoise.Projected on a pair-specific mask and full-rank equivalence" begin
     frequencies = [30.0, 60.0, 90.0]
-    model = _projection_catalog()
+    model = _projection_catalog(; distance_ratio = _modified_propagation)
     mask = Bool[1 0 1; 0 1 1; 1 1 0]
-    Λ₀ = merge(_Λ, (; γ = 1.6, Ξ₀ = 1.0, Ξₙ = 2.0))
+    Λ₀ = merge(_Λ, (; γ = 1.6, Ξ₀ = 1.0, n = 2.0))
     Λ = merge(Λ₀, (; H₀ = 72.0, R₀ = 35.0, γ = 2.3, Ξ₀ = 0.92))
 
     full = _family(
@@ -1171,9 +1163,9 @@ end
 
 @testset "amplitude weights solve the dense system for every strategy" begin
     frequencies = [30.0, 60.0, 90.0]
-    model = _projection_catalog()
+    model = _projection_catalog(; distance_ratio = _modified_propagation)
     mask = Bool[1 0 1; 0 1 1; 1 1 0]
-    Λ₀ = merge(_Λ, (; γ = 1.6, Ξ₀ = 1.0, Ξₙ = 2.0))
+    Λ₀ = merge(_Λ, (; γ = 1.6, Ξ₀ = 1.0, n = 2.0))
     Λ = merge(Λ₀, (; H₀ = 72.0, R₀ = 35.0, γ = 2.3, Ξ₀ = 0.92))
     strategies = (
         ShotNoise.None(),
@@ -1207,8 +1199,8 @@ end
 end
 
 @testset "joint Gaussian over composed bands" begin
-    model = _projection_catalog()
-    Λ₀ = merge(_Λ, (; γ = 1.6, Ξ₀ = 1.0, Ξₙ = 2.0))
+    model = _projection_catalog(; distance_ratio = _modified_propagation)
+    Λ₀ = merge(_Λ, (; γ = 1.6, Ξ₀ = 1.0, n = 2.0))
     Λ = merge(Λ₀, (; H₀ = 72.0, R₀ = 35.0, γ = 2.3, Ξ₀ = 0.92))
     kwargs = (; num_segments = 1, segment_duration = 0.4 * JULIAN_YEAR_SEC)
     whole = CrossCorrelationEstimator(_DETECTORS, [30.0, 40.0, 50.0, 60.0]; kwargs...)
@@ -1266,8 +1258,8 @@ end
 end
 
 @testset "physical shot-noise components" begin
-    model = _projection_catalog()
-    Λ = merge(_Λ, (; γ = 2.3, Ξ₀ = 0.92, Ξₙ = 2.0))
+    model = _projection_catalog(; distance_ratio = _modified_propagation)
+    Λ = merge(_Λ, (; γ = 2.3, Ξ₀ = 0.92, n = 2.0))
     kwargs = (; num_segments = 1, segment_duration = 0.4 * JULIAN_YEAR_SEC)
     wide = vcat(
         CrossCorrelationEstimator(_DETECTORS, [30.0, 40.0]; kwargs...),
