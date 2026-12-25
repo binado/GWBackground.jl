@@ -90,14 +90,7 @@ et_data = select_network(m, et)        # the ET rows of the same draw
 
 [`likelihood`](@ref)`(family, measurement)` binds a measurement only when its pair labels and bands match the family and throws `ArgumentError` otherwise. `likelihood(family, X)` still binds an unlabeled matrix without checks.
 
-[`frequency_series`](@ref)`(measurement)` returns one `GWSeries.FrequencySeries` per band, with a channel per pair, for labelled selection. With a Makie backend loaded, [`measurementplot`](@ref)`(measurement, estimator)` plots every pair with its detector-noise error bars, in units of `σ` with `standardized = true`.
-
-```julia
-using GWSeries: At
-
-series = first(frequency_series(m))
-series[Var = At(:C1_E1)]
-```
+With a Makie backend loaded, [`measurementplot`](@ref)`(measurement, estimator)` plots every pair with its detector-noise error bars, in units of `σ` with `standardized = true`.
 
 ## Simulating CBC observations
 

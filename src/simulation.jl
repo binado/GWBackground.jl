@@ -159,7 +159,7 @@ end
 # Noise of one segment. Coefficients are those of the segment's own Fourier modes, so the
 # spacing is `1 / segment_duration` whatever the bin width.
 function _detector_noise(network, frequencies, segment_duration, outside)
-    S = [psd(f, curve; outside) for f in frequencies, curve in network.psds]
+    S = [curve(f; outside) for f in frequencies, curve in network.psds]
     return GaussianNoise(S, inv(segment_duration))
 end
 
@@ -307,8 +307,9 @@ per pair, rows in [`detector_pairs`](@ref) order and columns in band order, so t
 Quiet projection consumes no random numbers. With `detector_noise`, one `UInt64` seed per
 segment is drawn from `rng` in segment order and each segment, empty or not, uses its own
 local `Xoshiro`; replaying from the same `rng` state reproduces the noise. `outside` is
-passed to `psd` at frequencies a PSD table does not cover: `:error` throws a `DomainError`
-before any projection and `:zero` leaves that detector noiseless there.
+passed to each PSD curve and applies at frequencies its table does not cover: `:error`
+throws a `DomainError` before any projection and `:zero` leaves that detector noiseless
+there.
 
 Segments run in at most `Threads.nthreads()` contiguous chunks, so memory grows with the
 thread count, not the number of segments. Results differ across thread counts only by

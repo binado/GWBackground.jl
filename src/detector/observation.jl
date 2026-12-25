@@ -65,8 +65,8 @@ function σ(network::Network, f::AbstractVector{<:Real}; observation_time::_Real
     isempty(pairs) && throw(ArgumentError("σ requires at least two detectors"))
     out = Matrix{Float64}(undef, length(pairs), length(f))
     for (p, (a, b)) in enumerate(pairs)
-        S₁ = psd.(f, network[a].psd; outside = :inf)
-        S₂ = psd.(f, network[b].psd; outside = :inf)
+        S₁ = network[a].psd.(f; outside = :inf)
+        S₂ = network[b].psd.(f; outside = :inf)
         out[p, :] = σ(S₁, S₂, f; observation_time)
     end
     return out
@@ -98,7 +98,7 @@ function network_spectral_density_estimator(
     for (p, (a, b)) in enumerate(pairs)
         first, second = network[a], network[b]
         γ = orf(first.detector, second.detector, f)
-        S₁S₂ = psd.(f, first.psd; outside = :inf) .* psd.(f, second.psd; outside = :inf)
+        S₁S₂ = first.psd.(f; outside = :inf) .* second.psd.(f; outside = :inf)
         for i in eachindex(f)
             w = γ[i] / S₁S₂[i]
             iszero(w) && continue

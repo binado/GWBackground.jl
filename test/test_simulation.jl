@@ -16,7 +16,6 @@ using GWBackground:
     frequencies,
     orf,
     project_background,
-    psd,
     select_network,
     simulate,
     simulation,
@@ -733,10 +732,7 @@ end
         detector_noise = true,
         outside = :zero,
     ).X
-    covered = [
-        all(curve -> isfinite(psd(f, curve; outside = :inf)), network.psds)
-        for f in grid
-    ]
+    covered = [all(curve -> isfinite(curve(f; outside = :inf)), network.psds) for f in grid]
     @test any(covered) && !all(covered)
     @test all(iszero, spectrum[:, .!covered])
     @test all(!iszero, spectrum[:, covered])

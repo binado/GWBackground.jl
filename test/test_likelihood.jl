@@ -1240,8 +1240,8 @@ end
     components = covariance_components(family, Λ)
     widths = [10.0, 10.0, 20.0, 20.0]
     for (p, (first, second)) in enumerate(detector_pairs(_DETECTORS)), i in 1:4
-        Sa = GWBackground.psd(freqs[i], _DETECTORS[first].psd; outside = :inf)
-        Sb = GWBackground.psd(freqs[i], _DETECTORS[second].psd; outside = :inf)
+        Sa = _DETECTORS[first].psd(freqs[i]; outside = :inf)
+        Sb = _DETECTORS[second].psd(freqs[i]; outside = :inf)
         expected = NORMALIZED_ORF_SCALE^2 * Sa * Sb / (2 * T * widths[i])
         @test components.detector[(p - 1) * 4 + i, (p - 1) * 4 + i] ≈
             expected rtol = 1.0e-10

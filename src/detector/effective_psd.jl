@@ -30,6 +30,6 @@ function effective_psd(network::Network, f::AbstractVector{<:Real})
     length(network) >= 2 ||
         throw(ArgumentError("effective_psd requires at least two detectors"))
     γ = orf(network.detectors, f)
-    S = [Float64(psd(fᵢ, curve; outside = :inf)) for fᵢ in f, curve in network.psds]
+    S = [Float64(curve(fᵢ; outside = :inf)) for fᵢ in f, curve in network.psds]
     return inv.(sqrt.(_orf_psd_pairwise_weight(γ, S)))
 end
