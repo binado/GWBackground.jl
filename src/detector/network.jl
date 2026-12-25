@@ -1,8 +1,8 @@
 # A detector network pairs each GWDetectors.Detector (geometry only) with the
-# GWNoise.TabulatedPSD that describes its sensitivity, under a unique name.
+# GWNoise.InterpolatedPSD that describes its sensitivity, under a unique name.
 
-_load_curve(curve::TabulatedPSD) = curve
-_load_curve(name::Union{Symbol, AbstractString}) = TabulatedPSD(name)
+_load_curve(curve::InterpolatedPSD) = curve
+_load_curve(name::Union{Symbol, AbstractString}) = InterpolatedPSD(name)
 
 """
     Network(names, detectors, psds)
@@ -13,16 +13,16 @@ unordered pairs in sorted-name order.
 
 The `names` form looks each name up in `GWDetectors.detectors` and takes its curve from
 `GWDetectors.sensitivities`. `psds` is a `NamedTuple` (or `Dict`) from a name to a bundled
-curve name (see `GWNoise.available_psds()`) or a `TabulatedPSD` and overrides that default.
+curve name (see `GWNoise.available_psds()`) or an `InterpolatedPSD` and overrides that default.
 """
 struct Network
     names::Vector{Symbol}
     detectors::Vector{Detector{Float64}}
-    psds::Vector{TabulatedPSD}
+    psds::Vector{InterpolatedPSD}
     function Network(
         names::AbstractVector{Symbol},
         detectors::AbstractVector{<:Detector},
-        psds::AbstractVector{TabulatedPSD},
+        psds::AbstractVector{InterpolatedPSD},
     )
         length(names) == length(detectors) == length(psds) ||
             throw(DimensionMismatch("names, detectors and psds must have the same length"))

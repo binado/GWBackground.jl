@@ -190,8 +190,8 @@ end
     h1, l1 = pair[:H1], pair[:L1]
     γ = orf(h1.detector, l1.detector, f)
     σ_pair = σ(
-        GWBackground.psd.(f, h1.psd; outside = :inf),
-        GWBackground.psd.(f, l1.psd; outside = :inf),
+        h1.psd.(f; outside = :inf),
+        l1.psd.(f; outside = :inf),
         f;
         observation_time = JULIAN_YEAR_SEC,
     )
@@ -204,8 +204,8 @@ end
     for (idx, (first, second)) in enumerate(detector_pairs(network))
         @test sigma_matrix[idx, :] ≈
             σ(
-                GWBackground.psd.(f, network[first].psd; outside = :inf),
-                GWBackground.psd.(f, network[second].psd; outside = :inf),
+                network[first].psd.(f; outside = :inf),
+                network[second].psd.(f; outside = :inf),
                 f;
                 observation_time = JULIAN_YEAR_SEC,
             )

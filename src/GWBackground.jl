@@ -38,9 +38,7 @@ import AbstractWaveforms: waveform_parameters
 using FrequencyDomainWaveforms: AbstractWaveformGenerator, FrequencyDomain
 using GWDetectors: Detector, antenna_pattern, detector_tensor, project!
 import GWDetectors
-using GWNoise: GaussianNoise, TabulatedPSD, psd
-using GWSeries: FrequencySeries
-import GWSeries: frequencies
+using GWNoise: GaussianNoise, InterpolatedPSD
 using GWDistributions
 using GWSourceParameters: source_parameters
 using StructArrays: StructArray, StructArrays, StructVector
@@ -63,7 +61,6 @@ include("detector/observation.jl")
 include("inspiral.jl")
 include("estimator.jl")
 include("simulation.jl")
-include("series.jl")
 include("plotting.jl")
 include("snr.jl")
 include("shot_noise.jl")
@@ -117,7 +114,7 @@ export ReferenceIntensityCatalog,
     simulate
 
 # Detector network. Detector geometry is GWDetectors.Detector and noise curves are
-# GWNoise.TabulatedPSD; the overlap comes from the response tensors, so elevation and
+# GWNoise.InterpolatedPSD; the overlap comes from the response tensors, so elevation and
 # arm tilt enter. effective_psd is the network S_eff in Hz⁻¹.
 export Network,
     orf,
@@ -128,8 +125,7 @@ export Network,
     effective_psd,
     σ,
     frequency_bin_width,
-    frequencies,
-    frequency_series
+    frequencies
 
 # Plots, with methods in the Makie extension
 export spectrumplot, spectrumplot!, orfplot, orfplot!, measurementplot, measurementplot!

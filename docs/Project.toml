@@ -13,8 +13,8 @@ Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 Turing = "fce5fe82-541a-59a6-adf8-730c64b5f9a0"
 
 [sources]
-FrequencyDomainWaveforms = {rev = "e89b8d897b67d333622316deec25b24c4298f351", subdir = "packages/FrequencyDomainWaveforms", url = "https://github.com/binado/GravitationalWaves.jl"}
-GWDistributions = {rev = "e89b8d897b67d333622316deec25b24c4298f351", subdir = "packages/GWDistributions", url = "https://github.com/binado/GravitationalWaves.jl"}
+FrequencyDomainWaveforms = {rev = "21185cba75a9bbf45ea51aa82395495815445e0b", subdir = "packages/FrequencyDomainWaveforms", url = "https://github.com/binado/GravitationalWaves.jl"}
+GWDistributions = {rev = "21185cba75a9bbf45ea51aa82395495815445e0b", subdir = "packages/GWDistributions", url = "https://github.com/binado/GravitationalWaves.jl"}
 Hubble = {rev = "dd23f61bdd4a8d4a0c1c4c864215aacb9f592e68", url = "https://github.com/binado/Hubble.jl"}
 
 [compat]
