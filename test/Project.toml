@@ -24,7 +24,7 @@ Turing = "fce5fe82-541a-59a6-adf8-730c64b5f9a0"
 [compat]
 AbstractWaveforms = "0.7"
 CommonSolve = "0.2"
-Hubble = "0.7"
+Hubble = "0.8"
 Distributions = "0.25.123"
 DynamicPPL = "0.41"
 DynamicQuantities = "1.14"
