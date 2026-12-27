@@ -125,7 +125,7 @@ function _project_event!(
     segment_center,
 )
     sky = _event_sky(source, segment_center)
-    polarizations!(polarizations, grid, waveform_parameters(source, generator), generator)
+    polarizations!(polarizations, grid, CBCParameters(Catalog(), source), generator)
     for (column, detector) in zip(eachcol(strain), network.detectors)
         project!(
             column,

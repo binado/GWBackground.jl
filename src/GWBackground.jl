@@ -38,12 +38,11 @@ using AbstractWaveforms:
     FrequencyDomain,
     polarizations,
     polarizations!
-import AbstractWaveforms: waveform_parameters
 using GWDetectors: Detector, antenna_pattern, detector_tensor, project!
 import GWDetectors
 using GWNoise: GaussianNoise, InterpolatedPSD
 using GWDistributions
-using GWSourceParameters: source_parameters
+using GWSourceParameters: CBCParameters, Catalog
 using StructArrays: StructArray, StructArrays, StructVector
 using CommonSolve: CommonSolve, init, solve
 using Hubble
@@ -147,7 +146,7 @@ export inner_product,
 
 # Waveforms. The caller picks a generator from any waveform package; this package
 # stores the face-on intensity.
-export intensity, waveform_parameters
+export intensity
 
 # Constants and frequency grids
 export SPEED_OF_LIGHT,
