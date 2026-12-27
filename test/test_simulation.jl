@@ -1,7 +1,8 @@
 isdefined((@__MODULE__), :_RateLaw) || include("background_models.jl")
 using Distributions: Poisson, Uniform
-using AbstractWaveforms: AbstractWaveformGenerator, mode_angles, polarizations
+using AbstractWaveforms: AbstractWaveformGenerator, polarizations
 import AbstractWaveforms
+using GWSourceParameters: CBCParameters, Catalog
 using PhenomWaveforms: FrequencyDomain, IMRPhenomXAS_NRTidalv3, TaylorF2
 using GWBackground:
     CrossCorrelationEstimator,
@@ -21,7 +22,6 @@ using GWBackground:
     simulation,
     split_events_into_segments,
     total_merger_rate,
-    waveform_parameters,
     with_luminosity_distance,
     σ
 using GWDetectors: antenna_pattern, gmst, time_delay
@@ -108,7 +108,7 @@ end
 # the antenna patterns at sidereal angle `θ`, delayed from the geocenter, shifted to
 # `arrival_time`.
 function _reference_strains(event, network, grid, θ)
-    strain = polarizations(grid, waveform_parameters(event, TaylorF2()), TaylorF2())
+    strain = polarizations(grid, CBCParameters(Catalog(), event), TaylorF2())
     strains = Matrix{ComplexF64}(undef, length(grid), length(network))
     for (d, detector) in enumerate(network.detectors)
         plus, cross = antenna_pattern(
@@ -128,10 +128,6 @@ function _reference_strains(event, network, grid, θ)
 end
 
 struct _AllocatingTaylorF2 <: AbstractWaveformGenerator{FrequencyDomain} end
-AbstractWaveforms.waveform_parameters(
-    ::_AllocatingTaylorF2,
-    source,
-) = AbstractWaveforms.waveform_parameters(TaylorF2(), source)
 AbstractWaveforms.polarizations(
     grid::AbstractRange{Float64},
     params,
@@ -310,15 +306,9 @@ end
 end
 
 @testset "missing source columns are errors, not defaults" begin
-    using GWBackground: waveform_parameters
     source = (mass_1 = 30.0, mass_2 = 25.0, luminosity_distance = 500.0)
-    generator = TaylorF2()
-    @test first(mode_angles(waveform_parameters(source, generator), generator)) == 0.0
-    @test first(mode_angles(
-        waveform_parameters(merge(source, (inclination = 0.7,)), generator),
-        generator,
-    )) ==
-        0.7
+    @test CBCParameters(Catalog(), source).theta_jn == 0.0
+    @test CBCParameters(Catalog(), merge(source, (inclination = 0.7,))).theta_jn == 0.7
     @test_throws ArgumentError GWBackground._event_sky(source, 0.0)
 end
 
@@ -563,8 +553,7 @@ end
             lambda_2 = 650.0,
         )
         GWBackground._project_event!(strain, buffer, event, generator, network, grid, 2.0)
-        @test buffer ==
-            polarizations(grid, waveform_parameters(event, generator), generator)
+        @test buffer == polarizations(grid, CBCParameters(Catalog(), event), generator)
     end
 end
 

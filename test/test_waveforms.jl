@@ -1,12 +1,12 @@
 using AbstractWaveforms:
     AbstractWaveformGenerator,
     TimeDomain,
-    mode_angles,
     polarizations,
     supports_tides
+using GWSourceParameters: CBCParameters, Catalog
 using PhenomWaveforms: IMRPhenomD, IMRPhenomXAS, IMRPhenomXAS_NRTidalv3, TaylorF2
 using Hubble: FlatLCDM, luminosity_distance
-using GWBackground: ReferenceIntensityCatalog, intensity, waveform_parameters
+using GWBackground: ReferenceIntensityCatalog, intensity
 using GWDistributions:
     OrderedUniformSourceMassPair,
     Population,
@@ -44,7 +44,8 @@ end
         far = intensity(_FREQUENCIES, (_source(; distance = 200.0),), generator)
         positive = near[:, 1] .> 0
         @test far[positive, 1] ≈ near[positive, 1] ./ 4 rtol = 1.0e-8
-        @test_throws ArgumentError intensity(
+        # The model rejects tides inside a task, so match the message through the wrapper.
+        @test_throws "tidal deformabilities" intensity(
             _FREQUENCIES,
             (_source(; lambda_1 = 400.0),),
             generator,
@@ -56,11 +57,10 @@ end
     generator = TaylorF2()
     bare = (; mass_1 = 36.0, mass_2 = 29.0, luminosity_distance = 100.0)
     with_zeros = merge(bare, (; lambda_1 = 0.0, lambda_2 = 0.0))
-    bare_prepared = waveform_parameters(bare, generator)
-    @test polarizations(_FREQUENCIES, bare_prepared, generator) ==
-        polarizations(_FREQUENCIES, waveform_parameters(with_zeros, generator), generator)
-    @test first(mode_angles(bare_prepared, generator)) == 0.0
-    @test waveform_parameters(generator, bare_prepared) === bare_prepared
+    bare_binary = CBCParameters(Catalog(), bare)
+    @test polarizations(_FREQUENCIES, bare_binary, generator) ==
+        polarizations(_FREQUENCIES, CBCParameters(Catalog(), with_zeros), generator)
+    @test bare_binary.theta_jn == 0.0
     face = intensity(_FREQUENCIES, (bare,), generator)
     edge = intensity(_FREQUENCIES, ((; bare..., theta_jn = π / 2),), generator)
     @test sum(face) > sum(edge)
@@ -95,10 +95,9 @@ end
         lambda_2 = 650.0,
     )
     @test supports_tides(generator)
-    prepared = waveform_parameters(source, generator)
-    @test polarizations(frequencies, prepared, generator) ≈
+    binary = CBCParameters(Catalog(), source)
+    @test polarizations(frequencies, binary, generator) ≈
         polarizations(frequencies, expected, generator)
-    @test waveform_parameters(generator, prepared) === prepared
     detector_frame = (;
         detector_frame_mass_1 = expected.mass_1,
         detector_frame_mass_2 = expected.mass_2,
@@ -110,16 +109,12 @@ end
         source.lambda_1,
         source.lambda_2,
     )
-    @test polarizations(
-        frequencies,
-        waveform_parameters(detector_frame, generator),
-        generator,
-    ) ≈
+    @test polarizations(frequencies, CBCParameters(Catalog(), detector_frame), generator) ≈
         polarizations(frequencies, expected, generator)
-    tidal = polarizations(frequencies, waveform_parameters(source, generator), generator)
+    tidal = polarizations(frequencies, CBCParameters(Catalog(), source), generator)
     untidal = polarizations(
         frequencies,
-        waveform_parameters(merge(source, (; lambda_1 = 0.0, lambda_2 = 0.0)), generator),
+        CBCParameters(Catalog(), merge(source, (; lambda_1 = 0.0, lambda_2 = 0.0))),
         generator,
     )
     @test all(isfinite, tidal)
@@ -139,15 +134,16 @@ end
     signed = (; base..., chi_1 = -0.08, chi_2 = 0.05)
     catalog = (; base..., spin_1z = -0.08, spin_2z = 0.05)
     expected = polarizations(_FREQUENCIES, signed, generator)
-    @test polarizations(_FREQUENCIES, waveform_parameters(signed, generator), generator) ≈
+    @test polarizations(_FREQUENCIES, CBCParameters(Catalog(), signed), generator) ≈
         expected
-    @test polarizations(_FREQUENCIES, waveform_parameters(catalog, generator), generator) ≈
+    @test polarizations(_FREQUENCIES, CBCParameters(Catalog(), catalog), generator) ≈
         expected
-    @test_throws ArgumentError waveform_parameters(
-        (; catalog..., eccentricity = 0.1),
+    @test_throws ArgumentError polarizations(
+        _FREQUENCIES,
+        CBCParameters(Catalog(), (; catalog..., eccentricity = 0.1)),
         generator,
     )
-    @test_throws ArgumentError waveform_parameters((; base..., chi_1 = 1.1), generator)
+    @test_throws ArgumentError CBCParameters(Catalog(), (; base..., chi_1 = 1.1))
 end
 
 @testset "face-on reference catalog keeps source-frame draws" begin
