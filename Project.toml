@@ -35,13 +35,13 @@ Makie = "ee78f7c6-11fb-53f2-987a-cfe4a2b5a57a"
 
 [sources]
 # GravitationalWaves.jl#288: GWDistributions on Hubble 0.8.
-GWDistributions = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWDistributions", rev = "acc2e4f51dbed9c9ac8566e5bfec90cfce159a63"}
+GWDistributions = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWDistributions", rev = "a641febe68980707fe02b081bba84cffc94e106f"}
 # The packages' own [sources] are relative paths. Those siblings are not on disk during
 # resolve, so the same commit is declared for each of them here.
-AbstractWaveforms = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/AbstractWaveforms", rev = "acc2e4f51dbed9c9ac8566e5bfec90cfce159a63"}
-GWSourceParameters = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWSourceParameters", rev = "acc2e4f51dbed9c9ac8566e5bfec90cfce159a63"}
-GWDetectors = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWDetectors", rev = "acc2e4f51dbed9c9ac8566e5bfec90cfce159a63"}
-GWNoise = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWNoise", rev = "acc2e4f51dbed9c9ac8566e5bfec90cfce159a63"}
+AbstractWaveforms = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/AbstractWaveforms", rev = "a641febe68980707fe02b081bba84cffc94e106f"}
+GWSourceParameters = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWSourceParameters", rev = "a641febe68980707fe02b081bba84cffc94e106f"}
+GWDetectors = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWDetectors", rev = "a641febe68980707fe02b081bba84cffc94e106f"}
+GWNoise = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/GWNoise", rev = "a641febe68980707fe02b081bba84cffc94e106f"}
 Hubble = {url = "https://github.com/binado/Hubble.jl", rev = "f6d87b9286bb71d76f8fdc8fc6283a8e227ecacf"}
 
 [extensions]
