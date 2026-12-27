@@ -288,7 +288,7 @@ network and bands. `segments` holds one vector of events per estimator segment, 
 order, such as the views of [`split_events_into_segments`](@ref); an event is a `NamedTuple`
 and empty segments are empty vectors. Each event needs the sky fields `right_ascension`,
 `declination` and `polarization_angle`, the `arrival_time` in seconds relative to the segment
-center, and the waveform parameters of `generator` (a `FrequencyDomainWaveforms` waveform
+center, and the waveform parameters of `generator` (a frequency-domain `AbstractWaveforms`
 generator), including `luminosity_distance` in Mpc. Arrival times are read, never resampled.
 `segment_counts` are the segment lengths.
 
@@ -583,7 +583,7 @@ end
 
 Simulate a compact-binary background measurement on `estimator` from the `GWDistributions`
 `Population` `pop`, such as `merge(intrinsic, extrinsic(redshifts))`, with the
-`FrequencyDomainWaveforms` waveform `generator`. It runs these stages:
+frequency-domain waveform `generator`. It runs these stages:
 
 1. [`draw_num_events_per_segment`](@ref) with the estimator's `observation_time`, its
    `segment_duration` `T` and the observer-frame rate `total_merger_rate(pop[:redshift])`;
