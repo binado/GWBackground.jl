@@ -5,8 +5,8 @@ Astrophysical stochastic gravitational-wave background modeling: reference catal
 redshift grids, detector networks, spectral-density models, Gaussian likelihoods, and
 optional Turing inference.
 
-Production catalogs are [`ReferenceIntensityCatalog`](@ref)s built from `FrequencyDomainWaveforms`
-and evaluated by solving a [`CBCBackgroundSpectrumProblem`](@ref) or
+Production catalogs are [`ReferenceIntensityCatalog`](@ref)s built from any frequency-domain
+generator of `AbstractWaveforms` and evaluated by solving a [`CBCBackgroundSpectrumProblem`](@ref) or
 [`CBCBackgroundMomentsProblem`](@ref) with [`MonteCarlo`](@ref) or
 [`ImportanceSampling`](@ref). A [`CrossCorrelationEstimator`](@ref)
 defines the observing setup shared by [`project_background`](@ref) (segmented compact-binary
@@ -33,9 +33,12 @@ using FastGaussQuadrature: gausslegendre
 using LinearAlgebra
 using PDMats: PDMat
 using Random
-using AbstractWaveforms: polarizations, polarizations!
+using AbstractWaveforms:
+    AbstractWaveformGenerator,
+    FrequencyDomain,
+    polarizations,
+    polarizations!
 import AbstractWaveforms: waveform_parameters
-using FrequencyDomainWaveforms: AbstractWaveformGenerator, FrequencyDomain
 using GWDetectors: Detector, antenna_pattern, detector_tensor, project!
 import GWDetectors
 using GWNoise: GaussianNoise, InterpolatedPSD
@@ -142,8 +145,8 @@ export inner_product,
     characteristic_strain,
     characteristic_noise
 
-# Waveforms. The generators live in FrequencyDomainWaveforms; this package stores
-# the face-on intensity.
+# Waveforms. The caller picks a generator from any waveform package; this package
+# stores the face-on intensity.
 export intensity, waveform_parameters
 
 # Constants and frequency grids
