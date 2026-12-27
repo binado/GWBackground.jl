@@ -34,13 +34,13 @@ Julia package for astrophysical stochastic gravitational-wave background (SGWB) 
 
 - `just fmt` / `just fmt-check` / `just lint`: format, check, or lint Julia sources with Fatou (`fatou.toml`); `prek install` runs the same checks on staged files.
 - `just test`: run the package test suite through `Pkg.test()`.
-- Narrow check: `julia --project=test test/test_<area>.jl`.
+- One CI group: `julia --project=. -e 'using Pkg; Pkg.test(; test_args = ["core"])'` (or `"turing"`). To run single test items, use JuliaMCP or an editor.
 
 ## Conventions
 
 - Julia 1.13. Run `just fmt` before committing.
 - Keep Unicode scientific identifiers (`Ωₘ`, `γ`, `Λ`, `R₀`, ...).
-- Tests use `Test`, live in `test/test_<area>.jl`, and must be listed in `test/runtests.jl`. Test-only dependencies go in `test/Project.toml`, a workspace member.
+- Tests are test items (`@testitem`) in `test/test_<area>.jl`; they are discovered, not listed. Tag those that need Turing `:turing`. Shared imports and helpers are a `@testsnippet` in the same file, and the fixtures shared by several files are the `@testmodule`s `BackgroundModels` and `StokesReference`. Put assertions in a `@testset`, whose local scope keeps variables from clashing with imported names. Test-only dependencies go in `test/Project.toml`, a workspace member.
 - Build small catalog fixtures in memory inside the tests.
 - Prefer focused numerical tests with explicit tolerances (cosmology, redshift integrals, likelihoods, interpolation).
 - Keep type-stable code in likelihood, redshift and spectral-density paths.

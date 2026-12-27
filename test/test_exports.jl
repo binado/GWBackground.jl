@@ -1,48 +1,51 @@
-using GWBackground
-using Test
+using TestItems
 
-# An exported name is owned by GWBackground, or is an upstream function that
-# GWBackground extends with a method defined in its own source.
-function _owned_or_extended(name::Symbol)
-    Base.binding_module(GWBackground, name) === GWBackground && return true
-    value = getfield(GWBackground, name)
-    value isa Function || return false
-    return any(m -> m.module === GWBackground, methods(value))
-end
-
-@testset "exports are owned or extended by GWBackground" begin
-    foreign = filter(!_owned_or_extended, names(GWBackground))
-    @test isempty(foreign)
-end
-
-@testset "composable estimator workflow is exported" begin
-    exported = names(GWBackground)
-    for name in (
-            :CrossCorrelationEstimator,
-            :CrossCorrelationMeasurement,
-            :frequencies,
-            :detector_pairs,
-            :select_network,
-            :shot_noise_components,
-            :amplitude_weights,
-            :amplitude_estimate,
-            :amplitude_variance,
-            :covariance_components,
-            :likelihood,
-            :distribution,
-        )
-        @test name in exported
+@testsnippet ExportsSetup begin
+    # An exported name is owned by GWBackground, or is an upstream function that
+    # GWBackground extends with a method defined in its own source.
+    function _owned_or_extended(name::Symbol)
+        Base.binding_module(GWBackground, name) === GWBackground && return true
+        value = getfield(GWBackground, name)
+        value isa Function || return false
+        return any(m -> m.module === GWBackground, methods(value))
     end
-    estimator_type = GWBackground.CrossCorrelationEstimator
-    @test which(vcat, (estimator_type,)).module === GWBackground
-    @test which(vcat, (estimator_type, estimator_type)).module === GWBackground
-    @test which(vcat, (estimator_type, estimator_type, estimator_type)).module ===
-        GWBackground
-    measurement_type = GWBackground.CrossCorrelationMeasurement
-    @test which(frequencies, (measurement_type,)).module === GWBackground
-    @test which(detector_pairs, (measurement_type,)).module === GWBackground
-    @test which(select_network, (measurement_type, GWBackground.Network)).module ===
-        GWBackground
-    @test !hasfield(estimator_type, :frequencies) &&
-        !hasfield(measurement_type, :frequencies)
+end
+
+@testitem "exported names" setup = [ExportsSetup] begin
+    @testset "exports are owned or extended by GWBackground" begin
+        foreign = filter(!_owned_or_extended, names(GWBackground))
+        @test isempty(foreign)
+    end
+
+    @testset "composable estimator workflow is exported" begin
+        exported = names(GWBackground)
+        for name in (
+                :CrossCorrelationEstimator,
+                :CrossCorrelationMeasurement,
+                :frequencies,
+                :detector_pairs,
+                :select_network,
+                :shot_noise_components,
+                :amplitude_weights,
+                :amplitude_estimate,
+                :amplitude_variance,
+                :covariance_components,
+                :likelihood,
+                :distribution,
+            )
+            @test name in exported
+        end
+        estimator_type = GWBackground.CrossCorrelationEstimator
+        @test which(vcat, (estimator_type,)).module === GWBackground
+        @test which(vcat, (estimator_type, estimator_type)).module === GWBackground
+        @test which(vcat, (estimator_type, estimator_type, estimator_type)).module ===
+            GWBackground
+        measurement_type = GWBackground.CrossCorrelationMeasurement
+        @test which(frequencies, (measurement_type,)).module === GWBackground
+        @test which(detector_pairs, (measurement_type,)).module === GWBackground
+        @test which(select_network, (measurement_type, GWBackground.Network)).module ===
+            GWBackground
+        @test !hasfield(estimator_type, :frequencies) &&
+            !hasfield(measurement_type, :frequencies)
+    end
 end
