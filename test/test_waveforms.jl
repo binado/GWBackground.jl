@@ -4,7 +4,7 @@ using AbstractWaveforms:
     mode_angles,
     polarizations,
     supports_tides
-using FrequencyDomainWaveforms: IMRPhenomD, IMRPhenomXAS, IMRPhenomXAS_NRTidalv3, TaylorF2
+using PhenomWaveforms: IMRPhenomD, IMRPhenomXAS, IMRPhenomXAS_NRTidalv3, TaylorF2
 using Hubble: FlatLCDM, luminosity_distance
 using GWBackground: ReferenceIntensityCatalog, intensity, waveform_parameters
 using GWDistributions:

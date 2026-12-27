@@ -244,7 +244,7 @@ This example compares spectra and likelihood scores for a small waveform catalog
 ```@example workflow
 using Hubble: FlatLCDM
 using Distributions: Uniform
-using FrequencyDomainWaveforms: IMRPhenomXAS
+using PhenomWaveforms: IMRPhenomXAS
 using GWBackground
 using GWDistributions:
     AbstractSourceFrameDensity,
