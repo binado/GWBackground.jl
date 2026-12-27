@@ -39,7 +39,7 @@ using GWDistributions:
     extrinsic
 using Distributions: MvNormal, cov, logpdf, mean, var
 using LinearAlgebra: Diagonal, I, Symmetric, diag, eigen, logdet
-using FrequencyDomainWaveforms: TaylorF2
+using PhenomWaveforms: TaylorF2
 using Random: MersenneTwister, Xoshiro
 using Test
 

@@ -8,7 +8,7 @@
 # The output holds `nthreads`, the projected `segment_counts` and the `quiet` and `noisy`
 # estimator matrices.
 
-using FrequencyDomainWaveforms: TaylorF2
+using PhenomWaveforms: TaylorF2
 using GWBackground:
     CrossCorrelationEstimator,
     Network,

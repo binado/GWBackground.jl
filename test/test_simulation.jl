@@ -2,7 +2,7 @@ isdefined((@__MODULE__), :_RateLaw) || include("background_models.jl")
 using Distributions: Poisson, Uniform
 using AbstractWaveforms: AbstractWaveformGenerator, mode_angles, polarizations
 import AbstractWaveforms
-using FrequencyDomainWaveforms: FrequencyDomain, IMRPhenomXAS_NRTidalv3, TaylorF2
+using PhenomWaveforms: FrequencyDomain, IMRPhenomXAS_NRTidalv3, TaylorF2
 using GWBackground:
     CrossCorrelationEstimator,
     CrossCorrelationMeasurement,

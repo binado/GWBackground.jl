@@ -26,7 +26,7 @@ Julia package for astrophysical stochastic gravitational-wave background (SGWB) 
 - Measurements are plain structs: store them with `JLD2.save_object(path, measurement)` and read them with `JLD2.load_object(path)` (JLD2 is a user-side dependency, not a package dependency). Regenerate files after a change to `CrossCorrelationMeasurement`'s fields.
 - Detector code: `src/detector/`. Geometry is `GWDetectors.Detector` and noise curves are `GWNoise.InterpolatedPSD` (GravitationalWaves.jl); a `Network` pairs them under unique names. Use their APIs; do not copy detector tables or noise curves into this repo.
 - Cosmology comes from Hubble.jl and distributions from GWDistributions (GravitationalWaves.jl); both are declared in `Project.toml`. Use their APIs; do not copy them into this repo. On a redshift grid, tabulate luminosity distances with `solve(c; grid)` and `luminosity_distance(sol)`. `E`, `hubble_distance`, and a single `luminosity_distance(c, z)` stay on the cosmology.
-- Waveforms for new catalogs come from `FrequencyDomainWaveforms` in GravitationalWaves.jl, not a local generator.
+- Waveforms for new catalogs come from `PhenomWaveforms` in GravitationalWaves.jl, not a local generator.
 - Network-accepting functions take `(network, frequencies)` in that order. Observation times and segment durations are in seconds.
 - Units (`src/units.jl`): public entry points accept plain numbers or DynamicQuantities quantities and convert with `_to_unit` on entry. Kernels see plain numbers. Unit factors are `const`s built from `u"..."`; `uconvert` allocates, so keep it out of anything evaluated per `Λ`.
 

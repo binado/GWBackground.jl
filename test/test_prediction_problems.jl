@@ -8,7 +8,7 @@ using Hubble:
     Hubble,
     comoving_volume_element,
     luminosity_distance
-using FrequencyDomainWaveforms: TaylorF2
+using PhenomWaveforms: TaylorF2
 using GWBackground:
     BackgroundMoments,
     ReferenceIntensityCatalog,

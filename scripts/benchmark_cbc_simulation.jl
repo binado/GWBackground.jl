@@ -10,7 +10,7 @@
 # event, the machine and the Julia version, and checks that the timed draws are identical.
 # The one-year figure scales the median time to 15,409 segments and is an extrapolation.
 
-using FrequencyDomainWaveforms: IMRPhenomXAS_NRTidalv3
+using PhenomWaveforms: IMRPhenomXAS_NRTidalv3
 using GWBackground: CrossCorrelationEstimator, Network, simulate
 using GWDistributions:
     MadauDickinson,

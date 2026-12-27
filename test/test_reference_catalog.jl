@@ -1,5 +1,5 @@
 isdefined((@__MODULE__), :_RateLaw) || include("background_models.jl")
-using FrequencyDomainWaveforms: TaylorF2
+using PhenomWaveforms: TaylorF2
 using ForwardDiff
 using Hubble:
     E,

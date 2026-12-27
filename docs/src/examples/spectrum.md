@@ -10,7 +10,7 @@ This example computes the one-sided strain spectral density $S_h(f)$ and dimensi
 
 ```@example spectrum
 using CairoMakie
-using FrequencyDomainWaveforms: IMRPhenomXAS_NRTidalv3
+using PhenomWaveforms: IMRPhenomXAS_NRTidalv3
 using GWBackground
 using GWDistributions:
     MadauDickinson,
