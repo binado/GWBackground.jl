@@ -1,6 +1,10 @@
 # Normalized isotropic ORF from the detector response tensors.
 # γ = 1 for co-located, co-aligned, L-shaped detectors. The closed form is the
 # tensor contraction of Allen & Romano, Phys. Rev. D 59, 102001 (1999), eq. (75).
+"""
+Factor 5/2 normalizing the isotropic overlap reduction function, so that `γ = 1` for
+co-located, co-aligned, L-shaped detectors.
+"""
 const NORMALIZED_ORF_SCALE = 5 / 2
 
 # Spherical Bessel combinations in Allen & Romano eq. (76). The direct form
