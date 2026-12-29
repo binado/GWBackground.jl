@@ -20,18 +20,25 @@ julia --project=. -e 'using Pkg; Pkg.test()'
 just test
 ```
 
+## API changes
+
+- Use `pair_correlation_uncertainty(estimator)` for the detector-pair uncertainties and `spectrum_uncertainty(Sₑ, f; observation_time)` for the combined spectrum.
+- Draw fixed spectra with `rand(rng, FixedSpectrumSimulation(estimator, injection))`.
+- `BackgroundMoments` exposes `strain_psd`, `intensity_second_moment_rate` and `observer_merger_rate`. The second field is the rate-weighted raw moment before detector projection. The DynamicPPL derived rate site is now `observer_merger_rate`.
+- Analytic face-on catalogs require an aligned-spin quadrupolar frequency-domain generator. The `intensity` and `project_background` functions still accept general frequency-domain waveforms.
+
 ## Usage
 
 ```julia
 using GWBackground
 using GWDistributions:
-    AbstractSourceFrameDensity,
+    AbstractRateDensity,
     GWDistributions,
     OrderedUniformSourceMassPair,
     Population
 
-struct ConstantRate <: AbstractSourceFrameDensity end
-GWDistributions.source_frame_density(::ConstantRate, z::Real, Λ) = Λ.R₀
+struct ConstantRate <: AbstractRateDensity end
+GWDistributions.rate_density(::ConstantRate, z::Real, Λ) = Λ.R₀
 
 frequencies = frequency_grid(20, 100, 5)
 masses = Population(OrderedUniformSourceMassPair(; low = 1.0, high = 2.5))
@@ -47,7 +54,7 @@ See the [documentation](https://binado.github.io/GWBackground.jl/dev/) for catal
 
 - Background spectrum and moment prediction (`CBCBackgroundSpectrumProblem`, `CBCBackgroundMomentsProblem`) with `MonteCarlo`, `ImportanceSampling`, or `InspiralApproximation`
 - Detector networks, overlap reduction functions (including Stokes overlaps), and effective network PSDs
-- Segmented compact-binary (`simulate` and cacheable stages) and fixed-spectrum (`simulation`) cross-correlation measurements
+- Segmented compact-binary (`simulate` and cacheable stages) and fixed-spectrum (`FixedSpectrumSimulation`) cross-correlation measurements
 - Gaussian cross-correlation likelihoods with configurable shot-noise models (`ShotNoise.None`, `Fixed`, `Projected`, `Full`) and QR compression
 - Optional `ForwardDiff` and `DynamicPPL` package extensions for gradient-based MCMC inference with Turing
 
