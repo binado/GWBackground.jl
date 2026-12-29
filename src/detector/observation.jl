@@ -4,17 +4,7 @@
 Return the spacing in Hz of a uniform frequency grid. The grid must have at least
 two bins. For a nonuniform grid, use [`bin_widths`](@ref).
 """
-function frequency_bin_width(frequencies::AbstractVector{<:Real})
-    f = Float64.(collect(frequencies))
-    length(f) >= 2 || throw(ArgumentError("at least two frequency bins are required"))
-    df = f[2] - f[1]
-    for k in 2:length(f)
-        d = f[k] - f[k - 1]
-        tol = 1.0e-6 * max(abs(df), 1.0)
-        abs(d - df) > tol && throw(ArgumentError("frequencies must be uniformly spaced"))
-    end
-    return df
-end
+frequency_bin_width(frequencies::AbstractVector{<:Real}) = step(_uniform_band(frequencies))
 
 # √(2 T Δf) for a uniform grid and an observation time in seconds or as a quantity.
 function _bin_scale(f, observation_time)
@@ -24,13 +14,13 @@ function _bin_scale(f, observation_time)
 end
 
 """
-    σ(Sₑ, f; observation_time) -> Vector{Float64}
+    spectrum_uncertainty(Sₑ, f; observation_time) -> Vector{Float64}
 
 Per-bin noise standard deviation ``\\sigma_i = S_{\\mathrm{eff}, i} / \\sqrt{2 T \\Delta f}`` of
 the network estimate of ``S_h``, from the network [`effective_psd`](@ref) `Sₑ` on the uniform
 grid `f` in Hz. `observation_time` is in seconds (or a quantity).
 """
-function σ(
+function spectrum_uncertainty(
     Sₑ::AbstractVector{<:Real},
     f::AbstractVector{<:Real};
     observation_time::_RealOrQuantity,
@@ -39,35 +29,40 @@ function σ(
 end
 
 """
-    σ(S₁, S₂, f; observation_time) -> Vector{Float64}
+    pair_correlation_uncertainty(S₁, S₂, f; observation_time) -> Vector{Float64}
 
 Detector-only cross-correlation noise standard deviation of one detector pair with noise
 PSDs `S₁` and `S₂`, ``\\sigma_i = \\sqrt{S_1 S_2} / ((2/5) \\sqrt{2 T \\Delta f})``.
 """
-function σ(
+function pair_correlation_uncertainty(
     S₁::AbstractVector{<:Real},
     S₂::AbstractVector{<:Real},
     f::AbstractVector{<:Real};
     observation_time::_RealOrQuantity,
 )
-    scale = (2 / 5) * _bin_scale(f, observation_time)
+    scale = ISOTROPIC_DETECTOR_RESPONSE * _bin_scale(f, observation_time)
     return @. sqrt(S₁ * S₂) / scale
 end
 
 """
-    σ(network, f; observation_time) -> Matrix{Float64}
+    pair_correlation_uncertainty(network, f; observation_time) -> Matrix{Float64}
 
 Detector-only per-pair cross-correlation noise standard deviations with shape
 `(npair, nfreq)` in [`detector_pairs`](@ref) order.
 """
-function σ(network::Network, f::AbstractVector{<:Real}; observation_time::_RealOrQuantity)
+function pair_correlation_uncertainty(
+    network::Network,
+    f::AbstractVector{<:Real};
+    observation_time::_RealOrQuantity,
+)
     pairs = detector_pairs(network)
-    isempty(pairs) && throw(ArgumentError("σ requires at least two detectors"))
+    isempty(pairs) &&
+        throw(ArgumentError("pair_correlation_uncertainty requires at least two detectors"))
     out = Matrix{Float64}(undef, length(pairs), length(f))
     for (p, (a, b)) in enumerate(pairs)
         S₁ = network[a].psd.(f; outside = :inf)
         S₂ = network[b].psd.(f; outside = :inf)
-        out[p, :] = σ(S₁, S₂, f; observation_time)
+        out[p, :] = pair_correlation_uncertainty(S₁, S₂, f; observation_time)
     end
     return out
 end

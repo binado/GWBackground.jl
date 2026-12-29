@@ -203,16 +203,23 @@ Flat `Vector{Float64}` of bin centers in Hz, in band order.
 frequencies(e::CrossCorrelationEstimator) = _flatten_bands(e.bands)
 
 """
-    σ(estimator::CrossCorrelationEstimator) -> Matrix{Float64}
+    pair_correlation_uncertainty(estimator::CrossCorrelationEstimator) -> Matrix{Float64}
 
 Detector-only per-pair noise standard deviations over the estimator's bands, with shape
 `(npair, nfreq)` in [`detector_pairs`](@ref) order, at the estimator's derived
 `observation_time`.
 """
-function σ(e::CrossCorrelationEstimator)
+function pair_correlation_uncertainty(e::CrossCorrelationEstimator)
     return reduce(
         hcat,
-        map(band -> σ(e.network, band; observation_time = e.observation_time), e.bands),
+        map(
+            band -> pair_correlation_uncertainty(
+                e.network,
+                band;
+                observation_time = e.observation_time,
+            ),
+            e.bands,
+        ),
     )
 end
 

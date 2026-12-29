@@ -66,20 +66,20 @@ end
             (f -> 4.0e-46 * f^(-7 / 3)).([10.0, 20.0, 40.0, 80.0, 160.0]),
         )
         matched = _model(catalog)
-        spectrum = _spectrum(matched, _FREQS, _Λ)
+        spectrum = _strain_psd(matched, _FREQS, _Λ)
         moment = _second_moment(matched, _FREQS, _Λ)
         @test _expected_ess(matched, _Λ) ≈ 1.0
         @test all(spectrum .> 0)
         @test moment ≈ transpose(moment)
         @test _total_rate(matched, _Λ) > 0
         louder = merge(_Λ, (; R₀ = 200.0))
-        @test _spectrum(matched, _FREQS, louder) ≈ 2 .* spectrum
+        @test _strain_psd(matched, _FREQS, louder) ≈ 2 .* spectrum
         @test _total_rate(matched, louder) ≈ 2 * _total_rate(matched, _Λ)
         farther = merge(_Λ, (; H₀ = 2 * _Λ.H₀))
-        @test _spectrum(matched, _FREQS, farther) ≈ spectrum ./ 2
+        @test _strain_psd(matched, _FREQS, farther) ≈ spectrum ./ 2
         # A constant distance ratio rescales the spectrum by its inverse square.
         dimmer = _model(catalog; distance_ratio = (z, Λ) -> Λ.ratio)
-        @test _spectrum(dimmer, _FREQS, merge(_Λ, (; ratio = 2.0))) ≈ spectrum ./ 4
+        @test _strain_psd(dimmer, _FREQS, merge(_Λ, (; ratio = 2.0))) ≈ spectrum ./ 4
         @test_throws ArgumentError _catalog_background(
             catalog;
             num_redshift_nodes = 4,
@@ -88,7 +88,7 @@ end
             maximum_redshift = 1.0,
         )
         # Observed frequency below catalog minimum throws, as do duplicate/1-element reference frequencies.
-        @test_throws ArgumentError _spectrum(matched, [5.0, 20.0], _Λ)
+        @test_throws ArgumentError _strain_psd(matched, [5.0, 20.0], _Λ)
         @test_throws ArgumentError ReferenceIntensityCatalog(;
             frequencies = [10.0],
             intensity = fill(1.0e-46, 1, 1),
@@ -115,7 +115,7 @@ end
             maximum_redshift = 2.0,
             cosmology = FlatWCDM,
         )
-        @test _spectrum(wcdm_model, _FREQS, merge(_Λ, (; w0 = -0.8))) ≉ spectrum
+        @test _strain_psd(wcdm_model, _FREQS, merge(_Λ, (; w0 = -0.8))) ≉ spectrum
 
         # A callable reparametrises the cosmology; a type is built from `Λ` without dynamic
         # dispatch, and a callable that does not return a cosmology is rejected.
@@ -127,7 +127,7 @@ end
             maximum_redshift = 2.0,
             cosmology = Λ -> FlatLCDM(100 * Λ.h, Λ.Ωₘ),
         )
-        @test _spectrum(reduced, _FREQS, (; h = _Λ.H₀ / 100, Ωₘ = _Λ.Ωₘ, R₀ = _Λ.R₀)) ≈
+        @test _strain_psd(reduced, _FREQS, (; h = _Λ.H₀ / 100, Ωₘ = _Λ.Ωₘ, R₀ = _Λ.R₀)) ≈
             spectrum
         @inferred _spectrum_solver(matched, _FREQS)(_Λ)
         not_a_cosmology = _catalog_background(
@@ -138,9 +138,9 @@ end
             maximum_redshift = 1.0,
             cosmology = Λ -> Λ.H₀,
         )
-        @test_throws TypeError _spectrum(not_a_cosmology, [20.0, 40.0], _Λ)
+        @test_throws TypeError _strain_psd(not_a_cosmology, [20.0, 40.0], _Λ)
 
-        # Differentiating intensity_second_moment w.r.t. R₀ or H₀.
+        # Differentiating intensity_second_moment_rate w.r.t. R₀ or H₀.
         dR0 = ForwardDiff.derivative(
             r -> _second_moment(matched, _FREQS, merge(_Λ, (; R₀ = r)))[1, 2],
             _Λ.R₀,
@@ -167,7 +167,7 @@ end
         shifted = _model(catalog; intrinsic = Λ -> mass_law(1.2, 1.7))
         evaluation = GWBackground._evaluate(_spectrum_solver(shifted, _FREQS), _Λ)
         @test evaluation.importance_relative_ess ≈ 0.5
-        @test _spectrum(shifted, _FREQS, _Λ) ≉ _spectrum(_model(catalog), _FREQS, _Λ)
+        @test _strain_psd(shifted, _FREQS, _Λ) ≉ _strain_psd(_model(catalog), _FREQS, _Λ)
     end
 
     @testset "parameter-dependent importance weights are differentiable" begin
@@ -180,7 +180,7 @@ end
             source_frame_mass_2 = _FLAT,
         )
         model = _model(catalog; intrinsic = target)
-        spectrum_at(μ) = _spectrum(model, _FREQS, merge(_Λ, (; μ)))[2]
+        spectrum_at(μ) = _strain_psd(model, _FREQS, merge(_Λ, (; μ)))[2]
         μ0 = 1.7
         gradient = ForwardDiff.derivative(spectrum_at, μ0)
         step = 1.0e-5
@@ -242,13 +242,13 @@ end
             100.0,
         )
         # Observed band above the catalog band.
-        @test_throws ArgumentError _spectrum(_model(catalog), [20.0, 320.0], _Λ)
+        @test_throws ArgumentError _strain_psd(_model(catalog), [20.0, 320.0], _Λ)
         # A NaN target density is an error for a direct solve.
         nan_target(Λ) = Population(;
             source_frame_mass_1 = _LogDensity(m -> m < 2 ? NaN : 0.0),
             source_frame_mass_2 = _FLAT,
         )
-        @test_throws ArgumentError _spectrum(
+        @test_throws ArgumentError _strain_psd(
             _model(catalog; intrinsic = nan_target),
             _FREQS,
             _Λ,
@@ -286,7 +286,7 @@ end
             minimum_redshift = 0.1,
             maximum_redshift = 1.0,
         )
-        @test_throws MethodError _spectrum(bad_rate, [20.0, 40.0], _Λ)
+        @test_throws MethodError _strain_psd(bad_rate, [20.0, 40.0], _Λ)
     end
 
     @testset "catalog distances follow the cosmology solution" begin

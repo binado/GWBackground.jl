@@ -28,9 +28,9 @@ using TestItems
         project_background,
         select_network,
         simulate,
-        simulation,
+        FixedSpectrumSimulation,
         split_events_into_segments,
-        σ
+        pair_correlation_uncertainty
     using GWDistributions: JULIAN_YEAR_SEC, Population
     using Distributions: MvNormal, cov, logpdf, mean, var
     using LinearAlgebra: Diagonal, I, Symmetric, diag, eigen, logdet
@@ -147,8 +147,12 @@ end
         @test estimator.observation_time === 1000.0
         @test _likelihood_estimator(_DETECTORS, frequencies, 0.4).observation_time ≈
             0.4 * JULIAN_YEAR_SEC rtol = 1.0e-15
-        @test σ(estimator) ==
-            σ(_DETECTORS, frequencies; observation_time = estimator.observation_time)
+        @test pair_correlation_uncertainty(estimator) ==
+            pair_correlation_uncertainty(
+                _DETECTORS,
+                frequencies;
+                observation_time = estimator.observation_time,
+            )
 
         # Segmentations with equal total duration share noise, families, likelihoods and
         # noise-free fixed power; only the per-segment count metadata differs.
@@ -166,10 +170,11 @@ end
         reference = first(segmentations)
         X = expected_cross_correlation(_family(reference, model), _Λ) .*
             [1.1 0.9; 0.8 1.2; 1.3 0.7]
-        spectrum = _spectrum(model, frequencies, _Λ)
+        spectrum = _strain_psd(model, frequencies, _Λ)
         for e in segmentations
             @test e.observation_time ≈ reference.observation_time rtol = 1.0e-14
-            @test σ(e) ≈ σ(reference) rtol = 1.0e-14
+            @test pair_correlation_uncertainty(e) ≈
+                pair_correlation_uncertainty(reference) rtol = 1.0e-14
             for shot_noise in (ShotNoise.None(), ShotNoise.Full())
                 family = _family(e, model; shot_noise)
                 family_ref = _family(reference, model; shot_noise)
@@ -177,10 +182,13 @@ end
                 @test loglikelihood(likelihood(family, X), _Λ) ≈
                     loglikelihood(likelihood(family_ref, X), _Λ) rtol = 1.0e-12
             end
-            noise_free = rand(Xoshiro(5), simulation(e, FixedSpectrumInjection(spectrum)))
+            noise_free = rand(
+                Xoshiro(5),
+                FixedSpectrumSimulation(e, FixedSpectrumInjection(spectrum)),
+            )
             reference_draw = rand(
                 Xoshiro(6),
-                simulation(reference, FixedSpectrumInjection(spectrum)),
+                FixedSpectrumSimulation(reference, FixedSpectrumInjection(spectrum)),
             )
             @test length(noise_free.segment_counts) == e.num_segments
             @test noise_free.X == reference_draw.X
@@ -215,8 +223,11 @@ end
                 TaylorF2(),
             )
             family = _family(e, _POWER_LAW)
-            spectrum = _spectrum(_POWER_LAW, GWBackground.frequencies(e), toy_Λ)
-            measurement = rand(Xoshiro(1), simulation(e, FixedSpectrumInjection(spectrum)))
+            spectrum = _strain_psd(_POWER_LAW, GWBackground.frequencies(e), toy_Λ)
+            measurement = rand(
+                Xoshiro(1),
+                FixedSpectrumSimulation(e, FixedSpectrumInjection(spectrum)),
+            )
             X = measurement.X
             @test cross_correlation_vector(family, X) ≈ mean(family(toy_Λ)) rtol = 1.0e-12
             @test isfinite(loglikelihood(likelihood(family, measurement), toy_Λ))
@@ -246,26 +257,26 @@ end
             num_segments = 50,
             segment_duration = 2.0e5,
         )
-        spectrum = _spectrum(model, frequencies, _Λ)
+        spectrum = _strain_psd(model, frequencies, _Λ)
         injection = FixedSpectrumInjection(spectrum)
         family = _family(estimator, model; mask)
         gaussian = family(_Λ)
 
         # Noise-free fixed power is the family mean on counted entries and Γ Sₕ on the full grid.
-        noise_free = rand(MersenneTwister(7), simulation(estimator, injection))
+        noise_free = rand(MersenneTwister(7), FixedSpectrumSimulation(estimator, injection))
         @test GWBackground.frequencies(noise_free) == frequencies
         @test noise_free.X ≈ expected_cross_correlation(family, _Λ) rtol = 1.0e-13
         @test cross_correlation_vector(family, noise_free.X) ≈ mean(gaussian) rtol = 1.0e-13
 
         # Squared detector standard deviations are the counted detector variance.
-        sigma = σ(estimator)
+        sigma = pair_correlation_uncertainty(estimator)
         counted_sigma = vec(permutedims(sigma))[findall(vec(permutedims(mask)))]
         @test diag(covariance_components(family, _Λ).detector) ≈
             counted_sigma.^2 rtol = 1.0e-14
         @test var(gaussian) ≈ counted_sigma.^2 rtol = 1.0e-14
 
         # Noisy fixed draws scatter about the family mean with the family's detector variance.
-        noisy = simulation(estimator, injection; detector_noise = true)
+        noisy = FixedSpectrumSimulation(estimator, injection; detector_noise = true)
         rng = Xoshiro(2024)
         num_draws = 4000
         residuals = reduce(
@@ -375,7 +386,7 @@ end
         @test expected_fn(_Λ) == expected_mat
         @test expected_cross_correlation(full, _Λ) ≈ expected_mat
 
-        spectrum = _spectrum(model, frequencies, _Λ)
+        spectrum = _strain_psd(model, frequencies, _Λ)
         signal = cross_correlation_vector(none, expected_mat)
         @test length(signal) == 6
         @test network_spectral_density_estimator(expected_mat, _DETECTORS, frequencies) ≈
@@ -547,7 +558,11 @@ end
 
         # Out-of-band (infinite PSD) bins are dropped automatically
         oob_freqs = [1.0, 2.0, 3.0, 4.0, 5.0]
-        sigma = σ(_DETECTORS, oob_freqs; observation_time = JULIAN_YEAR_SEC)
+        sigma = pair_correlation_uncertainty(
+            _DETECTORS,
+            oob_freqs;
+            observation_time = JULIAN_YEAR_SEC,
+        )
         in_band = isfinite.(sigma)
         @test any(in_band) && !all(in_band)
         oob_corr = _family(_likelihood_estimator(_DETECTORS, oob_freqs, 1.0), _POWER_LAW)
@@ -612,11 +627,11 @@ end
         frequencies = [30.0, 60.0]
         estimator = _likelihood_estimator(_DETECTORS, frequencies, 1.0)
         corr = _family(estimator, model; shot_noise = ShotNoise.Fixed(_Λ))
-        spectrum_1 = _spectrum(model, frequencies, _Λ)
-        spectrum_2 = _spectrum(model, frequencies, merge(_Λ, (; R₀ = 60.0)))
+        spectrum_1 = _strain_psd(model, frequencies, _Λ)
+        spectrum_2 = _strain_psd(model, frequencies, merge(_Λ, (; R₀ = 60.0)))
         m1 = rand(
             MersenneTwister(11),
-            simulation(
+            FixedSpectrumSimulation(
                 estimator,
                 FixedSpectrumInjection(spectrum_1);
                 detector_noise = true,
@@ -624,7 +639,7 @@ end
         )
         m2 = rand(
             MersenneTwister(12),
-            simulation(
+            FixedSpectrumSimulation(
                 estimator,
                 FixedSpectrumInjection(spectrum_2);
                 detector_noise = true,
@@ -965,14 +980,14 @@ end
             )
             estimator = _likelihood_estimator(_DETECTORS, frequencies, observation_time)
             corr = _family(estimator, uniform_bg; mask = active_mask, shot_noise)
-            injection = FixedSpectrumInjection(_spectrum(
+            injection = FixedSpectrumInjection(_strain_psd(
                 uniform_bg,
                 frequencies,
                 Λ_uniform,
             ))
             sim = rand(
                 MersenneTwister(101),
-                simulation(estimator, injection; detector_noise = true),
+                FixedSpectrumSimulation(estimator, injection; detector_noise = true),
             )
             X = sim.X
             x = cross_correlation_vector(corr, X)
@@ -987,7 +1002,7 @@ end
                 loglikelihood(ℒ, Λ_uniform)
             @test loglikelihood(ℒ_ref, Λ_uniform) ≈ ref_score rtol = 1.0e-13
             @test eval.loglikelihood ≈ ref_score rtol = 1.0e-13
-            @test eval.total_merger_rate ≈ _total_rate(uniform_bg, Λ_uniform)
+            @test eval.observer_merger_rate ≈ _total_rate(uniform_bg, Λ_uniform)
             @test eval.importance_relative_ess == 1.0
 
             grad_ll = ForwardDiff.gradient(
@@ -1010,14 +1025,14 @@ end
             )
             estimator = _likelihood_estimator(_DETECTORS, rew_freqs, observation_time)
             corr = _family(estimator, reweighted_bg; mask = pair_mask, shot_noise)
-            injection = FixedSpectrumInjection(_spectrum(
+            injection = FixedSpectrumInjection(_strain_psd(
                 reweighted_bg,
                 rew_freqs,
                 Λ_reweighted,
             ))
             sim = rand(
                 MersenneTwister(102),
-                simulation(estimator, injection; detector_noise = true),
+                FixedSpectrumSimulation(estimator, injection; detector_noise = true),
             )
             X = sim.X
             x = cross_correlation_vector(corr, X)
@@ -1028,7 +1043,7 @@ end
             @test loglikelihood(ℒ, Λ_reweighted) ≈ ref_score rtol = 1.0e-13
             @test loglikelihood(likelihood(corr, sim), Λ_reweighted) ==
                 loglikelihood(ℒ, Λ_reweighted)
-            @test eval.total_merger_rate ≈ _total_rate(reweighted_bg, Λ_reweighted)
+            @test eval.observer_merger_rate ≈ _total_rate(reweighted_bg, Λ_reweighted)
             @test eval.importance_relative_ess ≈ _expected_ess(reweighted_bg, Λ_reweighted)
 
             grad_ll = ForwardDiff.gradient(
@@ -1054,10 +1069,10 @@ end
             )
             estimator = _likelihood_estimator(_DETECTORS, frequencies, observation_time)
             corr = _family(estimator, bg; mask = pair_mask)
-            injection = FixedSpectrumInjection(_spectrum(bg, frequencies, Λ_bg))
+            injection = FixedSpectrumInjection(_strain_psd(bg, frequencies, Λ_bg))
             sim = rand(
                 MersenneTwister(103),
-                simulation(estimator, injection; detector_noise = true),
+                FixedSpectrumSimulation(estimator, injection; detector_noise = true),
             )
             X = sim.X
             x = cross_correlation_vector(corr, X)
@@ -1067,7 +1082,7 @@ end
 
             @test loglikelihood(ℒ, Λ_bg) ≈ ref_score rtol = 1.0e-13
             @test loglikelihood(likelihood(corr, sim), Λ_bg) == loglikelihood(ℒ, Λ_bg)
-            @test eval.total_merger_rate === nothing
+            @test eval.observer_merger_rate === nothing
             @test eval.importance_relative_ess === nothing
             @test ForwardDiff.gradient(θ -> loglikelihood(ℒ, extract(θ)), θ0) ≈
                 ForwardDiff.gradient(θ -> logpdf(corr(extract(θ)), x), θ0) rtol = 1.0e-12

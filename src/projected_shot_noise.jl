@@ -1,24 +1,24 @@
-_mean_spectrum_nodes(prepared::_PreparedCatalog) = INCLINATION_MEAN .*
+_mean_spectrum_nodes(prepared::_PreparedIntensityCatalog) = MEAN_QUADRUPOLE_INTENSITY .*
     prepared.draws.node_intensity
 
 function _reduced_shot_covariance(shot, weights)
     r = size(shot.basis, 2)
-    return Symmetric(reshape(_contract_intensity(shot.nodes, weights), r, r))
+    return Symmetric(reshape(_weighted_intensity_sum(shot.nodes, weights), r, r))
 end
 
 # Mean, reduced shot covariance and total rate at `Λ` from the fixed node responses.
 function _projected_prediction(family, Λ::NamedTuple)
     prepared = family.solver.prepared
     shot = family.shot
-    state = _kernel_state(prepared, Λ)
+    state = _redshift_integrand(prepared, Λ)
     sol = _distance_solution(prepared, state)
     return (;
-        spectral_density = _contract_intensity(shot.mean_nodes, state.kernel),
+        strain_psd = _weighted_intensity_sum(shot.mean_nodes, state.kernel),
         reduced = _reduced_shot_covariance(
             shot,
             _second_moment_weights(prepared, state, sol),
         ),
-        total_merger_rate = _total_merger_rate(prepared, state, sol),
+        observer_merger_rate = _observer_merger_rate(prepared, state, sol),
     )
 end
 
@@ -53,8 +53,8 @@ end
 
 function Distributions._logpdf(d::_ProjectedNormal, data::AbstractVector{<:Real})
     x = (data .- d.μ) ./ d.detector_std
-    y = _contract_intensity(transpose(d.basis), x)
-    complement = x - _contract_intensity(d.basis, y)
+    y = _weighted_intensity_sum(transpose(d.basis), x)
+    complement = x - _weighted_intensity_sum(d.basis, y)
     sqmahal = sum(abs2, complement) + sum(abs2, d.factor.L \ y)
     logdetcov = d.detector_logdet + logdet(d.factor)
     return -(length(d) * log(2π) + logdetcov + sqmahal) / 2

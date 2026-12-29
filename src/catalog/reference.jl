@@ -117,6 +117,7 @@ end
 """
     ReferenceIntensityCatalog(frequencies, generator, samples; kwargs...)
 
+The analytic inclination moments require an aligned-spin quadrupolar generator.
 Generate face-on intensities with `intensity`. The waveform uses
 `reference_redshift` to convert `source_frame_mass_1` and `source_frame_mass_2` to
 detector-frame masses. If `samples` supplies `detector_frame_mass_1/2` or `mass_1/2`
@@ -133,7 +134,7 @@ same coordinates.
 """
 function ReferenceIntensityCatalog(
     frequencies::AbstractRange{<:Real},
-    generator::AbstractWaveformGenerator{FrequencyDomain},
+    generator::AlignedSpinQuadrupolarWaveformGenerator{FrequencyDomain},
     samples::NamedTuple;
     proposal::Population,
     reference_redshift::Real,
@@ -167,7 +168,7 @@ end
 
 function ReferenceIntensityCatalog(
     frequencies::AbstractRange{<:Real},
-    generator::AbstractWaveformGenerator{FrequencyDomain},
+    generator::AlignedSpinQuadrupolarWaveformGenerator{FrequencyDomain},
     samples::StructVector{<:NamedTuple};
     kwargs...,
 )
@@ -318,19 +319,19 @@ end
 ImportanceSampling(catalog; kwargs...) = ImportanceSampling(; catalog, kwargs...)
 
 # Mean intensity of equally weighted draws, interpolated to the redshift nodes.
-struct _ProposalDraws
+struct _EqualWeightDraws
     node_intensity::Matrix{Float64}
 end
 
 # Draws reweighted to `intrinsic(Λ)`.
-struct _ReweightedDraws{I}
+struct _ImportanceWeightedDraws{I}
     intrinsic::I
     proposal_log_density::Vector{Float64}
 end
 
 # Everything about a catalog, a window and an observed grid that does not depend on `Λ`.
-struct _PreparedCatalog{
-    R <: AbstractSourceFrameDensity,
+struct _PreparedIntensityCatalog{
+    R <: AbstractRateDensity,
     K,
     P,
     C <: ReferenceIntensityCatalog,
@@ -342,18 +343,21 @@ struct _PreparedCatalog{
     catalog::C
     redshift::Vector{Float64}
     redshift_weights::Vector{Float64}
-    amplitude::Vector{Float64}
+    intensity_scale::Vector{Float64}
     interp_index::Matrix{Int}
     interp_fraction::Matrix{Float64}
     draws::D
 end
 
-struct _CatalogSpectrumSolver{P <: _PreparedCatalog}
+struct _CatalogSpectrumSolver{P <: _PreparedIntensityCatalog}
     prepared::P
 end
 
 # `gram` is the equal-weight Gram matrix, or `nothing` when the weights depend on `Λ`.
-struct _CatalogMomentsSolver{P <: _PreparedCatalog, G <: Union{Nothing, Matrix{Float64}}}
+struct _CatalogMomentsSolver{
+    P <: _PreparedIntensityCatalog,
+    G <: Union{Nothing, Matrix{Float64}},
+}
     prepared::P
     gram::G
 end
@@ -391,24 +395,27 @@ function _prepare_catalog(problem::PredictionProblem, algorithm::_CatalogAlgorit
         algorithm.maximum_redshift,
         algorithm.num_redshift_nodes,
     )
-    scale_factor = @. (1 + redshift) / (1 + catalog.reference_redshift)
-    amplitude = scale_factor.^4
-    query = log.(observed) .+ log.(scale_factor)'
-    interp_index, interp_fraction = _precompute_log_interp(query, log.(catalog.frequencies))
-    return _PreparedCatalog(
+    redshift_ratio = @. (1 + redshift) / (1 + catalog.reference_redshift)
+    intensity_scale = redshift_ratio.^4
+    log_f_ref = log.(observed) .+ log.(redshift_ratio)'
+    interp_index, interp_fraction = _precompute_log_interp(
+        log_f_ref,
+        log.(catalog.frequencies),
+    )
+    return _PreparedIntensityCatalog(
         problem.merger_rate,
         problem.cosmology,
         problem.distance_ratio,
         catalog,
         redshift,
         redshift_weights,
-        amplitude,
+        intensity_scale,
         interp_index,
         interp_fraction,
         _prepare_draws(
             algorithm,
             problem.intrinsic,
-            amplitude,
+            intensity_scale,
             interp_index,
             interp_fraction,
         ),
@@ -418,7 +425,7 @@ end
 function _prepare_draws(
     algorithm::MonteCarlo,
     intrinsic,
-    amplitude,
+    intensity_scale,
     interp_index,
     interp_fraction,
 )
@@ -428,9 +435,9 @@ function _prepare_draws(
                 "proposal. Use ImportanceSampling to change it.",
         ))
     intensity = algorithm.catalog.intensity
-    mean_intensity = _contract_intensity(intensity, _uniform_weights(intensity))
-    return _ProposalDraws(_node_intensity(
-        amplitude,
+    mean_intensity = _weighted_intensity_sum(intensity, _uniform_weights(intensity))
+    return _EqualWeightDraws(_redshifted_mean_intensity(
+        intensity_scale,
         interp_index,
         interp_fraction,
         mean_intensity,
@@ -445,10 +452,10 @@ function _prepare_draws(algorithm::ImportanceSampling, intrinsic, _, _, _)
         throw(ArgumentError(
             "every catalog draw must have a finite log density under the catalog proposal",
         ))
-    return _ReweightedDraws(intrinsic, log_density)
+    return _ImportanceWeightedDraws(intrinsic, log_density)
 end
 
-_prepare_gram(algorithm::MonteCarlo) = _weighted_gram(
+_prepare_gram(algorithm::MonteCarlo) = _intensity_second_moment(
     algorithm.catalog.intensity,
     _uniform_weights(algorithm.catalog.intensity),
 )
@@ -456,13 +463,19 @@ _prepare_gram(::ImportanceSampling) = nothing
 
 _uniform_weights(intensity) = fill(1 / size(intensity, 2), size(intensity, 2))
 
-_weighted_gram(intensity, weights) = (intensity .* weights') * transpose(intensity)
+_intensity_second_moment(intensity, weights) = (intensity .* weights') *
+    transpose(intensity)
 
 # Log importance ratios for one `Λ`, or `nothing` for equal weights, which never build a
 # length-n vector. `strict = false` lets NaN/`+Inf` propagate during sampling.
-_log_ratios(::_ProposalDraws, ::ReferenceIntensityCatalog, ::NamedTuple; strict) = nothing
+_log_ratios(
+    ::_EqualWeightDraws,
+    ::ReferenceIntensityCatalog,
+    ::NamedTuple;
+    strict,
+) = nothing
 function _log_ratios(
-    draws::_ReweightedDraws,
+    draws::_ImportanceWeightedDraws,
     catalog::ReferenceIntensityCatalog,
     Λ::NamedTuple;
     strict::Bool,
@@ -478,7 +491,7 @@ function _log_ratios(
     strict && _check_log_weights(log_ratios)
     return log_ratios
 end
-_log_ratios(prepared::_PreparedCatalog, Λ::NamedTuple; strict::Bool) = _log_ratios(
+_log_ratios(prepared::_PreparedIntensityCatalog, Λ::NamedTuple; strict::Bool) = _log_ratios(
     prepared.draws,
     prepared.catalog,
     Λ;
@@ -492,12 +505,17 @@ _draw_weights(log_ratios::AbstractVector) = exp.(log_ratios) ./ length(log_ratio
 _relative_ess(::Nothing; strict::Bool) = 1.0
 _relative_ess(log_ratios::AbstractVector; strict::Bool) = relative_ess(log_ratios; strict)
 
-function _node_intensity(amplitude, interp_index, interp_fraction, mean_intensity)
+function _redshifted_mean_intensity(
+    intensity_scale,
+    interp_index,
+    interp_fraction,
+    mean_intensity,
+)
     nfreq, nnode = size(interp_index)
     T = promote_type(eltype(mean_intensity), Float64)
     out = Matrix{T}(undef, nfreq, nnode)
     @inbounds for node in 1:nnode
-        scale = amplitude[node]
+        scale = intensity_scale[node]
         for bin in 1:nfreq
             idx = interp_index[bin, node]
             if idx == 0
@@ -512,23 +530,32 @@ function _node_intensity(amplitude, interp_index, interp_fraction, mean_intensit
     return out
 end
 
-_node_intensity(prepared::_PreparedCatalog, ::Nothing) = prepared.draws.node_intensity
-_node_intensity(prepared::_PreparedCatalog, weights::AbstractVector) = _node_intensity(
-    prepared.amplitude,
+_redshifted_mean_intensity(
+    prepared::_PreparedIntensityCatalog,
+    ::Nothing,
+) = prepared.draws.node_intensity
+_redshifted_mean_intensity(
+    prepared::_PreparedIntensityCatalog,
+    weights::AbstractVector,
+) = _redshifted_mean_intensity(
+    prepared.intensity_scale,
     prepared.interp_index,
     prepared.interp_fraction,
-    _contract_intensity(prepared.catalog.intensity, weights),
+    _weighted_intensity_sum(prepared.catalog.intensity, weights),
 )
 
-_spectrum(prepared::_PreparedCatalog, kernel, weights) = INCLINATION_MEAN .*
-    (_node_intensity(prepared, weights) * kernel)
+_strain_psd(
+    prepared::_PreparedIntensityCatalog,
+    kernel,
+    weights,
+) = MEAN_QUADRUPOLE_INTENSITY .* (_redshifted_mean_intensity(prepared, weights) * kernel)
 
 # Quantities on the redshift nodes for one `Λ`. `kernel` includes the quadrature weights.
-function _kernel_state(prepared::_PreparedCatalog, Λ::NamedTuple)
+function _redshift_integrand(prepared::_PreparedIntensityCatalog, Λ::NamedTuple)
     (; redshift, redshift_weights, catalog) = prepared
     cosmo = _cosmology(prepared.cosmology, Λ)
-    rate = source_frame_density(prepared.merger_rate, redshift, Λ)
-    ratio = _distance_ratios(prepared.distance_ratio, redshift, Λ)
+    rate = rate_density(prepared.merger_rate, redshift, Λ)
+    ratio = _gw_to_em_distance_ratios(prepared.distance_ratio, redshift, Λ)
     kernel = redshift_weights .*
         phinney_kernel(redshift, rate, ratio, cosmo, catalog.reference_distance)
     return (; cosmo, rate, ratio, kernel)
@@ -538,27 +565,33 @@ end
 # lookback time.
 const _DISTANCE_SOLVER = BackgroundSolver(; lookback = false)
 
-_distance_solution(prepared::_PreparedCatalog, state) = solve(
+_distance_solution(prepared::_PreparedIntensityCatalog, state) = solve(
     state.cosmo,
     _DISTANCE_SOLVER;
     grid = prepared.redshift,
 )
 
-_total_merger_rate(prepared::_PreparedCatalog, state, sol) = total_merger_rate(
+_observer_merger_rate(
+    prepared::_PreparedIntensityCatalog,
+    state,
     sol,
-    prepared.redshift_weights,
-    state.rate,
-)
+) = observer_merger_rate(sol, prepared.redshift_weights, state.rate)
 
-function _second_moment_weights(prepared::_PreparedCatalog, state, sol)
+function _second_moment_weights(prepared::_PreparedIntensityCatalog, state, sol)
     gw_distance = state.ratio .* luminosity_distance(sol)
     return @. state.kernel * (prepared.catalog.reference_distance / gw_distance)^2
 end
 
-# Add an interpolated node Gram, including the node's squared amplitude.
-function _add_node_second_moment!(moment, prepared::_PreparedCatalog, gram, node, weight)
+# Add an interpolated node Gram, including the node's squared intensity scale.
+function _add_node_second_moment!(
+    moment,
+    prepared::_PreparedIntensityCatalog,
+    gram,
+    node,
+    weight,
+)
     nfreq = size(prepared.interp_index, 1)
-    coeff = weight * prepared.amplitude[node]^2
+    coeff = weight * prepared.intensity_scale[node]^2
     @inbounds for b2 in 1:nfreq
         j = prepared.interp_index[b2, node]
         j == 0 && continue
@@ -583,26 +616,26 @@ function _add_node_second_moment!(moment, prepared::_PreparedCatalog, gram, node
     return moment
 end
 
-function _second_moment(prepared::_PreparedCatalog, gram, variance_kernel)
+function _second_moment(prepared::_PreparedIntensityCatalog, gram, second_moment_weights)
     nfreq, nnode = size(prepared.interp_index)
-    T = promote_type(eltype(gram), eltype(variance_kernel))
+    T = promote_type(eltype(gram), eltype(second_moment_weights))
     moment = zeros(T, nfreq, nfreq)
     for node in 1:nnode
-        _add_node_second_moment!(moment, prepared, gram, node, variance_kernel[node])
+        _add_node_second_moment!(moment, prepared, gram, node, second_moment_weights[node])
     end
-    return INCLINATION_RAW_SECOND_MOMENT .* moment
+    return MEAN_SQUARED_QUADRUPOLE_INTENSITY .* moment
 end
 
 _gram(solver::_CatalogMomentsSolver, ::Nothing) = solver.gram
-_gram(solver::_CatalogMomentsSolver, weights::AbstractVector) = _weighted_gram(
+_gram(solver::_CatalogMomentsSolver, weights::AbstractVector) = _intensity_second_moment(
     solver.prepared.catalog.intensity,
     weights,
 )
 
 # The spectrum alone needs neither distances nor the total rate.
-function _catalog_spectrum(prepared::_PreparedCatalog, Λ::NamedTuple)
-    kernel = _kernel_state(prepared, Λ).kernel
-    return _spectrum(
+function _catalog_spectrum(prepared::_PreparedIntensityCatalog, Λ::NamedTuple)
+    kernel = _redshift_integrand(prepared, Λ).kernel
+    return _strain_psd(
         prepared,
         kernel,
         _draw_weights(_log_ratios(prepared, Λ; strict = true)),
@@ -611,18 +644,18 @@ end
 
 function _catalog_moments(solver::_CatalogMomentsSolver, Λ::NamedTuple; strict::Bool)
     prepared = solver.prepared
-    state = _kernel_state(prepared, Λ)
+    state = _redshift_integrand(prepared, Λ)
     sol = _distance_solution(prepared, state)
     log_ratios = _log_ratios(prepared, Λ; strict)
     weights = _draw_weights(log_ratios)
     moments = BackgroundMoments(
-        _spectrum(prepared, state.kernel, weights),
+        _strain_psd(prepared, state.kernel, weights),
         _second_moment(
             prepared,
             _gram(solver, weights),
             _second_moment_weights(prepared, state, sol),
         ),
-        _total_merger_rate(prepared, state, sol),
+        _observer_merger_rate(prepared, state, sol),
     )
     return moments, _relative_ess(log_ratios; strict)
 end
@@ -643,12 +676,12 @@ _spectral_density(solver::_CatalogMomentsSolver, Λ::NamedTuple) = _catalog_spec
 # Likelihood evaluations reject bad importance ratios through a NaN ESS instead of throwing.
 function _evaluate(solver::_CatalogSpectrumSolver, Λ::NamedTuple)
     prepared = solver.prepared
-    state = _kernel_state(prepared, Λ)
+    state = _redshift_integrand(prepared, Λ)
     log_ratios = _log_ratios(prepared, Λ; strict = false)
     return (;
-        spectral_density = _spectrum(prepared, state.kernel, _draw_weights(log_ratios)),
-        intensity_second_moment = nothing,
-        total_merger_rate = _total_merger_rate(
+        strain_psd = _strain_psd(prepared, state.kernel, _draw_weights(log_ratios)),
+        intensity_second_moment_rate = nothing,
+        observer_merger_rate = _observer_merger_rate(
             prepared,
             state,
             _distance_solution(prepared, state),
@@ -664,7 +697,7 @@ end
 
 # Matrix-vector contraction for intensity matrices. A ForwardDiff.Dual overload lives in
 # `ext/GWBackgroundForwardDiffExt.jl` so ForwardDiff stays a weak dependency.
-function _contract_intensity(A::AbstractMatrix{<:Real}, weights::AbstractVector{<:Real})
+function _weighted_intensity_sum(A::AbstractMatrix{<:Real}, weights::AbstractVector{<:Real})
     length(weights) == size(A, 2) ||
         throw(DimensionMismatch("weight length must match intensity sample dimension"))
     return A * weights

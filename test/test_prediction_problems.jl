@@ -18,14 +18,14 @@ using TestItems
         intensity,
         with_luminosity_distance
     using GWDistributions:
-        AbstractSourceFrameDensity,
+        AbstractRateDensity,
         GWDistributions,
         JULIAN_YEAR_SEC,
         MadauDickinson,
         OrderedUniformSourceMassPair,
         Population,
         RedshiftDistribution,
-        source_frame_density
+        rate_density
     using StructArrays: StructArray
     using Distributions: Normal, Uniform
 
@@ -77,10 +77,10 @@ using TestItems
     end
 
     # Counts vectorized rate evaluations. A table over redshift would add a call.
-    struct _CountedRate <: AbstractSourceFrameDensity
+    struct _CountedRate <: AbstractRateDensity
         calls::Base.RefValue{Int}
     end
-    function GWDistributions.source_frame_density(
+    function GWDistributions.rate_density(
         law::_CountedRate,
         z::AbstractVector{<:Real},
         Λ::NamedTuple,
@@ -122,7 +122,7 @@ end
         for bg in (mc, is, insp)
             solver = _spectrum_solver(bg, _PREDICTION_FREQS)
             other = _spectrum_solver(bg, [15.0, 35.0, 70.0, 120.0])
-            @test solver(_PREDICTION_Λ) == _spectrum(bg, _PREDICTION_FREQS, _PREDICTION_Λ)
+            @test solver(_PREDICTION_Λ) == _strain_psd(bg, _PREDICTION_FREQS, _PREDICTION_Λ)
             other(_PREDICTION_Λ)
             serial = map(solver, proposals)
             tasks = [Threads.@spawn solver($Λ) for Λ in proposals]
@@ -132,14 +132,16 @@ end
             solver = _moments_solver(bg, _PREDICTION_FREQS)
             moments = solver(_PREDICTION_Λ)
             @test moments isa BackgroundMoments
-            @test moments.spectral_density ==
-                _spectrum(bg, _PREDICTION_FREQS, _PREDICTION_Λ)
-            @test moments.intensity_second_moment ==
+            @test moments.strain_psd == _strain_psd(bg, _PREDICTION_FREQS, _PREDICTION_Λ)
+            @test moments.intensity_second_moment_rate ==
                 _second_moment(bg, _PREDICTION_FREQS, _PREDICTION_Λ)
-            @test moments.intensity_second_moment ≈
-                transpose(moments.intensity_second_moment)
-            serial = [solver(Λ).intensity_second_moment for Λ in proposals]
-            tasks = [Threads.@spawn solver($Λ).intensity_second_moment for Λ in proposals]
+            @test moments.intensity_second_moment_rate ≈
+                transpose(moments.intensity_second_moment_rate)
+            serial = [solver(Λ).intensity_second_moment_rate for Λ in proposals]
+            tasks = [
+                Threads.@spawn solver($Λ).intensity_second_moment_rate
+                for Λ in proposals
+            ]
             @test fetch.(tasks) == serial
         end
 
@@ -162,9 +164,9 @@ end
         )
         a = _moments(mc, _PREDICTION_FREQS, _PREDICTION_Λ)
         b = _moments(matched, _PREDICTION_FREQS, _PREDICTION_Λ)
-        @test a.spectral_density ≈ b.spectral_density rtol = 1.0e-13
-        @test a.intensity_second_moment ≈ b.intensity_second_moment rtol = 1.0e-12
-        @test a.total_merger_rate == b.total_merger_rate
+        @test a.strain_psd ≈ b.strain_psd rtol = 1.0e-13
+        @test a.intensity_second_moment_rate ≈ b.intensity_second_moment_rate rtol = 1.0e-12
+        @test a.observer_merger_rate == b.observer_merger_rate
 
         # Nonuniform ratios: contract by hand a catalog whose draws are the weighted ones.
         is = _prediction_background(; intrinsic = _prediction_target)
@@ -184,13 +186,13 @@ end
             _PREDICTION_WINDOW...,
         )
         weighted = _moments(is, _PREDICTION_FREQS, _PREDICTION_Λ)
-        @test weighted.spectral_density ≈
-            _spectrum(
+        @test weighted.strain_psd ≈
+            _strain_psd(
                 mean_catalog(catalog.intensity .* ratios'),
                 _PREDICTION_FREQS,
                 _PREDICTION_Λ,
             ) rtol = 1.0e-12
-        @test weighted.intensity_second_moment ≈
+        @test weighted.intensity_second_moment_rate ≈
             _second_moment(
                 mean_catalog(catalog.intensity .* sqrt.(ratios')),
                 _PREDICTION_FREQS,
@@ -214,8 +216,8 @@ end
             Λ,
         )
         law = RedshiftDistribution(MadauDickinson(); params = Λ, window..., n_grid = 4000)
-        @test moments.total_merger_rate ≈
-            GWDistributions.total_merger_rate(law) rtol = 1.0e-6
+        @test moments.observer_merger_rate ≈
+            GWDistributions.observer_merger_rate(law) rtol = 1.0e-6
     end
 
     @testset "gradients match finite differences" begin
@@ -225,9 +227,12 @@ end
             _PREDICTION_FREQS,
         )
         x = [67.66, 0.3, 100.0, 1.7, 0.4]
-        _check_gradient(v -> 1.0e50 * sum(solver(params(v)).spectral_density), x)
-        _check_gradient(v -> 1.0e96 * sum(solver(params(v)).intensity_second_moment), x)
-        _check_gradient(v -> solver(params(v)).total_merger_rate, x)
+        _check_gradient(v -> 1.0e50 * sum(solver(params(v)).strain_psd), x)
+        _check_gradient(
+            v -> 1.0e96 * sum(solver(params(v)).intensity_second_moment_rate),
+            x,
+        )
+        _check_gradient(v -> solver(params(v)).observer_merger_rate, x)
     end
 end
 
@@ -254,16 +259,16 @@ end
         # and on the second moment as a rate divided by g^4. It leaves the merger rate alone.
         for background in (_prediction_background, importance, inspiral)
             modified = background(; distance_ratio = g)
-            spectrum = _spectrum(modified, _PREDICTION_FREQS, Λ)
+            spectrum = _strain_psd(modified, _PREDICTION_FREQS, Λ)
             @test spectrum ≈
-                _spectrum(
+                _strain_psd(
                     background(; merger_rate = dimmed(2)),
                     _PREDICTION_FREQS,
                     Λ,
                 ) rtol = 1.0e-12
             @test !isapprox(
                 spectrum,
-                _spectrum(background(), _PREDICTION_FREQS, Λ);
+                _strain_psd(background(), _PREDICTION_FREQS, Λ);
                 rtol = 1.0e-2,
             )
             solver = _spectrum_solver(modified, _PREDICTION_FREQS)
@@ -275,14 +280,14 @@ end
         end
         for background in (_prediction_background, importance)
             moments = _moments(background(; distance_ratio = g), _PREDICTION_FREQS, Λ)
-            @test moments.intensity_second_moment ≈
+            @test moments.intensity_second_moment_rate ≈
                 _second_moment(
                     background(; merger_rate = dimmed(4)),
                     _PREDICTION_FREQS,
                     Λ,
                 ) rtol = 1.0e-12
-            @test moments.total_merger_rate ==
-                _moments(background(), _PREDICTION_FREQS, Λ).total_merger_rate
+            @test moments.observer_merger_rate ==
+                _moments(background(), _PREDICTION_FREQS, Λ).observer_merger_rate
         end
     end
 
@@ -332,14 +337,14 @@ end
             )
             for event in events
         ]
-        rate = source_frame_density(MadauDickinson(), redshift, Λ)
+        rate = rate_density(MadauDickinson(), redshift, Λ)
         volume = 4π .* comoving_volume_element.(Ref(c), redshift)
         weights = @. redshift_weights *
             1.0e-9 *
             rate *
             volume /
             ((1 + redshift) * JULIAN_YEAR_SEC)
-        expected = GWBackground.INCLINATION_MEAN .*
+        expected = GWBackground.MEAN_QUADRUPOLE_INTENSITY .*
             (intensity(frequencies, sources, TaylorF2()) * weights)
         @test solver(Λ) ≈ expected rtol = 1.0e-4
     end
@@ -375,7 +380,7 @@ end
                 num_redshift_nodes = 8,
             )
             @test solver(merge(_PREDICTION_Λ, (; low, high))) ==
-                _spectrum(fixed, frequencies, _PREDICTION_Λ)
+                _strain_psd(fixed, frequencies, _PREDICTION_Λ)
         end
         at(x) = 1.0e50 * sum(solver(merge(_PREDICTION_Λ, (; low = x[1], high = x[2]))))
         gradient = ForwardDiff.gradient(at, [1.1, 2.3])
@@ -394,7 +399,7 @@ end
         Λ = (; A = 1.0e-45, α = -2.3)
         solver = _spectrum_solver(_POWER_LAW, f)
         @test solver(Λ) == Λ.A .* (f ./ 30.0).^Λ.α
-        @test _spectrum(_POWER_LAW, f, Λ) == solver(Λ)
+        @test _strain_psd(_POWER_LAW, f, Λ) == solver(Λ)
         @test_throws ArgumentError _moments_solver(_POWER_LAW, f)
     end
 
@@ -575,8 +580,8 @@ end
             _PREDICTION_FREQS,
             _PREDICTION_Λ,
         )
-        @test iszero(empty.spectral_density) && iszero(empty.intensity_second_moment)
-        @test empty.total_merger_rate ==
+        @test iszero(empty.strain_psd) && iszero(empty.intensity_second_moment_rate)
+        @test empty.observer_merger_rate ==
             _total_rate(_prediction_background(), _PREDICTION_Λ)
     end
 end

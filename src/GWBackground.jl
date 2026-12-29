@@ -5,12 +5,12 @@ Astrophysical stochastic gravitational-wave background modeling: reference catal
 redshift grids, detector networks, spectral-density models, Gaussian likelihoods, and
 optional Turing inference.
 
-Production catalogs are [`ReferenceIntensityCatalog`](@ref)s built from any frequency-domain
+Production catalogs are [`ReferenceIntensityCatalog`](@ref)s built from an aligned-spin quadrupolar frequency-domain
 generator of `AbstractWaveforms` and evaluated by solving a [`CBCBackgroundSpectrumProblem`](@ref) or
 [`CBCBackgroundMomentsProblem`](@ref) with [`MonteCarlo`](@ref) or
 [`ImportanceSampling`](@ref). A [`CrossCorrelationEstimator`](@ref)
 defines the observing setup shared by [`project_background`](@ref) (segmented compact-binary
-events), [`simulation`](@ref) (fixed spectra) and [`distribution`](@ref).
+events), [`FixedSpectrumSimulation`](@ref) (fixed spectra) and [`distribution`](@ref).
 Inference state is a flat hyperparameter `NamedTuple`.
 """
 module GWBackground
@@ -35,6 +35,7 @@ using PDMats: PDMat
 using Random
 using AbstractWaveforms:
     AbstractWaveformGenerator,
+    AlignedSpinQuadrupolarWaveformGenerator,
     FrequencyDomain,
     polarizations,
     polarizations!
@@ -79,13 +80,13 @@ Construct a Turing `@model` from a bound cross-correlation likelihood `ℒ` (cre
 `NamedTuple` `Λ`.
 
 With a catalog algorithm ([`MonteCarlo`](@ref) or [`ImportanceSampling`](@ref)), evaluations
-record the derived sites `total_merger_rate` (Hz) and `importance_relative_ess`.
+record the derived sites `observer_merger_rate` (Hz) and `importance_relative_ess`.
 
 The normalized log likelihood is accumulated directly via `DynamicPPL.@addlogprob!` without an
 explicit `data ~ ...` observed site. For predictive workflows, sample the counted pair-major
 vector from `family(Λ)` for a family from [`distribution`](@ref), or obtain a full
 [`CrossCorrelationMeasurement`](@ref) on the same [`CrossCorrelationEstimator`](@ref) with
-[`project_background`](@ref) or `rand(rng, experiment)` from a [`simulation`](@ref).
+[`project_background`](@ref) or `rand(rng, experiment)` from a [`FixedSpectrumSimulation`](@ref).
 
 Load `Turing` or `DynamicPPL` to activate this extension.
 """ function gwbackground_turing_model end
@@ -110,7 +111,7 @@ export ReferenceIntensityCatalog,
     CrossCorrelationMeasurement,
     project_background,
     FixedSpectrumInjection,
-    simulation,
+    FixedSpectrumSimulation,
     draw_num_events_per_segment,
     split_events_into_segments,
     simulate
@@ -121,11 +122,13 @@ export ReferenceIntensityCatalog,
 export Network,
     orf,
     Stokes,
+    ISOTROPIC_DETECTOR_RESPONSE,
     NORMALIZED_ORF_SCALE,
     select_network,
     detector_pairs,
     effective_psd,
-    σ,
+    pair_correlation_uncertainty,
+    spectrum_uncertainty,
     frequency_bin_width,
     frequencies
 
@@ -156,8 +159,8 @@ export SPEED_OF_LIGHT,
     PARSEC,
     MEGAPARSEC,
     ISCO_ALPHA,
-    INCLINATION_MEAN,
-    INCLINATION_RAW_SECOND_MOMENT,
+    MEAN_QUADRUPOLE_INTENSITY,
+    MEAN_SQUARED_QUADRUPOLE_INTENSITY,
     AbstractFrequencySpacing,
     LinearSpacing,
     frequency_grid,

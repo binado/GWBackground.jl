@@ -1,5 +1,5 @@
 # g(f) = 0.16 Σ_{a<b} γ_ab² / (S_a S_b), where 0.16 = (2/5)² squares the 2/5
-# inclination-average prefactor. The network variance is V(f) = 1/g(f) and
+# isotropic detector response. The network variance is V(f) = 1/g(f) and
 # effective_psd(f) = √V(f). `γ` is indexed `[a, b, f]` and `S` is `[f, a]`.
 function _orf_psd_pairwise_weight(γ::AbstractArray{Float64, 3}, S::AbstractMatrix{Float64})
     n, _, nfreq = size(γ)
@@ -10,7 +10,7 @@ function _orf_psd_pairwise_weight(γ::AbstractArray{Float64, 3}, S::AbstractMatr
         for a in 1:n, b in (a + 1):n
             g += γ[a, b, k]^2 / S[k, a] / S[k, b]
         end
-        out[k] = 0.16 * g
+        out[k] = ISOTROPIC_DETECTOR_RESPONSE^2 * g
     end
     return out
 end

@@ -3,7 +3,7 @@ module GWBackgroundForwardDiffExt
 using ForwardDiff: ForwardDiff
 using GWBackground: GWBackground
 
-function GWBackground._contract_intensity(
+function GWBackground._weighted_intensity_sum(
     A::AbstractMatrix{<:Real},
     weights::AbstractVector{<:ForwardDiff.Dual{Tag, V, N}},
 ) where {Tag, V, N}

@@ -12,7 +12,7 @@ using TestItems
         spectrumplot,
         spectrumplot!,
         Ωgw,
-        σ
+        pair_correlation_uncertainty
     using Makie: Makie
 
     _xy(plot) = (first.(plot[1][]), last.(plot[1][]))
@@ -58,7 +58,7 @@ end
         estimator = CrossCorrelationEstimator(network, 1.0:1.0:30.0; kwargs...)
         X = reshape(collect(1.0:30.0), 1, :) .* 1.0e-48
         measurement = CrossCorrelationMeasurement(estimator, X, [1, 1])
-        kept = isfinite.(vec(σ(estimator)))
+        kept = isfinite.(vec(pair_correlation_uncertainty(estimator)))
         @test any(kept) && !all(kept)
         _, axis, plot = measurementplot(measurement, estimator)
         x, y = _xy(plot)
@@ -67,7 +67,8 @@ end
         @test length(axis.scene.plots) == 2
 
         _, _, standardized = measurementplot(measurement, estimator; standardized = true)
-        @test last(_xy(standardized)) ≈ X[1, kept] ./ vec(σ(estimator))[kept]
+        @test last(_xy(standardized)) ≈
+            X[1, kept] ./ vec(pair_correlation_uncertainty(estimator))[kept]
 
         other_band = CrossCorrelationEstimator(network, 2.0:1.0:31.0; kwargs...)
         @test_throws ArgumentError measurementplot(measurement, other_band)

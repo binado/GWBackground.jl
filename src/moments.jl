@@ -1,15 +1,15 @@
 # Prediction problems, the moments they return, and the generic solver interface.
 
 """
-    BackgroundMoments(spectral_density, intensity_second_moment, total_merger_rate)
+    BackgroundMoments(strain_psd, intensity_second_moment_rate, observer_merger_rate)
 
 Mean strain spectrum in Hz⁻¹, raw intensity second moment per unit time and observer-frame
 merger rate in Hz. This is the solution of a [`CBCBackgroundMomentsProblem`](@ref).
 """
 struct BackgroundMoments{S <: AbstractVector, M <: AbstractMatrix, R <: Real}
-    spectral_density::S
-    intensity_second_moment::M
-    total_merger_rate::R
+    strain_psd::S
+    intensity_second_moment_rate::M
+    observer_merger_rate::R
 end
 
 # A problem's `cosmology` maps `Λ` to an `AbstractCosmology`. A cosmology type is shorthand for
@@ -23,7 +23,7 @@ _cosmology_map(f) = f
 _cosmology(cosmology_map, Λ::NamedTuple) = ustrip(cosmology_map(Λ)::AbstractCosmology)
 
 # GW-to-EM luminosity-distance ratio at every redshift.
-_distance_ratios(distance_ratio, redshift, Λ::NamedTuple) = [
+_gw_to_em_distance_ratios(distance_ratio, redshift, Λ::NamedTuple) = [
     distance_ratio(z, Λ)
     for z in redshift
 ]
@@ -37,7 +37,7 @@ Mean one-sided strain spectral density in Hz⁻¹ of a population of mergers on 
 depend on `Λ` with `solver = init(problem, algorithm)` and call `solver(Λ)`. A solver is
 read-only, so threads and chains can share it.
 
-- `merger_rate` is a `GWDistributions.AbstractSourceFrameDensity`, such as
+- `merger_rate` is a `GWDistributions.AbstractRateDensity`, such as
   `MadauDickinson()`: the source-frame rate density in Gpc⁻³ yr⁻¹.
 - `intrinsic` maps `Λ` to the target `GWDistributions.Population` of intrinsic parameters,
   without a redshift column. [`ImportanceSampling`](@ref) and
@@ -54,13 +54,7 @@ To add an algorithm, define its type and a method
 `CommonSolve.init(problem::CBCBackgroundSpectrumProblem, algorithm::MyAlgorithm)` that returns a
 callable `Λ -> spectrum`. A background without a merger rate needs its own problem type.
 """
-struct CBCBackgroundSpectrumProblem{
-    R <: AbstractSourceFrameDensity,
-    F <: AbstractVector,
-    I,
-    C,
-    D,
-}
+struct CBCBackgroundSpectrumProblem{R <: AbstractRateDensity, F <: AbstractVector, I, C, D}
     merger_rate::R
     frequencies::F
     intrinsic::I
@@ -72,7 +66,7 @@ struct CBCBackgroundSpectrumProblem{
         intrinsic::I = nothing,
         cosmology = FlatLCDM,
         distance_ratio::D = Returns(1.0),
-    ) where {R <: AbstractSourceFrameDensity, F <: AbstractVector, I, D}
+    ) where {R <: AbstractRateDensity, F <: AbstractVector, I, D}
         cosmology_map = _cosmology_map(cosmology)
         return new{R, F, I, typeof(cosmology_map), D}(
             merger_rate,
@@ -92,13 +86,7 @@ The spectrum of a [`CBCBackgroundSpectrumProblem`](@ref) together with the raw i
 moment and the total merger rate, as [`BackgroundMoments`](@ref). The arguments are the
 same. Algorithms without an `init` method for this problem throw an `ArgumentError`.
 """
-struct CBCBackgroundMomentsProblem{
-    R <: AbstractSourceFrameDensity,
-    F <: AbstractVector,
-    I,
-    C,
-    D,
-}
+struct CBCBackgroundMomentsProblem{R <: AbstractRateDensity, F <: AbstractVector, I, C, D}
     merger_rate::R
     frequencies::F
     intrinsic::I
@@ -110,7 +98,7 @@ struct CBCBackgroundMomentsProblem{
         intrinsic::I = nothing,
         cosmology = FlatLCDM,
         distance_ratio::D = Returns(1.0),
-    ) where {R <: AbstractSourceFrameDensity, F <: AbstractVector, I, D}
+    ) where {R <: AbstractRateDensity, F <: AbstractVector, I, D}
         cosmology_map = _cosmology_map(cosmology)
         return new{R, F, I, typeof(cosmology_map), D}(
             merger_rate,
@@ -156,17 +144,17 @@ end
 _evaluate(solver, Λ::NamedTuple) = _evaluation(solver(Λ))
 
 _evaluation(spectrum::AbstractVector) = (;
-    spectral_density = spectrum,
-    intensity_second_moment = nothing,
-    total_merger_rate = nothing,
+    strain_psd = spectrum,
+    intensity_second_moment_rate = nothing,
+    observer_merger_rate = nothing,
     importance_relative_ess = nothing,
 )
 _evaluation(moments::BackgroundMoments) = (;
-    moments.spectral_density,
-    moments.intensity_second_moment,
-    moments.total_merger_rate,
+    moments.strain_psd,
+    moments.intensity_second_moment_rate,
+    moments.observer_merger_rate,
     importance_relative_ess = nothing,
 )
 
 # Mean spectrum from either kind of solver.
-_spectral_density(solver, Λ::NamedTuple) = _evaluation(solver(Λ)).spectral_density
+_spectral_density(solver, Λ::NamedTuple) = _evaluation(solver(Λ)).strain_psd
