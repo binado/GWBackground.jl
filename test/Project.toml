@@ -26,11 +26,11 @@ TestItems = "1c621080-faea-4a02-84b6-bbd5e436b8fe"
 Turing = "fce5fe82-541a-59a6-adf8-730c64b5f9a0"
 
 [sources]
-PhenomWaveforms = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/PhenomWaveforms", rev = "a641febe68980707fe02b081bba84cffc94e106f"}
+PhenomWaveforms = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/PhenomWaveforms", rev = "8fd823fd541149e3ee95098c5156a0c7005507cc"}
 
 [compat]
 Aqua = "0.8"
-AbstractWaveforms = "0.7"
+AbstractWaveforms = "0.8"
 CommonSolve = "0.2"
 Hubble = "0.8"
 Distributions = "0.25.123"
@@ -38,13 +38,13 @@ DynamicPPL = "0.41"
 DynamicQuantities = "1.14"
 FastGaussQuadrature = "1"
 ForwardDiff = "1.3.3"
-GWDetectors = "0.4"
-GWDistributions = "0.6"
-GWSourceParameters = "0.3"
+GWDetectors = "0.4.1"
+GWDistributions = "0.7"
+GWSourceParameters = "0.3.1"
 JLD2 = "0.6"
 Makie = "0.24"
 NPZ = "0.4.3"
-PhenomWaveforms = "0.1"
+PhenomWaveforms = "0.2"
 StructArrays = "0.7"
 TestItemRunner = "1"
 TestItems = "1"
