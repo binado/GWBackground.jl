@@ -20,7 +20,6 @@ Julia package for astrophysical stochastic gravitational-wave background (SGWB) 
 - Events are projected with `GWDetectors.project!` at the sidereal time of their arrival, and segment noise is a `GWNoise.GaussianNoise`.
 - `solve` and the likelihoods work on plain arrays.
 - Plot functions are declared in `src/plotting.jl` and implemented in `ext/GWBackgroundMakieExt.jl`.
-- `FixedSpectrumSimulation(estimator, FixedSpectrumInjection(spectrum); detector_noise)` is the retained fixed-spectrum path; `rand(rng, experiment)` draws a full `CrossCorrelationMeasurement`.
 - `distribution(estimator, merger_rate, algorithm; intrinsic, cosmology, distance_ratio, mask, shot_noise)` prepares a callable Gaussian family (`src/cross_correlation.jl`, `src/shot_noise.jl`); `family(Λ)` is the Gaussian law of the counted pair-major vector. `likelihood(family, measurement)` or `likelihood(family, X)` binds data (see `src/likelihood.jl` and `src/compressed_likelihood.jl`).
 - `ForwardDiff` is a `[weakdeps]` package extension (`ext/GWBackgroundForwardDiffExt.jl`) providing the `ForwardDiff.Dual` BLAS-packed `_weighted_intensity_sum` overload.
 - Measurements are plain structs: store them with `JLD2.save_object(path, measurement)` and read them with `JLD2.load_object(path)` (JLD2 is a user-side dependency, not a package dependency). Regenerate files after a change to `CrossCorrelationMeasurement`'s fields.

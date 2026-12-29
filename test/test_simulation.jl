@@ -10,7 +10,6 @@ using TestItems
         CrossCorrelationEstimator,
         CrossCorrelationMeasurement,
         Detector,
-        FixedSpectrumInjection,
         GWBackground,
         NORMALIZED_ORF_SCALE,
         Network,
@@ -21,7 +20,6 @@ using TestItems
         project_background,
         select_network,
         simulate,
-        FixedSpectrumSimulation,
         split_events_into_segments,
         observer_merger_rate,
         with_luminosity_distance,
@@ -178,14 +176,17 @@ using TestItems
     end
 end
 
-@testitem "fixed-spectrum simulation" setup = [BackgroundModels, SimulationsSetup] begin
+@testitem "synthetic cross-correlation measurements" setup = [
+    SyntheticMeasurements,
+    BackgroundModels,
+    SimulationsSetup,
+] begin
     @testset "noise-free fixed simulation sits on the overlap times the spectrum" begin
         detectors = Network([:H1, :L1, :V1])
         frequencies = range(25.0; step = 25.0, length = 3)
         spectrum = [1.0e-48, 4.0e-49, 1.0e-49]
         estimator = CrossCorrelationEstimator(detectors, frequencies; _ONE_YEAR...)
-        experiment = FixedSpectrumSimulation(estimator, FixedSpectrumInjection(spectrum))
-        @test !experiment.detector_noise
+        experiment = SyntheticMeasurement(estimator, spectrum)
         quiet = rand(Xoshiro(1), experiment)
         other = rand(Xoshiro(2), experiment)
         @test quiet isa CrossCorrelationMeasurement
@@ -202,11 +203,7 @@ end
         end
         default_rng_draw = rand(experiment)
         @test default_rng_draw.X ≈ quiet.X
-        noisy_experiment = FixedSpectrumSimulation(
-            estimator,
-            FixedSpectrumInjection(spectrum);
-            detector_noise = true,
-        )
+        noisy_experiment = SyntheticMeasurement(estimator, spectrum; detector_noise = true)
         noisy = rand(Xoshiro(1), noisy_experiment)
         again = rand(Xoshiro(1), noisy_experiment)
         @test noisy.X == again.X
@@ -225,97 +222,13 @@ end
             num_segments = 50,
             segment_duration = 100.0,
         )
-        experiment = FixedSpectrumSimulation(
-            estimator,
-            FixedSpectrumInjection(spectrum);
-            detector_noise = true,
-        )
+        experiment = SyntheticMeasurement(estimator, spectrum; detector_noise = true)
         rng = Xoshiro(11)
         trials = reduce(vcat, [rand(rng, experiment).X for _ in 1:2000])
         sigma = pair_correlation_uncertainty(estimator)
         @test std(trials; dims = 1) ≈ sigma rtol = 0.1 atol = 0
         @test sigma ≈
             pair_correlation_uncertainty(network, frequencies; observation_time = 5000.0)
-    end
-
-    @testset "fixed counts are metadata following the estimator segmentation" begin
-        network = Network([:H1, :L1])
-        frequencies = range(30.0; step = 10.0, length = 4)
-        spectrum = fill(1.0e-47, length(frequencies))
-        few = CrossCorrelationEstimator(
-            network,
-            frequencies;
-            num_segments = 2,
-            segment_duration = 50.0,
-        )
-        many = CrossCorrelationEstimator(
-            network,
-            frequencies;
-            num_segments = 400,
-            segment_duration = 50.0,
-        )
-        sparse = rand(
-            Xoshiro(3),
-            FixedSpectrumSimulation(few, FixedSpectrumInjection(spectrum)),
-        )
-        dense = rand(
-            Xoshiro(3),
-            FixedSpectrumSimulation(
-                many,
-                FixedSpectrumInjection(spectrum);
-                expected_count = 7.0,
-            ),
-        )
-        @test length(sparse.segment_counts) == 2
-        @test length(dense.segment_counts) == 400
-        @test mean(dense.segment_counts) ≈ 7.0 rtol = 0.1
-        @test dense.X == sparse.X
-        none = rand(
-            Xoshiro(3),
-            FixedSpectrumSimulation(
-                many,
-                FixedSpectrumInjection(spectrum);
-                expected_count = 0,
-            ),
-        )
-        @test iszero(none.segment_counts)
-        @test none.X == sparse.X
-    end
-
-    @testset "fixed simulation binding and borrowed spectrum" begin
-        network = Network([:H1, :L1])
-        frequencies = [20.0, 30.0, 40.0]
-        estimator = CrossCorrelationEstimator(
-            network,
-            frequencies;
-            num_segments = 1,
-            segment_duration = 4.0,
-        )
-        spectrum = [1.0e-48, 4.0e-49, 1.0e-49]
-        @test_throws DimensionMismatch FixedSpectrumSimulation(
-            estimator,
-            FixedSpectrumInjection(spectrum[1:2]),
-        )
-        @test_throws ArgumentError FixedSpectrumSimulation(
-            estimator,
-            FixedSpectrumInjection(spectrum);
-            expected_count = -1.0,
-        )
-        # Fixed spectra accept any grid; Fourier-mode constraints are CBC-only.
-        @test rand(FixedSpectrumSimulation(estimator, FixedSpectrumInjection(spectrum))) isa
-            CrossCorrelationMeasurement
-        experiment = FixedSpectrumSimulation(estimator, FixedSpectrumInjection(spectrum))
-        first = rand(Xoshiro(1), experiment)
-        spectrum .*= 2
-        second = rand(Xoshiro(1), experiment)
-        @test second.X ≈ 2 .* first.X
-        @test first.X !== second.X
-        @test first.segment_counts !== second.segment_counts
-        first.X .= 0
-        first.segment_counts .= -1
-        third = rand(Xoshiro(1), experiment)
-        @test third.X == second.X
-        @test third.segment_counts == second.segment_counts
     end
 
     @testset "zero-overlap bin preservation in CrossCorrelationMeasurement" begin
@@ -340,19 +253,12 @@ end
         frequencies = range(25.0; step = 25.0, length = 3)
         spectrum = [1.0e-48, 4.0e-49, 1.0e-49]
         estimator = CrossCorrelationEstimator(orthogonal, frequencies; _ONE_YEAR...)
-        quiet = rand(
-            Xoshiro(1),
-            FixedSpectrumSimulation(estimator, FixedSpectrumInjection(spectrum)),
-        )
+        quiet = rand(Xoshiro(1), SyntheticMeasurement(estimator, spectrum))
         @test all(isfinite, quiet.X)
         @test isapprox(quiet.X, zeros(1, 3); atol = 1.0e-60)
         noisy = rand(
             Xoshiro(1),
-            FixedSpectrumSimulation(
-                estimator,
-                FixedSpectrumInjection(spectrum);
-                detector_noise = true,
-            ),
+            SyntheticMeasurement(estimator, spectrum; detector_noise = true),
         )
         @test all(isfinite, noisy.X)
         @test all(!iszero, noisy.X)
@@ -366,21 +272,10 @@ end
             CrossCorrelationEstimator(Network([:H1, :L1]), 30.0:10.0:50.0; long...),
             CrossCorrelationEstimator(Network([:H1, :L1]), 80.0:20.0:120.0; long...),
         )
-        quiet = rand(
-            Xoshiro(1),
-            FixedSpectrumSimulation(fixed, FixedSpectrumInjection(spectrum)),
-        )
+        quiet = rand(Xoshiro(1), SyntheticMeasurement(fixed, spectrum))
         overlap = orf(network[:H1].detector, network[:L1].detector, frequencies(fixed))
         @test vec(quiet.X) ≈ overlap .* spectrum
-        @test_throws DimensionMismatch FixedSpectrumSimulation(
-            fixed,
-            FixedSpectrumInjection(spectrum[1:5]),
-        )
-        noisy = FixedSpectrumSimulation(
-            fixed,
-            FixedSpectrumInjection(spectrum);
-            detector_noise = true,
-        )
+        noisy = SyntheticMeasurement(fixed, spectrum; detector_noise = true)
         rng = Xoshiro(3)
         trials = reduce(vcat, [rand(rng, noisy).X for _ in 1:2000])
         sigma = pair_correlation_uncertainty(fixed)

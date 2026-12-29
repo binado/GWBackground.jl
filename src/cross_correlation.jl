@@ -20,7 +20,7 @@ time `num_segments * segment_duration` in seconds.
 
 The returned family is callable: `family(Λ)` is the multivariate Gaussian law of the
 length-`N` pair-major counted vector at hyperparameters `Λ`, so `rand(rng, family(Λ))`
-draws a counted vector. A [`FixedSpectrumSimulation`](@ref) bound to the same estimator instead draws a
+draws a counted vector. [`simulate`](@ref) draws a
 full-grid [`CrossCorrelationMeasurement`](@ref). Bind data with
 [`likelihood`](@ref)`(family, measurement)` or `likelihood(family, X)`. The family always
 models detector variance, including when fitting a noise-free injection.

@@ -7,7 +7,6 @@ using TestItems
     using GWBackground:
         CrossCorrelationEstimator,
         CrossCorrelationMeasurement,
-        FixedSpectrumInjection,
         GWBackground,
         NORMALIZED_ORF_SCALE,
         Network,
@@ -28,7 +27,6 @@ using TestItems
         project_background,
         select_network,
         simulate,
-        FixedSpectrumSimulation,
         split_events_into_segments,
         pair_correlation_uncertainty
     using GWDistributions: JULIAN_YEAR_SEC, Population
@@ -96,6 +94,7 @@ using TestItems
 end
 
 @testitem "estimator timing and simulation" setup = [
+    SyntheticMeasurements,
     BackgroundModels,
     LikelihoodsSetup,
 ] begin
@@ -182,14 +181,8 @@ end
                 @test loglikelihood(likelihood(family, X), _Λ) ≈
                     loglikelihood(likelihood(family_ref, X), _Λ) rtol = 1.0e-12
             end
-            noise_free = rand(
-                Xoshiro(5),
-                FixedSpectrumSimulation(e, FixedSpectrumInjection(spectrum)),
-            )
-            reference_draw = rand(
-                Xoshiro(6),
-                FixedSpectrumSimulation(reference, FixedSpectrumInjection(spectrum)),
-            )
+            noise_free = rand(Xoshiro(5), SyntheticMeasurement(e, spectrum))
+            reference_draw = rand(Xoshiro(6), SyntheticMeasurement(reference, spectrum))
             @test length(noise_free.segment_counts) == e.num_segments
             @test noise_free.X == reference_draw.X
         end
@@ -224,10 +217,7 @@ end
             )
             family = _family(e, _POWER_LAW)
             spectrum = _strain_psd(_POWER_LAW, GWBackground.frequencies(e), toy_Λ)
-            measurement = rand(
-                Xoshiro(1),
-                FixedSpectrumSimulation(e, FixedSpectrumInjection(spectrum)),
-            )
+            measurement = rand(Xoshiro(1), SyntheticMeasurement(e, spectrum))
             X = measurement.X
             @test cross_correlation_vector(family, X) ≈ mean(family(toy_Λ)) rtol = 1.0e-12
             @test isfinite(loglikelihood(likelihood(family, measurement), toy_Λ))
@@ -258,12 +248,12 @@ end
             segment_duration = 2.0e5,
         )
         spectrum = _strain_psd(model, frequencies, _Λ)
-        injection = FixedSpectrumInjection(spectrum)
+        injection = spectrum
         family = _family(estimator, model; mask)
         gaussian = family(_Λ)
 
         # Noise-free fixed power is the family mean on counted entries and Γ Sₕ on the full grid.
-        noise_free = rand(MersenneTwister(7), FixedSpectrumSimulation(estimator, injection))
+        noise_free = rand(MersenneTwister(7), SyntheticMeasurement(estimator, injection))
         @test GWBackground.frequencies(noise_free) == frequencies
         @test noise_free.X ≈ expected_cross_correlation(family, _Λ) rtol = 1.0e-13
         @test cross_correlation_vector(family, noise_free.X) ≈ mean(gaussian) rtol = 1.0e-13
@@ -276,7 +266,7 @@ end
         @test var(gaussian) ≈ counted_sigma.^2 rtol = 1.0e-14
 
         # Noisy fixed draws scatter about the family mean with the family's detector variance.
-        noisy = FixedSpectrumSimulation(estimator, injection; detector_noise = true)
+        noisy = SyntheticMeasurement(estimator, injection; detector_noise = true)
         rng = Xoshiro(2024)
         num_draws = 4000
         residuals = reduce(
@@ -361,6 +351,7 @@ end
 end
 
 @testitem "Gaussian family" setup = [
+    SyntheticMeasurements,
     BackgroundModels,
     StokesReference,
     LikelihoodsSetup,
@@ -631,19 +622,11 @@ end
         spectrum_2 = _strain_psd(model, frequencies, merge(_Λ, (; R₀ = 60.0)))
         m1 = rand(
             MersenneTwister(11),
-            FixedSpectrumSimulation(
-                estimator,
-                FixedSpectrumInjection(spectrum_1);
-                detector_noise = true,
-            ),
+            SyntheticMeasurement(estimator, spectrum_1; detector_noise = true),
         )
         m2 = rand(
             MersenneTwister(12),
-            FixedSpectrumSimulation(
-                estimator,
-                FixedSpectrumInjection(spectrum_2);
-                detector_noise = true,
-            ),
+            SyntheticMeasurement(estimator, spectrum_2; detector_noise = true),
         )
         v1 = cross_correlation_vector(corr, m1.X)
         v2 = cross_correlation_vector(corr, m2.X)
@@ -937,7 +920,11 @@ end
     end
 end
 
-@testitem "bound likelihoods" setup = [BackgroundModels, LikelihoodsSetup] begin
+@testitem "bound likelihoods" setup = [
+    SyntheticMeasurements,
+    BackgroundModels,
+    LikelihoodsSetup,
+] begin
     @testset "QR mean compression resolves a small residual near a large signal" begin
         W = 1.0e8 .* [1.0 0.0; 0.0 1.0; 1.0 1.0; 1.0 -1.0]
         a = [2.0, 3.0]
@@ -980,14 +967,10 @@ end
             )
             estimator = _likelihood_estimator(_DETECTORS, frequencies, observation_time)
             corr = _family(estimator, uniform_bg; mask = active_mask, shot_noise)
-            injection = FixedSpectrumInjection(_strain_psd(
-                uniform_bg,
-                frequencies,
-                Λ_uniform,
-            ))
+            injection = _strain_psd(uniform_bg, frequencies, Λ_uniform)
             sim = rand(
                 MersenneTwister(101),
-                FixedSpectrumSimulation(estimator, injection; detector_noise = true),
+                SyntheticMeasurement(estimator, injection; detector_noise = true),
             )
             X = sim.X
             x = cross_correlation_vector(corr, X)
@@ -1025,14 +1008,10 @@ end
             )
             estimator = _likelihood_estimator(_DETECTORS, rew_freqs, observation_time)
             corr = _family(estimator, reweighted_bg; mask = pair_mask, shot_noise)
-            injection = FixedSpectrumInjection(_strain_psd(
-                reweighted_bg,
-                rew_freqs,
-                Λ_reweighted,
-            ))
+            injection = _strain_psd(reweighted_bg, rew_freqs, Λ_reweighted)
             sim = rand(
                 MersenneTwister(102),
-                FixedSpectrumSimulation(estimator, injection; detector_noise = true),
+                SyntheticMeasurement(estimator, injection; detector_noise = true),
             )
             X = sim.X
             x = cross_correlation_vector(corr, X)
@@ -1069,10 +1048,10 @@ end
             )
             estimator = _likelihood_estimator(_DETECTORS, frequencies, observation_time)
             corr = _family(estimator, bg; mask = pair_mask)
-            injection = FixedSpectrumInjection(_strain_psd(bg, frequencies, Λ_bg))
+            injection = _strain_psd(bg, frequencies, Λ_bg)
             sim = rand(
                 MersenneTwister(103),
-                FixedSpectrumSimulation(estimator, injection; detector_noise = true),
+                SyntheticMeasurement(estimator, injection; detector_noise = true),
             )
             X = sim.X
             x = cross_correlation_vector(corr, X)

@@ -10,7 +10,7 @@ generator of `AbstractWaveforms` and evaluated by solving a [`CBCBackgroundSpect
 [`CBCBackgroundMomentsProblem`](@ref) with [`MonteCarlo`](@ref) or
 [`ImportanceSampling`](@ref). A [`CrossCorrelationEstimator`](@ref)
 defines the observing setup shared by [`project_background`](@ref) (segmented compact-binary
-events), [`FixedSpectrumSimulation`](@ref) (fixed spectra) and [`distribution`](@ref).
+events) and [`distribution`](@ref).
 Inference state is a flat hyperparameter `NamedTuple`.
 """
 module GWBackground
@@ -86,7 +86,7 @@ The normalized log likelihood is accumulated directly via `DynamicPPL.@addlogpro
 explicit `data ~ ...` observed site. For predictive workflows, sample the counted pair-major
 vector from `family(Λ)` for a family from [`distribution`](@ref), or obtain a full
 [`CrossCorrelationMeasurement`](@ref) on the same [`CrossCorrelationEstimator`](@ref) with
-[`project_background`](@ref) or `rand(rng, experiment)` from a [`FixedSpectrumSimulation`](@ref).
+[`project_background`](@ref).
 
 Load `Turing` or `DynamicPPL` to activate this extension.
 """ function gwbackground_turing_model end
@@ -110,8 +110,6 @@ export ReferenceIntensityCatalog,
     uniform_prior_mass_moments,
     CrossCorrelationMeasurement,
     project_background,
-    FixedSpectrumInjection,
-    FixedSpectrumSimulation,
     draw_num_events_per_segment,
     split_events_into_segments,
     simulate

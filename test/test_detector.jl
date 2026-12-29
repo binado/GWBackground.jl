@@ -10,10 +10,9 @@ using TestItems
         network_spectral_density_estimator,
         orf,
         select_network,
-        FixedSpectrumSimulation,
         spectrum_uncertainty,
         pair_correlation_uncertainty
-    using GWBackground: CrossCorrelationEstimator, FixedSpectrumInjection
+    using GWBackground: CrossCorrelationEstimator
     using GWDistributions: JULIAN_YEAR_SEC
     using NPZ
     using Random: Xoshiro
@@ -179,7 +178,7 @@ end
     end
 end
 
-@testitem "networks and noise" setup = [DetectorsSetup] begin
+@testitem "networks and noise" setup = [SyntheticMeasurements, DetectorsSetup] begin
     @testset "out-of-band bins carry no weight in the effective PSD" begin
         eff = effective_psd(Network([:H1, :L1]), [100.0, 1.0e6])
         @test isfinite(eff[1])
@@ -264,9 +263,9 @@ end
 
         spectrum = [1.0e-48, 4.0e-49, 1.0e-49]
         one_year = (; num_segments = 1, segment_duration = JULIAN_YEAR_SEC)
-        measurement = rand(FixedSpectrumSimulation(
+        measurement = rand(SyntheticMeasurement(
             CrossCorrelationEstimator(network, f; one_year...),
-            FixedSpectrumInjection(spectrum),
+            spectrum,
         ))
         @test network_spectral_density_estimator(measurement.X, network, f) ≈
             spectrum rtol = 1.0e-8
@@ -300,9 +299,9 @@ end
             [psd_curve, psd_curve, psd_curve],
         )
         @test orf(d1, d2, f) ≈ zeros(length(f)) atol = 1.0e-12
-        orth_measurement = rand(FixedSpectrumSimulation(
+        orth_measurement = rand(SyntheticMeasurement(
             CrossCorrelationEstimator(three_det, f; one_year...),
-            FixedSpectrumInjection(spectrum),
+            spectrum,
         ))
         @test orth_measurement.X[1, :] ≈ zeros(length(f)) atol = 1.0e-60
         @test network_spectral_density_estimator(orth_measurement.X, three_det, f) ≈
@@ -318,10 +317,10 @@ end
             num_segments = 1,
             segment_duration = JULIAN_YEAR_SEC,
         )
-        injection = FixedSpectrumInjection(fill(1.0e-48, length(frequencies)))
+        injection = fill(1.0e-48, length(frequencies))
         measurement = rand(
             Xoshiro(43),
-            FixedSpectrumSimulation(estimator, injection; detector_noise = true),
+            SyntheticMeasurement(estimator, injection; detector_noise = true),
         )
         X = measurement.X
         @test all(isinf, X[:, 1])
