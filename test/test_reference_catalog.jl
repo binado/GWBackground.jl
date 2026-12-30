@@ -14,6 +14,7 @@ using TestItems
     using GWDistributions: JULIAN_YEAR_SEC, OrderedUniformSourceMassPair, Population
     using GWBackground:
         GWBackground,
+        QuadrupolarInclination,
         ReferenceIntensityCatalog,
         phinney_kernel,
         relative_ess
@@ -33,6 +34,7 @@ using TestItems
                 source_frame_mass_2 = [1.1, 1.4],
             ),
             proposal = _flat_proposal(:source_frame_mass_1, :source_frame_mass_2),
+            inclination = QuadrupolarInclination(),
             reference_redshift = 0.1,
             reference_distance = luminosity_distance(_COSMOLOGY, 0.1),
         )
@@ -94,6 +96,7 @@ end
             intensity = fill(1.0e-46, 1, 1),
             intrinsic = (mass_1 = [1.4],),
             proposal = _flat_proposal(:mass_1),
+            inclination = QuadrupolarInclination(),
             reference_redshift = 0.1,
             reference_distance = 100.0,
         )
@@ -102,6 +105,7 @@ end
             intensity = fill(1.0e-46, 2, 1),
             intrinsic = (mass_1 = [1.4],),
             proposal = _flat_proposal(:mass_1),
+            inclination = QuadrupolarInclination(),
             reference_redshift = 0.1,
             reference_distance = 100.0,
         )
@@ -161,6 +165,7 @@ end
             intensity = hcat(fill(1.0e-48, 5), fill(3.0e-48, 5)),
             intrinsic = masses,
             proposal = mass_law(1.0, 3.0),
+            inclination = QuadrupolarInclination(),
             reference_redshift = 0.1,
             reference_distance = luminosity_distance(_COSMOLOGY, 0.1),
         )
@@ -212,6 +217,7 @@ end
         @test size(catalog.intensity) == (length(frequencies), 2)
         @test catalog.reference_distance ≈ luminosity_distance(_COSMOLOGY, 0.2)
         @test any(catalog.intensity .> 0)
+        @test catalog.inclination === QuadrupolarInclination()
 
         # A batch of events builds the same catalog as its columns.
         batched = ReferenceIntensityCatalog(
@@ -224,6 +230,7 @@ end
         )
         @test batched.intensity == catalog.intensity
         @test batched.intrinsic == samples
+        @test batched.inclination === QuadrupolarInclination()
     end
 
     @testset "catalog and model reject invalid input" begin
@@ -238,8 +245,23 @@ end
             ones(2, 1),
             (; m = [1.0]),
             _flat_proposal(:m),
+            QuadrupolarInclination(),
             0.1,
             100.0,
+        )
+        # A catalog names its inclination model, and it must be one.
+        columns_only = (;
+            catalog.frequencies,
+            catalog.intensity,
+            catalog.intrinsic,
+            catalog.proposal,
+            catalog.reference_redshift,
+            catalog.reference_distance,
+        )
+        @test_throws UndefKeywordError ReferenceIntensityCatalog(; columns_only...)
+        @test_throws MethodError ReferenceIntensityCatalog(;
+            columns_only...,
+            inclination = nothing,
         )
         # Observed band above the catalog band.
         @test_throws ArgumentError _strain_psd(_model(catalog), [20.0, 320.0], _Λ)
@@ -260,6 +282,7 @@ end
             catalog.intensity,
             intrinsic,
             proposal,
+            inclination = QuadrupolarInclination(),
             reference_redshift = 0.1,
             reference_distance = 100.0,
         )

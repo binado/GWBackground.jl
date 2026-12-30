@@ -56,9 +56,10 @@ struct _ProjectedShotNoise
     detector_logdet::Float64
 end
 
-function _connected_stokes_overlap(network, frequencies)
+function _connected_stokes_overlap(network, frequencies, inclination_model)
+    (; linear_weight, circular_weight) = inclination_moments(inclination_model)
     stokes = orf(Stokes(), network, frequencies)
-    return @. stokes.II + stokes.linear / 71 + (69 / 71) * stokes.VV
+    return @. stokes.II + linear_weight * stokes.linear + circular_weight * stokes.VV
 end
 
 function _catalog_covariance!(cov, index, nfreq, duration, overlap, moment)
@@ -88,13 +89,16 @@ _prepare_shot_noise(::ShotNoise.None, problem, algorithm, observation) = _NoShot
 
 function _prepare_shot_noise(::ShotNoise.Full, problem, algorithm, observation)
     (; network, frequencies, duration) = observation
-    return _FullShotNoise(duration, _connected_stokes_overlap(network, frequencies))
+    return _FullShotNoise(
+        duration,
+        _connected_stokes_overlap(network, frequencies, inclination(algorithm)),
+    )
 end
 
 function _prepare_shot_noise(strategy::ShotNoise.Fixed, problem, algorithm, observation)
     (; network, frequencies, duration, index, variance) = observation
     moment = solve(problem, algorithm; Λ = strategy.fiducials).intensity_second_moment_rate
-    overlap = _connected_stokes_overlap(network, frequencies)
+    overlap = _connected_stokes_overlap(network, frequencies, inclination(algorithm))
     shot_cov = _catalog_covariance(index, length(frequencies), duration, overlap, moment)
     shot_diagonal = diag(shot_cov)
     shot_cov[diagind(shot_cov)] .+= variance.diag
@@ -119,7 +123,7 @@ function _prepare_shot_noise(
     r = strategy.rank
     1 <= r <= n || throw(ArgumentError("projection rank must be between 1 and $n, got $r"))
     nfreq = length(frequencies)
-    overlap = _connected_stokes_overlap(network, frequencies)
+    overlap = _connected_stokes_overlap(network, frequencies, inclination(algorithm))
     std = sqrt.(variance.diag)
     whitening = inv.(std)
 
@@ -136,15 +140,10 @@ function _prepare_shot_noise(
 
     nodes = Matrix{Float64}(undef, r^2, length(weights))
     applied = similar(basis)
+    (; mean_square) = _inclination_moments(prepared)
     for node in eachindex(weights)
         fill!(moment, 0)
-        _add_node_second_moment!(
-            moment,
-            prepared,
-            gram,
-            node,
-            MEAN_SQUARED_QUADRUPOLE_INTENSITY,
-        )
+        _add_node_second_moment!(moment, prepared, gram, node, mean_square)
         _catalog_covariance!(scratch, index, nfreq, duration, overlap, moment)
         scratch .*= whitening .* transpose(whitening)
         mul!(applied, scratch, basis)
@@ -175,12 +174,15 @@ shot component of [`covariance_components`](@ref):
 - `count`: the Poisson fluctuation of the number of mergers, ``\\mu\\mu^T / (\\mathcal{R} T)``
   for the mean ``\\mu`` and the total merger rate ``\\mathcal{R}``,
 - `intensity`: the ``II`` contribution less `count`, the spread of source intensities,
-- `linear`: the ``(QQ + UU)/71`` contribution,
-- `circular`: the ``(69/71)\\,VV`` contribution.
+- `linear`: the ``QQ + UU`` contribution, times `linear_weight`,
+- `circular`: the ``VV`` contribution, times `circular_weight`.
+
+The weights are the [`inclination_moments`](@ref) of `inclination(algorithm)`, ``1/71`` and
+``69/71`` for [`QuadrupolarInclination`](@ref).
 
 Every matrix is zero when the merger rate is zero. The diagnostic is computed on demand
 and does not add work to regular families or likelihood evaluations. `algorithm` must
-solve a [`CBCBackgroundMomentsProblem`](@ref).
+solve a [`CBCBackgroundMomentsProblem`](@ref) and have an [`inclination`](@ref) method.
 """
 function shot_noise_components(
     e::CrossCorrelationEstimator,
@@ -214,12 +216,13 @@ function shot_noise_components(
         )
     end
     nfreq = length(frequencies)
+    (; linear_weight, circular_weight) = inclination_moments(inclination(algorithm))
     stokes = orf(Stokes(), e.network, frequencies)
     weighted(term) = Symmetric(_catalog_covariance(index, nfreq, duration, term, moment))
     μ = _mean_pair_correlation(index, overlap, moments.strain_psd)
     count = Symmetric(μ * transpose(μ) ./ (rate * duration))
     intensity = Symmetric(weighted(stokes.II) - count)
-    linear = weighted(stokes.linear ./ 71)
-    circular = weighted((69 / 71) .* stokes.VV)
+    linear = weighted(linear_weight .* stokes.linear)
+    circular = weighted(circular_weight .* stokes.VV)
     return (; count, intensity, linear, circular)
 end

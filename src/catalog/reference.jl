@@ -40,13 +40,16 @@ end
 Face-on intensities at one reference redshift and gravitational-wave luminosity
 distance. `intensity` is `(nfreq, nsources)`. `intrinsic` holds the original draws, one
 column per source parameter, and `proposal` is the `GWDistributions.Population` they were
-drawn from.
+drawn from. `inclination` is the model that turns face-on intensities into averages over
+orientation, such as [`QuadrupolarInclination`](@ref); it must have an
+[`inclination_moments`](@ref) method.
 """
-struct ReferenceIntensityCatalog{S <: NamedTuple, P <: Population}
+struct ReferenceIntensityCatalog{S <: NamedTuple, P <: Population, M}
     frequencies::Vector{Float64}
     intensity::Matrix{Float64}
     intrinsic::S
     proposal::P
+    inclination::M
     reference_redshift::Float64
     reference_distance::Float64
 
@@ -55,9 +58,11 @@ struct ReferenceIntensityCatalog{S <: NamedTuple, P <: Population}
         intensity::Matrix{Float64},
         intrinsic::S,
         proposal::P,
+        inclination::M,
         reference_redshift::Float64,
         reference_distance::Float64,
-    ) where {S <: NamedTuple, P <: Population}
+    ) where {S <: NamedTuple, P <: Population, M}
+        inclination_moments(inclination) # a MethodError here means it is not a model
         length(frequencies) >= 2 ||
             throw(ArgumentError("reference frequencies must contain at least two points"))
         all(isfinite, frequencies) && all(>(0), frequencies) ||
@@ -83,11 +88,12 @@ struct ReferenceIntensityCatalog{S <: NamedTuple, P <: Population}
             throw(ArgumentError("reference_redshift must be finite and non-negative"))
         isfinite(reference_distance) && reference_distance > 0 ||
             throw(ArgumentError("reference_distance must be finite and positive"))
-        return new{S, P}(
+        return new{S, P, M}(
             frequencies,
             intensity,
             intrinsic,
             proposal,
+            inclination,
             reference_redshift,
             reference_distance,
         )
@@ -99,6 +105,7 @@ function ReferenceIntensityCatalog(;
     intensity,
     intrinsic::NamedTuple,
     proposal::Population,
+    inclination,
     reference_redshift::Real,
     reference_distance::Real,
 )
@@ -109,6 +116,7 @@ function ReferenceIntensityCatalog(;
         intensity,
         intrinsic,
         proposal,
+        inclination,
         Float64(reference_redshift),
         Float64(reference_distance),
     )
@@ -117,7 +125,8 @@ end
 """
     ReferenceIntensityCatalog(frequencies, generator, samples; kwargs...)
 
-The analytic inclination moments require an aligned-spin quadrupolar generator.
+The catalog stores the [`inclination`](@ref) model of `generator`; generators without one, such
+as precessing or higher-mode models, raise a `MethodError`.
 Generate face-on intensities with `intensity`. The waveform uses
 `reference_redshift` to convert `source_frame_mass_1` and `source_frame_mass_2` to
 detector-frame masses. If `samples` supplies `detector_frame_mass_1/2` or `mass_1/2`
@@ -134,12 +143,14 @@ same coordinates.
 """
 function ReferenceIntensityCatalog(
     frequencies::AbstractRange{<:Real},
-    generator::AlignedSpinQuadrupolarWaveformGenerator{FrequencyDomain},
+    generator::AbstractWaveformGenerator{FrequencyDomain},
     samples::NamedTuple;
     proposal::Population,
     reference_redshift::Real,
     cosmology::AbstractCosmology,
 )
+    # Before any waveform is evaluated, so unsupported generators fail at once.
+    inclination_model = inclination(generator)
     isempty(samples) && throw(ArgumentError("samples must contain at least one column"))
     nsource = length(first(samples))
     all(column -> length(column) == nsource, samples) ||
@@ -161,6 +172,7 @@ function ReferenceIntensityCatalog(
         intensity = intensity(frequencies, sources, generator),
         intrinsic = samples,
         proposal,
+        inclination = inclination_model,
         reference_redshift,
         reference_distance = distance,
     )
@@ -168,7 +180,7 @@ end
 
 function ReferenceIntensityCatalog(
     frequencies::AbstractRange{<:Real},
-    generator::AlignedSpinQuadrupolarWaveformGenerator{FrequencyDomain},
+    generator::AbstractWaveformGenerator{FrequencyDomain},
     samples::StructVector{<:NamedTuple};
     kwargs...,
 )
@@ -263,7 +275,7 @@ the catalog proposal at every `Λ`, so the average over draws is done once in `i
 solves [`CBCBackgroundSpectrumProblem`](@ref) and [`CBCBackgroundMomentsProblem`](@ref).
 
 The redshift integral is Gauss–Legendre in the scale factor. The catalog is face-on, so the
-spectrum applies the `2/5` inclination average itself. Observed frequencies must lie inside
+spectrum applies the mean of `catalog.inclination` itself. Observed frequencies must lie inside
 `catalog.frequencies`. At redshift `z` the catalog is queried at `f (1+z)/(1+z_ref)`, and
 nodes whose query exceeds the top catalog frequency contribute exactly zero: that truncation
 is intended for high redshift, so choose a catalog band that covers the observed band
@@ -363,6 +375,8 @@ struct _CatalogMomentsSolver{
 end
 
 const _CatalogAlgorithm = Union{MonteCarlo, ImportanceSampling}
+
+inclination(algorithm::_CatalogAlgorithm) = algorithm.catalog.inclination
 
 CommonSolve.init(
     problem::CBCBackgroundSpectrumProblem,
@@ -544,11 +558,14 @@ _redshifted_mean_intensity(
     _matvec(prepared.catalog.intensity, weights),
 )
 
-_strain_psd(
-    prepared::_PreparedIntensityCatalog,
-    kernel,
-    weights,
-) = MEAN_QUADRUPOLE_INTENSITY .* (_redshifted_mean_intensity(prepared, weights) * kernel)
+_inclination_moments(prepared::_PreparedIntensityCatalog) = inclination_moments(
+    prepared.catalog.inclination,
+)
+
+_strain_psd(prepared::_PreparedIntensityCatalog, kernel, weights) = _inclination_moments(
+    prepared,
+).mean .*
+    (_redshifted_mean_intensity(prepared, weights) * kernel)
 
 # Quantities on the redshift nodes for one `Λ`. `kernel` includes the quadrature weights.
 function _redshift_integrand(prepared::_PreparedIntensityCatalog, Λ::NamedTuple)
@@ -623,7 +640,7 @@ function _second_moment(prepared::_PreparedIntensityCatalog, gram, second_moment
     for node in 1:nnode
         _add_node_second_moment!(moment, prepared, gram, node, second_moment_weights[node])
     end
-    return MEAN_SQUARED_QUADRUPOLE_INTENSITY .* moment
+    return _inclination_moments(prepared).mean_square .* moment
 end
 
 _gram(solver::_CatalogMomentsSolver, ::Nothing) = solver.gram

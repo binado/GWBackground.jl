@@ -11,6 +11,7 @@ using TestItems
         _modified_propagation,
         _catalog_background,
         _projection_catalog,
+        _DistinctInclination,
         _likelihood_population,
         _inspiral_background,
         _custom_background,
@@ -37,6 +38,7 @@ using TestItems
         ImportanceSampling,
         InspiralApproximation,
         MonteCarlo,
+        QuadrupolarInclination,
         ReferenceIntensityCatalog,
         init,
         relative_ess,
@@ -100,18 +102,33 @@ using TestItems
         )
     end
 
+    # Inclination model unlike the quadrupolar one, to catch hardcoded factors.
+    struct _DistinctInclination end
+    GWBackground.inclination_moments(::_DistinctInclination) = (;
+        mean = 0.3,
+        mean_square = 0.17,
+        linear_weight = 0.23,
+        circular_weight = 0.41,
+    )
+
     # Two-source catalog for the projection tests.
-    function _projection_catalog(; distance_ratio = Returns(1.0))
+    function _projection_catalog(;
+        distance_ratio = Returns(1.0),
+        inclination = QuadrupolarInclination(),
+        intrinsic = nothing,
+    )
         reference = ReferenceIntensityCatalog(;
             frequencies = [10.0, 20.0, 45.0, 65.0, 85.0, 120.0],
             intensity = 1.0e-42 .* [4 2; 2 4; 3 2; 2 1; 1 2; 0.1 1],
             intrinsic = (mass_1 = [30.0, 36.0], mass_2 = [20.0, 29.0]),
             proposal = _flat_proposal(:mass_1, :mass_2),
+            inclination,
             reference_redshift = 0.05,
             reference_distance = luminosity_distance(FlatLCDM(67.66, 0.3), 0.05),
         )
         return _catalog_background(
             reference;
+            intrinsic,
             num_redshift_nodes = 6,
             merger_rate = (z, Λ) -> Λ.R₀ * (1 + z)^Λ.γ,
             minimum_redshift = 0.05,

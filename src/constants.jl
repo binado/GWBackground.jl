@@ -31,9 +31,3 @@ const _RATE_UNIT_IN_MPC3_HZ = ustrip(
 
 """ISCO frequency coefficient `1 / (π 6^{3/2})`. `f_isco = ISCO_ALPHA / (M_det * MTSUN)`."""
 const ISCO_ALPHA = 1 / (π * 6^1.5)
-
-"""Inclination average of the face-on quadrupole factor, `⟨g⟩ = 2/5`."""
-const MEAN_QUADRUPOLE_INTENSITY = 2 / 5
-
-"""Raw second moment of that factor, `⟨g²⟩ = 71/315`, used by the shot-noise spectrum."""
-const MEAN_SQUARED_QUADRUPOLE_INTENSITY = 71 / 315

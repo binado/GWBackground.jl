@@ -5,27 +5,33 @@ using TestItems
 end
 
 @testitem "constants and frequency grids" setup = [FrequenciesSetup] begin
-    using GWBackground:
-        ISOTROPIC_DETECTOR_RESPONSE,
-        MEAN_QUADRUPOLE_INTENSITY,
-        MEAN_SQUARED_QUADRUPOLE_INTENSITY
+    using GWBackground: ISOTROPIC_DETECTOR_RESPONSE, inclination_moments
 
     @testset "LAL constants" begin
         @test SPEED_OF_LIGHT == 299792458.0
         @test JULIAN_YEAR_SEC == 31557600.0
-        @test MEAN_QUADRUPOLE_INTENSITY == 2 / 5
-        @test MEAN_SQUARED_QUADRUPOLE_INTENSITY == 71 / 315
         @test ISCO_ALPHA ≈ 1 / (π * 6^1.5)
         @test MEGAPARSEC == 1.0e6 * PARSEC
         @test SOLAR_MASS_IN_SECONDS > 0
     end
 
     @testset "isotropic averages" begin
-        # w(cosι) = (1 + 6cos²ι + cos⁴ι)/8 and E[cos²ᵏι] = 1/(2k+1).
-        w = (1, 6, 1) ./ 8
-        @test sum(w[i] / (2i - 1) for i in 1:3) ≈ MEAN_QUADRUPOLE_INTENSITY
-        @test sum(w[i] * w[j] / (2i + 2j - 3) for i in 1:3, j in 1:3) ≈
-            MEAN_SQUARED_QUADRUPOLE_INTENSITY
+        # With x = cosι and a uniform polarization angle: I = (1 + 6x² + x⁴)/8, V = x(1 + x²)/2
+        # and Q² + U² = ((1 - x²)²/8)², split evenly between Q and U.
+        # Polynomials in x², averaged with E[x²ᵏ] = 1/(2k+1).
+        average(a, b) = sum(
+            a[i] * b[j] / (2 * (i + j - 2) + 1)
+            for i in eachindex(a), j in eachindex(b)
+        )
+        intensity = (1, 6, 1) ./ 8
+        linear = (1, -2, 1) ./ 8
+        moments = inclination_moments(QuadrupolarInclination())
+        mean_square = average(intensity, intensity)
+        @test moments.mean ≈ average(intensity, (1,))
+        @test moments.mean_square ≈ mean_square
+        @test moments.linear_weight ≈ average(linear, linear) / 2 / mean_square
+        # V² = x²(1 + x²)²/4
+        @test moments.circular_weight ≈ average((0, 1, 2, 1) ./ 4, (1,)) / mean_square
         @test NORMALIZED_ORF_SCALE * ISOTROPIC_DETECTOR_RESPONSE ≈ 1
     end
 
