@@ -584,8 +584,15 @@ end
             CBCBackground(rate, inspiral; intrinsic = _prediction_target),
             _PREDICTION_FREQS,
         )
-        @test_throws MethodError CBCBackground((z, Λ) -> Λ.R₀, mc)
-        @test_throws MethodError CBCBackground(nothing, mc)
+        # The rate is a function of `Λ` and the cosmology, so a wrong one is rejected on evaluation:
+        # a function that does not return a rate, and a rate that is not wrapped in a function.
+        evaluate(merger_rate) = _strain_psd(
+            CBCBackground(merger_rate, mc),
+            _PREDICTION_FREQS,
+            _PREDICTION_Λ,
+        )
+        @test_throws TypeError evaluate((Λ, _) -> Λ.R₀)
+        @test_throws MethodError evaluate(rate(_PREDICTION_Λ, nothing))
         @test_throws MethodError CBCBackground(rate, "MonteCarlo")
         # Errors name what is wrong: the algorithm, or the frequencies.
         no_moments = CBCBackground(rate, inspiral; intrinsic = _prediction_target)
