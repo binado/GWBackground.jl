@@ -8,6 +8,7 @@ using TestItems
         CrossCorrelationEstimator,
         GWBackground,
         Network,
+        QuadrupolarInclination,
         ReferenceIntensityCatalog,
         ShotNoise,
         cross_correlation_vector,
@@ -33,6 +34,7 @@ using TestItems
             intensity,
             intrinsic = (mass_1 = [30.0, 36.0], mass_2 = [20.0, 29.0]),
             proposal = _flat_proposal(:mass_1, :mass_2),
+            inclination = QuadrupolarInclination(),
             reference_redshift = 0.05,
             reference_distance = luminosity_distance(cosmology, 0.05),
         )

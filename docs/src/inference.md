@@ -177,7 +177,7 @@ struct ConstantRate <: GWDistributions.AbstractRateDensity end
 GWDistributions.rate_density(::ConstantRate, z::Real, Λ) = Λ.R₀
 ```
 
-A new way to compute the spectrum is an algorithm type with one `init` method. It then works with `solve` and, with `ShotNoise.None()`, with [`distribution`](@ref). Adding a method for `CBCBackgroundMomentsProblem` that returns [`BackgroundMoments`](@ref) also enables `ShotNoise.Full()` and `ShotNoise.Fixed`:
+A new way to compute the spectrum is an algorithm type with one `init` method. It then works with `solve` and, with `ShotNoise.None()`, with [`distribution`](@ref). Adding a method for `CBCBackgroundMomentsProblem` that returns [`BackgroundMoments`](@ref), together with an [`inclination`](@ref)`(algorithm)` method that returns its inclination model, also enables `ShotNoise.Full()` and `ShotNoise.Fixed`:
 
 ```julia
 using CommonSolve: CommonSolve
@@ -375,7 +375,8 @@ The table below maps removed transitional APIs to the current API. External call
 | `σ(Sₑ, freqs; observation_time)` | [`spectrum_uncertainty`](@ref)`(Sₑ, freqs; observation_time)` | |
 | `σ(S₁, S₂, freqs; ...)`, `σ(net, freqs; ...)`, `σ(estimator)` | [`pair_correlation_uncertainty`](@ref) with the same arguments | |
 | `simulation(estimator, FixedSpectrumInjection(Sₕ))` | None | [`simulate`](@ref) draws events from a population. |
-| `INCLINATION_MEAN`, `INCLINATION_RAW_SECOND_MOMENT` | `GWBackground.MEAN_QUADRUPOLE_INTENSITY`, `GWBackground.MEAN_SQUARED_QUADRUPOLE_INTENSITY` | Public but not exported. |
+| `INCLINATION_MEAN`, `INCLINATION_RAW_SECOND_MOMENT` | `mean` and `mean_square` of `GWBackground.inclination_moments(`[`QuadrupolarInclination`](@ref)`())` | Also replaces `MEAN_QUADRUPOLE_INTENSITY` and `MEAN_SQUARED_QUADRUPOLE_INTENSITY`. |
+| `ReferenceIntensityCatalog(; ...)` without an inclination model | Add `inclination = GWBackground.inclination(generator)`, or `inclination = catalog.inclination` when subsetting | Regenerate stored catalogs, whose fields changed. |
 | `BackgroundMoments` fields `spectral_density`, `intensity_second_moment`, `total_merger_rate` | `strain_psd`, `intensity_second_moment_rate`, `observer_merger_rate` | The DynamicPPL derived site is `observer_merger_rate` too. |
 | `GWDistributions.AbstractSourceFrameDensity`, `source_frame_density` | `AbstractRateDensity`, `rate_density` | |
-| `ReferenceIntensityCatalog(freqs, generator, samples)` with any frequency-domain generator | The same call with an `AlignedSpinQuadrupolarWaveformGenerator` | The analytic inclination moments need it. |
+| `ReferenceIntensityCatalog(freqs, generator, samples)` with any frequency-domain generator | The same call with a generator that has an [`inclination`](@ref) method, such as any `AlignedSpinQuadrupolarWaveformGenerator` | The analytic inclination moments need it. |

@@ -10,6 +10,7 @@ using TestItems
         GWBackground,
         NORMALIZED_ORF_SCALE,
         Network,
+        QuadrupolarInclination,
         ReferenceIntensityCatalog,
         ShotNoise,
         amplitude_estimate,
@@ -44,6 +45,7 @@ using TestItems
             intensity,
             intrinsic = (mass_1 = [30.0, 36.0], mass_2 = [20.0, 29.0]),
             proposal = _flat_proposal(:mass_1, :mass_2),
+            inclination = QuadrupolarInclination(),
             reference_redshift = 0.05,
             reference_distance = luminosity_distance(cosmology, 0.05),
         )
@@ -62,6 +64,7 @@ using TestItems
             intensity = hcat(fill(1.0e-46, 4), fill(4.0e-46, 4)),
             intrinsic = (mass_1 = [30.0, 36.0], mass_2 = [20.0, 29.0]),
             proposal = _flat_proposal(:mass_1, :mass_2),
+            inclination = QuadrupolarInclination(),
             reference_redshift = 0.05,
             reference_distance = luminosity_distance(FlatLCDM(67.66, 0.3), 0.05),
         )
@@ -648,6 +651,7 @@ end
             intensity = hcat(fill(1.0e-46, 4), fill(4.0e-46, 4)),
             intrinsic = (mass_1 = [30.0, 36.0], mass_2 = [20.0, 29.0]),
             proposal = _flat_proposal(:mass_1, :mass_2),
+            inclination = QuadrupolarInclination(),
             reference_redshift = 0.05,
             reference_distance = luminosity_distance(FlatLCDM(67.66, 0.3), 0.05),
         )
@@ -920,6 +924,54 @@ end
     end
 end
 
+@testitem "inclination model in predictions and shot noise" setup = [
+    SyntheticMeasurements,
+    BackgroundModels,
+    LikelihoodsSetup,
+] begin
+    @testset "every inclination factor comes from the catalog model" begin
+        Λ = merge(_Λ, (; γ = 2.3, μ = 33.0))
+        frequencies = [30.0, 45.0, 60.0]
+        estimator = _likelihood_estimator(_DETECTORS, frequencies, 0.4)
+        new = GWBackground.inclination_moments(_DistinctInclination())
+        mean_ratio = new.mean / (2 / 5)
+        square_ratio = new.mean_square / (71 / 315)
+
+        for intrinsic in (nothing, _gaussian_target(5.0))
+            quadrupolar = _projection_catalog(; intrinsic)
+            distinct = _projection_catalog(;
+                intrinsic,
+                inclination = _DistinctInclination(),
+            )
+            @test GWBackground.inclination(distinct.algorithm) === _DistinctInclination()
+            @test _strain_psd(distinct, frequencies, Λ) ≈
+                mean_ratio .* _strain_psd(quadrupolar, frequencies, Λ)
+            @test _second_moment(distinct, frequencies, Λ) ≈
+                square_ratio .* _second_moment(quadrupolar, frequencies, Λ)
+
+            old = _shot_noise_components(estimator, quadrupolar, Λ)
+            parts = _shot_noise_components(estimator, distinct, Λ)
+            @test parts.count ≈ mean_ratio^2 .* old.count
+            @test parts.count + parts.intensity ≈
+                square_ratio .* (old.count + old.intensity)
+            @test parts.linear ≈ square_ratio * new.linear_weight * 71 .* old.linear
+            @test parts.circular ≈
+                square_ratio * new.circular_weight * (71 / 69) .* old.circular
+
+            shot = sum(Matrix, values(parts))
+            family(shot_noise) = _family(estimator, distinct; shot_noise)
+            full = family(ShotNoise.Full())
+            fixed = family(ShotNoise.Fixed(Λ))
+            @test covariance_components(full, Λ).shot ≈ shot
+            @test covariance_components(fixed, Λ).shot ≈ shot
+            isnothing(intrinsic) || continue
+            projected = family(ShotNoise.Projected(Λ; rank = length(full.index)))
+            @test covariance_components(projected, Λ).shot ≈ shot
+            @test mean(projected(Λ)) ≈ mean(full(Λ))
+        end
+    end
+end
+
 @testitem "bound likelihoods" setup = [
     SyntheticMeasurements,
     BackgroundModels,
@@ -1101,6 +1153,7 @@ end
             intensity = hcat(fill(1.0e-46, 4), fill(4.0e-46, 4)),
             intrinsic = (mass_1 = [30.0, 36.0], mass_2 = [20.0, 29.0]),
             proposal = _flat_proposal(:mass_1, :mass_2),
+            inclination = QuadrupolarInclination(),
             reference_redshift = 0.05,
             reference_distance = luminosity_distance(FlatLCDM(67.66, 0.3), 0.05),
         )

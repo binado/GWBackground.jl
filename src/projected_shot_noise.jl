@@ -1,4 +1,6 @@
-_mean_spectrum_nodes(prepared::_PreparedIntensityCatalog) = MEAN_QUADRUPOLE_INTENSITY .*
+_mean_spectrum_nodes(prepared::_PreparedIntensityCatalog) = _inclination_moments(
+    prepared,
+).mean .*
     prepared.draws.node_intensity
 
 function _reduced_shot_covariance(shot, weights)

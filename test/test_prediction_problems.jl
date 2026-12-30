@@ -14,6 +14,7 @@ using TestItems
     using PhenomWaveforms: TaylorF2
     using GWBackground:
         BackgroundMoments,
+        QuadrupolarInclination,
         ReferenceIntensityCatalog,
         intensity,
         with_luminosity_distance
@@ -44,6 +45,7 @@ using TestItems
             intensity = 1.0e-46 .* frequencies.^(-7 / 3) .* [1.0 4.0 2.5],
             intrinsic = (mass_1 = [1.3, 2.5, 1.9], mass_2 = [1.1, 1.4, 1.2]),
             proposal,
+            inclination = QuadrupolarInclination(),
             reference_redshift = 0.1,
             reference_distance = luminosity_distance(FlatLCDM(67.66, 0.3), 0.1),
         )
@@ -179,6 +181,7 @@ end
                 intensity,
                 intrinsic = (; mass_1 = ones(size(intensity, 2))),
                 proposal = _flat_proposal(:mass_1),
+                inclination = QuadrupolarInclination(),
                 catalog.reference_redshift,
                 catalog.reference_distance,
             );
@@ -344,8 +347,7 @@ end
             rate *
             volume /
             ((1 + redshift) * JULIAN_YEAR_SEC)
-        expected = GWBackground.MEAN_QUADRUPOLE_INTENSITY .*
-            (intensity(frequencies, sources, TaylorF2()) * weights)
+        expected = (2 / 5) .* (intensity(frequencies, sources, TaylorF2()) * weights)
         @test solver(Λ) ≈ expected rtol = 1.0e-4
     end
 end

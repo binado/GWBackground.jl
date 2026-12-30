@@ -33,9 +33,9 @@ innermost). Convert a `(P, F)` data matrix to a counted vector with
 
 `shot_noise` selects `ShotNoise.None()`, `ShotNoise.Full()`, `ShotNoise.Fixed(Λ₀)`, or
 `ShotNoise.Projected(Λ₀; rank = 40)`. All non-`None` options require an algorithm that
-solves a [`CBCBackgroundMomentsProblem`](@ref); `ShotNoise.Projected` additionally requires
-[`MonteCarlo`](@ref) and `1 <= rank <= N`. For `ShotNoise.Projected`, `logpdf` and
-`rand` on `family(Λ)` work in the reduced representation without rebuilding the dense
+solves a [`CBCBackgroundMomentsProblem`](@ref) and has an [`inclination`](@ref) method;
+`ShotNoise.Projected` additionally requires [`MonteCarlo`](@ref) and `1 <= rank <= N`. For
+`ShotNoise.Projected`, `logpdf` and `rand` on `family(Λ)` work in the reduced representation without rebuilding the dense
 `N × N` covariance.
 """
 function distribution(

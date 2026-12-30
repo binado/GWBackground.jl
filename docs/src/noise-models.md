@@ -68,6 +68,9 @@ oriented quadrupoles, the code uses
 + \frac{69}{71}\,\Gamma^{VV}.
 ```
 
+The weights come from the catalog's inclination model, [`QuadrupolarInclination`](@ref),
+through [`inclination_moments`](@ref).
+
 ## Linear structure in the redshift nodes
 
 The catalog algorithms approximate the integral over redshift by a
@@ -391,7 +394,7 @@ weights and want to include shot noise, use `Full` or `Fixed`.
 \text{circular}_{ij} = \frac{(5/2)^2}{T}\frac{69}{71} VV_{ij} M_{ij},
 ```
 
-where ``M`` is the raw intensity second moment per unit time, ``QQ+UU`` is returned as `linear`, and the Stokes overlaps use the isotropic sky average computed by [`orf`](@ref)`(Stokes(), network, f)`. The four matrices sum to the shot component of `covariance_components(family, Λ)` for the same mask, cross-band blocks included, and are all zero when the merger rate is zero. The total Fisher correction already includes the mixed terms, so the split attributes the budget but is not a sum of separate Fisher terms.
+where ``M`` is the raw intensity second moment per unit time, ``QQ+UU`` is returned as `linear`, the weights ``1/71`` and ``69/71`` are those of [`QuadrupolarInclination`](@ref), and the Stokes overlaps use the isotropic sky average computed by [`orf`](@ref)`(Stokes(), network, f)`. The four matrices sum to the shot component of `covariance_components(family, Λ)` for the same mask, cross-band blocks included, and are all zero when the merger rate is zero. The total Fisher correction already includes the mixed terms, so the split attributes the budget but is not a sum of separate Fisher terms.
 
 ## Optimal amplitude weights
 

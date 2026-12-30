@@ -5,8 +5,9 @@ Astrophysical stochastic gravitational-wave background modeling: reference catal
 redshift grids, detector networks, spectral-density models, Gaussian likelihoods, and
 optional Turing inference.
 
-Production catalogs are [`ReferenceIntensityCatalog`](@ref)s built from an aligned-spin quadrupolar frequency-domain
-generator of `AbstractWaveforms` and evaluated by solving a [`CBCBackgroundSpectrumProblem`](@ref) or
+Production catalogs are [`ReferenceIntensityCatalog`](@ref)s built from a frequency-domain
+generator of `AbstractWaveforms` with an [`inclination`](@ref) model and evaluated by
+solving a [`CBCBackgroundSpectrumProblem`](@ref) or
 [`CBCBackgroundMomentsProblem`](@ref) with [`MonteCarlo`](@ref) or
 [`ImportanceSampling`](@ref). A [`CrossCorrelationEstimator`](@ref)
 defines the observing setup shared by [`project_background`](@ref) (segmented compact-binary
@@ -53,6 +54,7 @@ include("units.jl")
 include("constants.jl")
 include("frequency.jl")
 include("waveform.jl")
+include("inclination.jl")
 include("spectral_density.jl")
 include("moments.jl")
 include("catalog/reference.jl")
@@ -93,6 +95,7 @@ Load `Turing` or `DynamicPPL` to activate this extension.
 
 # Catalogs, prediction problems and observations
 export ReferenceIntensityCatalog,
+    QuadrupolarInclination,
     CrossCorrelationEstimator,
     CBCBackgroundSpectrumProblem,
     CBCBackgroundMomentsProblem,
@@ -162,9 +165,7 @@ export SPEED_OF_LIGHT,
     bin_widths
 
 # Isotropic averages: documented API that `using` does not bring into scope
-public ISOTROPIC_DETECTOR_RESPONSE,
-    MEAN_QUADRUPOLE_INTENSITY,
-    MEAN_SQUARED_QUADRUPOLE_INTENSITY
+public ISOTROPIC_DETECTOR_RESPONSE, inclination, inclination_moments
 
 # Gaussian likelihoods and Turing inference
 export ShotNoise,

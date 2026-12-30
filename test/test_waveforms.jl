@@ -2,7 +2,9 @@ using TestItems
 
 @testsnippet WaveformsSetup begin
     using AbstractWaveforms:
+        AbstractWaveforms,
         AbstractWaveformGenerator,
+        FrequencyDomain,
         TimeDomain,
         polarizations,
         supports_tides
@@ -13,8 +15,15 @@ using TestItems
         IMRPhenomXAS,
         IMRPhenomXAS_NRTidalv3,
         TaylorF2
+    using Distributions: Uniform
     using Hubble: FlatLCDM, luminosity_distance
-    using GWBackground: ReferenceIntensityCatalog, intensity
+    using GWBackground:
+        GWBackground,
+        QuadrupolarInclination,
+        ReferenceIntensityCatalog,
+        inclination,
+        intensity
+    using StructArrays: StructArray
     using GWDistributions:
         OrderedUniformSourceMassPair,
         Population,
@@ -41,6 +50,15 @@ using TestItems
     end
 
     struct _TimeDomainGenerator <: AbstractWaveformGenerator{TimeDomain} end
+
+    # Generator outside the aligned-spin type hierarchy that opts in to the quadrupolar model.
+    struct _OptInGenerator <: AbstractWaveformGenerator{FrequencyDomain} end
+    AbstractWaveforms.polarizations(
+        frequencies::AbstractRange{<:Real},
+        params::CBCParameters,
+        ::_OptInGenerator,
+    ) = polarizations(frequencies, params, TaylorF2())
+    GWBackground.inclination(::_OptInGenerator) = QuadrupolarInclination()
 end
 
 @testitem "waveform intensity and source parameters" setup = [WaveformsSetup] begin
@@ -185,14 +203,21 @@ end
             lambda_2 = tide,
             inclination = UniformCosine(),
         )
-        @test_throws MethodError ReferenceIntensityCatalog(
-            _FREQUENCIES,
-            IMRPhenomXP(),
-            samples;
-            proposal,
-            reference_redshift,
-            cosmology = FlatLCDM(67.66, 0.3),
-        )
+        for batch in (samples, StructArray(samples))
+            error = try
+                ReferenceIntensityCatalog(
+                    _FREQUENCIES,
+                    IMRPhenomXP(),
+                    batch;
+                    proposal,
+                    reference_redshift,
+                    cosmology = FlatLCDM(67.66, 0.3),
+                )
+            catch exception
+                exception
+            end
+            @test error isa MethodError && error.f === inclination
+        end
         catalog = ReferenceIntensityCatalog(
             _FREQUENCIES,
             generator,
@@ -218,6 +243,22 @@ end
         @test catalog.proposal === proposal
         @test catalog.reference_distance ≈
             luminosity_distance(FlatLCDM(67.66, 0.3), reference_redshift)
+    end
+
+    @testset "another quadrupolar generator can opt in" begin
+        samples = (; mass_1 = [36.0], mass_2 = [29.0])
+        proposal = Population(; mass_1 = Uniform(1.0, 50.0), mass_2 = Uniform(1.0, 50.0))
+        build(generator) = ReferenceIntensityCatalog(
+            _FREQUENCIES,
+            generator,
+            samples;
+            proposal,
+            reference_redshift = 0.2,
+            cosmology = FlatLCDM(67.66, 0.3),
+        )
+        catalog = build(_OptInGenerator())
+        @test catalog.inclination === QuadrupolarInclination()
+        @test catalog.intensity == build(TaylorF2()).intensity
     end
 
     @testset "time-domain generators are rejected on frequency grids" begin
