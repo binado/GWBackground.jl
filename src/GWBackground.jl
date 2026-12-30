@@ -95,6 +95,7 @@ Load `Turing` or `DynamicPPL` to activate this extension.
 export ReferenceIntensityCatalog,
     QuadrupolarInclination,
     CrossCorrelationEstimator,
+    CBCBackground,
     BackgroundSpectrum,
     BackgroundMoments,
     MonteCarlo,

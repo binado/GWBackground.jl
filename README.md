@@ -37,7 +37,8 @@ frequencies = frequency_grid(20, 100, 5)
 masses = Population(OrderedUniformSourceMassPair(; low = 1.0, high = 2.5))
 algorithm = InspiralApproximation(; minimum_redshift = 0.05, maximum_redshift = 1.0, num_redshift_nodes = 8)
 
-S_h = BackgroundSpectrum(ConstantRate(), frequencies, algorithm; intrinsic = _ -> masses)
+background = CBCBackground(ConstantRate(), algorithm; intrinsic = _ -> masses)
+S_h = BackgroundSpectrum(background, frequencies)
 S_h((; H₀ = 67.66, Ωₘ = 0.3096, R₀ = 30.0))
 ```
 
@@ -45,7 +46,7 @@ See the [documentation](https://binado.github.io/GWBackground.jl/dev/) for catal
 
 ## Features
 
-- Background spectrum and moment prediction (`BackgroundSpectrum`, `BackgroundMoments`) with `MonteCarlo`, `ImportanceSampling`, or `InspiralApproximation`
+- Compact-binary backgrounds (`CBCBackground`) and their predictions (`BackgroundSpectrum`, `BackgroundMoments`) with `MonteCarlo`, `ImportanceSampling`, or `InspiralApproximation`
 - Detector networks, overlap reduction functions (including Stokes overlaps), and effective network PSDs
 - Segmented compact-binary (`simulate` and cacheable stages) cross-correlation measurements
 - Gaussian cross-correlation likelihoods with configurable shot-noise models (`ShotNoise.None`, `Fixed`, `Projected`, `Full`) and QR compression

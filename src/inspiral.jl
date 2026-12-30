@@ -171,19 +171,20 @@ struct _InspiralSolver{R <: AbstractRateDensity, K, P, I}
     frequency_factor::Vector{Float64}
 end
 
-function BackgroundSpectrum(
-    merger_rate,
-    frequencies,
-    algorithm::InspiralApproximation;
-    kwargs...,
+function _check_intrinsic_factory(
+    intrinsic,
+    algorithm::Union{ImportanceSampling, InspiralApproximation},
 )
-    setup = _BackgroundSetup(merger_rate, frequencies; kwargs...)
-    return BackgroundSpectrum(_prepare_inspiral(setup, algorithm))
+    isnothing(intrinsic) &&
+        throw(ArgumentError(
+            "$(nameof(typeof(algorithm))) needs an `intrinsic` function returning the target Population at Λ",
+        ))
+    return nothing
 end
 
-function _prepare_inspiral(setup::_BackgroundSetup, algorithm::InspiralApproximation)
-    intrinsic = _check_intrinsic_factory(setup.intrinsic, algorithm)
-    frequencies = Float64.(collect(setup.frequencies))
+function BackgroundSpectrum(bg::CBCBackground{<:InspiralApproximation}, f::AbstractVector)
+    algorithm = bg.algorithm
+    frequencies = Float64.(collect(f))
     !isempty(frequencies) && all(>(0), frequencies) ||
         throw(ArgumentError("frequencies must be non-empty and positive"))
     redshift, redshift_weights = _redshift_quadrature(
@@ -191,16 +192,16 @@ function _prepare_inspiral(setup::_BackgroundSetup, algorithm::InspiralApproxima
         algorithm.maximum_redshift,
         algorithm.num_redshift_nodes,
     )
-    return _InspiralSolver(
-        setup.merger_rate,
-        setup.cosmology,
-        setup.distance_ratio,
-        intrinsic,
+    return BackgroundSpectrum(_InspiralSolver(
+        bg.merger_rate,
+        bg.cosmology,
+        bg.distance_ratio,
+        bg.intrinsic,
         redshift,
         redshift_weights,
         _cutoff_mass(frequencies, redshift, algorithm.alpha),
         frequencies.^(-7 / 3),
-    )
+    ))
 end
 
 function _uniform_mass_law(population)

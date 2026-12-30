@@ -78,22 +78,12 @@ using TestItems
         end
     end
 
-    # Custom algorithm with moments, written as the documentation suggests: only the algorithm is
-    # typed, which must not be ambiguous with the fallback for algorithms without moments.
     struct _MomentsToy end
     GWBackground.inclination(::_MomentsToy) = QuadrupolarInclination()
-    GWBackground.BackgroundSpectrum(
-        rate,
-        frequencies,
-        ::_MomentsToy;
-        kwargs...,
-    ) = BackgroundSpectrum(Λ -> fill(Λ.A, length(frequencies)))
-    GWBackground.BackgroundMoments(
-        rate,
-        frequencies,
-        ::_MomentsToy;
-        kwargs...,
-    ) = BackgroundMoments(
+    GWBackground.BackgroundSpectrum(::_MomentsToy, frequencies) = BackgroundSpectrum(
+        Λ -> fill(Λ.A, length(frequencies)),
+    )
+    GWBackground.BackgroundMoments(::_MomentsToy, frequencies) = BackgroundMoments(
         Λ -> (;
             strain_psd = fill(Λ.A, length(frequencies)),
             intensity_second_moment_rate = fill(
@@ -244,7 +234,10 @@ end
         Λ = (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 20.0, γ = 2.7, κ = 3.0, zₚ = 2.0)
         window = (; minimum_redshift = 0.5, maximum_redshift = 1.5)
         algorithm = MonteCarlo(_prediction_catalog(); window..., num_redshift_nodes = 32)
-        moments = BackgroundMoments(MadauDickinson(), _PREDICTION_FREQS, algorithm)(Λ)
+        moments = BackgroundMoments(
+            CBCBackground(MadauDickinson(), algorithm),
+            _PREDICTION_FREQS,
+        )(Λ)
         law = RedshiftDistribution(MadauDickinson(); params = Λ, window..., n_grid = 4000)
         @test moments.observer_merger_rate ≈
             GWDistributions.observer_merger_rate(law) rtol = 1.0e-6
@@ -344,12 +337,12 @@ end
             reference_redshift = 0.1,
             cosmology = c,
         )
-        spectrum = BackgroundSpectrum(
+        bg = CBCBackground(
             MadauDickinson(),
-            frequencies,
             MonteCarlo(catalog; window..., num_redshift_nodes = 8);
             distance_ratio = _modified_propagation,
         )
+        spectrum = BackgroundSpectrum(bg, frequencies)
         # Sum the waveforms of face-on sources placed at the quadrature nodes, at the distances
         # that a simulation gives them.
         (; redshift, redshift_weights) = spectrum.solver.prepared
@@ -395,7 +388,10 @@ end
         rate = _RateLaw((z, Λ) -> Λ.R₀)
         # The lowest cutoff masses fall inside the mass range at 1500 Hz and above.
         frequencies = [40.0, 800.0, 1500.0]
-        spectrum = BackgroundSpectrum(rate, frequencies, algorithm; intrinsic = law)
+        spectrum = BackgroundSpectrum(
+            CBCBackground(rate, algorithm; intrinsic = law),
+            frequencies,
+        )
         for (low, high) in ((1.0, 2.5), (1.2, 2.0))
             fixed = _inspiral_background(
                 (z, Λ) -> Λ.R₀;
@@ -416,11 +412,11 @@ end
     end
 end
 
-@testitem "custom algorithms and evaluation counts" setup = [
+@testitem "custom backgrounds and evaluation counts" setup = [
     BackgroundModels,
     PredictionsSetup,
 ] begin
-    @testset "custom algorithms add a constructor method" begin
+    @testset "custom backgrounds add a constructor method" begin
         f = [20.0, 40.0, 80.0]
         Λ = (; A = 1.0e-45, α = -2.3)
         solver = _spectrum(_POWER_LAW, f)
@@ -444,8 +440,8 @@ end
             )
     end
 
-    @testset "custom algorithms with moments support shot noise" begin
-        toy = _custom_background(_MomentsToy())
+    @testset "custom backgrounds with moments support shot noise" begin
+        toy = _MomentsToy()
         Λ = (; A = 1.0e-46)
         @test _background_moments(toy, _PREDICTION_FREQS)(Λ).observer_merger_rate == 1.0
         estimator = CrossCorrelationEstimator(
@@ -485,15 +481,13 @@ end
         for (Algorithm, intrinsic, reweights) in cases
             algorithm = Algorithm(catalog; _PREDICTION_WINDOW...)
             for (Background, distances) in ((BackgroundSpectrum, 0), (BackgroundMoments, 1))
-                solver, prepared = counted(
-                    () -> Background(
-                        _CountedRate(rates),
-                        _PREDICTION_FREQS,
-                        algorithm;
-                        intrinsic,
-                        cosmology = counted_cosmology,
-                    ),
+                bg = CBCBackground(
+                    _CountedRate(rates),
+                    algorithm;
+                    intrinsic,
+                    cosmology = counted_cosmology,
                 )
+                solver, prepared = counted(() -> Background(bg, _PREDICTION_FREQS))
                 @test prepared ==
                     (;
                         rates = 0,
@@ -561,26 +555,18 @@ end
         is = ImportanceSampling(catalog; _PREDICTION_WINDOW...)
         rate = _RateLaw((z, Λ) -> Λ.R₀)
         spectrum(algorithm; kwargs...) = BackgroundSpectrum(
-            rate,
+            CBCBackground(rate, algorithm; kwargs...),
             _PREDICTION_FREQS,
-            algorithm;
-            kwargs...,
         )
-        @test_throws ArgumentError spectrum(mc; intrinsic = _prediction_target)
-        @test_throws ArgumentError spectrum(is)
-        @test_throws ArgumentError spectrum(inspiral)
+        @test_throws ArgumentError CBCBackground(rate, mc; intrinsic = _prediction_target)
+        @test_throws ArgumentError CBCBackground(rate, is)
+        @test_throws ArgumentError CBCBackground(rate, inspiral)
         @test_throws ArgumentError BackgroundMoments(
-            rate,
+            CBCBackground(rate, inspiral; intrinsic = _prediction_target),
             _PREDICTION_FREQS,
-            inspiral;
-            intrinsic = _prediction_target,
         )
-        function_rate = (z, Λ) -> Λ.R₀
-        # The rate must be a rate law.
-        for Background in (BackgroundSpectrum, BackgroundMoments)
-            @test_throws MethodError Background(function_rate, _PREDICTION_FREQS, mc)
-            @test_throws MethodError Background(nothing, _PREDICTION_FREQS, mc)
-        end
+        @test_throws MethodError CBCBackground((z, Λ) -> Λ.R₀, mc)
+        @test_throws MethodError CBCBackground(nothing, mc)
 
         # Populations returned at Λ.
         masses = OrderedUniformSourceMassPair(; low = 1.0, high = 2.0)

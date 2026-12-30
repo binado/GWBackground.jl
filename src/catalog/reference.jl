@@ -376,32 +376,36 @@ end
 
 const _CatalogAlgorithm = Union{MonteCarlo, ImportanceSampling}
 
-inclination(algorithm::_CatalogAlgorithm) = algorithm.catalog.inclination
+function _check_intrinsic_factory(intrinsic, ::MonteCarlo)
+    isnothing(intrinsic) ||
+        throw(ArgumentError(
+            "MonteCarlo takes no `intrinsic` function: its intrinsic population is the catalog " *
+                "proposal. Use ImportanceSampling to change it.",
+        ))
+    return nothing
+end
+
+inclination(bg::CBCBackground{<:_CatalogAlgorithm}) = bg.algorithm.catalog.inclination
 
 function BackgroundSpectrum(
-    merger_rate,
-    frequencies,
-    algorithm::_CatalogAlgorithm;
-    kwargs...,
+    bg::CBCBackground{<:_CatalogAlgorithm},
+    frequencies::AbstractVector,
 )
-    setup = _BackgroundSetup(merger_rate, frequencies; kwargs...)
-    return BackgroundSpectrum(_CatalogSpectrumSolver(_prepare_catalog(setup, algorithm)))
+    return BackgroundSpectrum(_CatalogSpectrumSolver(_prepare_catalog(bg, frequencies)))
 end
 
 function BackgroundMoments(
-    merger_rate,
-    frequencies,
-    algorithm::_CatalogAlgorithm;
-    kwargs...,
+    bg::CBCBackground{<:_CatalogAlgorithm},
+    frequencies::AbstractVector,
 )
-    setup = _BackgroundSetup(merger_rate, frequencies; kwargs...)
-    prepared = _prepare_catalog(setup, algorithm)
-    return BackgroundMoments(_CatalogMomentsSolver(prepared, _prepare_gram(algorithm)))
+    prepared = _prepare_catalog(bg, frequencies)
+    return BackgroundMoments(_CatalogMomentsSolver(prepared, _prepare_gram(bg.algorithm)))
 end
 
-function _prepare_catalog(setup::_BackgroundSetup, algorithm::_CatalogAlgorithm)
+function _prepare_catalog(bg::CBCBackground, frequencies)
+    algorithm = bg.algorithm
     catalog = algorithm.catalog
-    observed = Float64.(collect(setup.frequencies))
+    observed = Float64.(collect(frequencies))
     !isempty(observed) && all(>(0), observed) ||
         throw(ArgumentError("observed frequencies must be non-empty and positive"))
     minimum(observed) >= catalog.frequencies[1] ||
@@ -425,9 +429,9 @@ function _prepare_catalog(setup::_BackgroundSetup, algorithm::_CatalogAlgorithm)
         log.(catalog.frequencies),
     )
     return _PreparedIntensityCatalog(
-        setup.merger_rate,
-        setup.cosmology,
-        setup.distance_ratio,
+        bg.merger_rate,
+        bg.cosmology,
+        bg.distance_ratio,
         catalog,
         redshift,
         redshift_weights,
@@ -436,7 +440,7 @@ function _prepare_catalog(setup::_BackgroundSetup, algorithm::_CatalogAlgorithm)
         interp_fraction,
         _prepare_draws(
             algorithm,
-            setup.intrinsic,
+            bg.intrinsic,
             intensity_scale,
             interp_index,
             interp_fraction,
@@ -446,16 +450,11 @@ end
 
 function _prepare_draws(
     algorithm::MonteCarlo,
-    intrinsic,
+    _,
     intensity_scale,
     interp_index,
     interp_fraction,
 )
-    isnothing(intrinsic) ||
-        throw(ArgumentError(
-            "MonteCarlo takes no `intrinsic` function: its intrinsic population is the catalog " *
-                "proposal. Use ImportanceSampling to change it.",
-        ))
     intensity = algorithm.catalog.intensity
     mean_intensity = _matvec(intensity, _uniform_weights(intensity))
     return _EqualWeightDraws(_redshifted_mean_intensity(
@@ -467,7 +466,6 @@ function _prepare_draws(
 end
 
 function _prepare_draws(algorithm::ImportanceSampling, intrinsic, _, _, _)
-    _check_intrinsic_factory(intrinsic, algorithm)
     catalog = algorithm.catalog
     log_density = Float64.(logpdf(catalog.proposal, catalog.intrinsic))
     all(isfinite, log_density) ||

@@ -67,7 +67,7 @@ function _build_likelihood(
     family::_CrossCorrelationFamily{<:_UniformCatalogSpectrum, <:_CompressibleShotNoise},
     x::Vector{Float64},
 )
-    prepared = family.background.solver.prepared
+    prepared = family.prediction.solver.prepared
     nodes = if family.shot isa _ProjectedShotNoise
         family.shot.mean_nodes
     else

@@ -60,7 +60,7 @@ Distributions.loglikelihood(ℒ::_AbstractLikelihood, Λ::NamedTuple) = _evaluat
 # Prediction, shot-noise term and diagnostics for one direct likelihood evaluation. The
 # shot-noise term is the second moment, or the reduced covariance for projected noise.
 function _evaluate_correlation(family::_CrossCorrelationFamily, Λ::NamedTuple)
-    prediction = _evaluate(family.background, Λ)
+    prediction = _evaluate(family.prediction, Λ)
     return (;
         spectrum = prediction.strain_psd,
         shot = prediction.intensity_second_moment_rate,
@@ -172,7 +172,7 @@ function amplitude_weights(
     family::_CrossCorrelationFamily{<:Any, <:_FixedShotNoise},
     Λ::NamedTuple,
 )
-    μ = _mean_pair_correlation(family, family.background(Λ))
+    μ = _mean_pair_correlation(family, family.prediction(Λ))
     return _normalized_weights(μ, family.shot.covariance \ μ)
 end
 

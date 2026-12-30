@@ -11,13 +11,13 @@ struct QuadrupolarInclination end
 
 """
     inclination(generator)
-    inclination(algorithm)
+    inclination(background)
 
-Inclination model of the radiation from a waveform generator, or of the catalog that an
-algorithm averages. A generator without a method cannot build a
+Inclination model of the radiation from a waveform generator, or of a
+background. A generator without a method cannot build a
 [`ReferenceIntensityCatalog`](@ref). To support another generator whose radiation is purely
 aligned-spin `(2, ±2)`, add a method that returns [`QuadrupolarInclination`](@ref). A custom
-algorithm needs a method only for shot noise.
+background needs a method only for shot noise.
 """
 function inclination end
 

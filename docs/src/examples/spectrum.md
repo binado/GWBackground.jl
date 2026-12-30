@@ -54,7 +54,8 @@ catalog = ReferenceIntensityCatalog(
     cosmology = FlatLCDM(fiducials.H₀, fiducials.Ωₘ),
 )
 
-spectrum = BackgroundSpectrum(merger_rate, freqs, MonteCarlo(catalog; window...))
+background = CBCBackground(merger_rate, MonteCarlo(catalog; window...))
+spectrum = BackgroundSpectrum(background, freqs)
 S_h = spectrum(fiducials)
 
 network = Network([:S1, :R1, :C1])

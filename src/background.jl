@@ -1,13 +1,11 @@
 # Callable background predictions and the setup that the built-in algorithms share.
 
 """
-    BackgroundSpectrum(merger_rate, frequencies, algorithm; intrinsic = nothing,
+    CBCBackground(merger_rate, algorithm; intrinsic = nothing,
         cosmology = FlatLCDM, distance_ratio = Returns(1.0))
 
-Mean one-sided strain spectral density in Hz⁻¹ of a population of mergers on `frequencies`
-(Hz), as a function of the hyperparameters: `S_h = BackgroundSpectrum(...)`, then `S_h(Λ)`.
-Construction does the work that does not depend on `Λ`. The result is read-only, so threads and
-chains can share it.
+Compact-binary background independent of the observing grid. Use the same model with
+[`BackgroundSpectrum`](@ref), [`BackgroundMoments`](@ref) and [`distribution`](@ref).
 
 - `merger_rate` is a `GWDistributions.AbstractRateDensity`, such as
   `MadauDickinson()`: the source-frame rate density in Gpc⁻³ yr⁻¹.
@@ -23,13 +21,44 @@ chains can share it.
 - `distance_ratio(z, Λ)` is the ratio of the gravitational-wave to the electromagnetic
   luminosity distance at redshift `z`, one by default as in general relativity. For
   example, `(z, Λ) -> Λ.Ξ₀ + (1 - Λ.Ξ₀) / (1 + z)^Λ.n`.
+"""
+struct CBCBackground{A, R <: AbstractRateDensity, I, C, D}
+    merger_rate::R
+    algorithm::A
+    intrinsic::I
+    cosmology::C
+    distance_ratio::D
 
+    function CBCBackground(
+        merger_rate::R,
+        algorithm::A;
+        intrinsic = nothing,
+        cosmology = FlatLCDM,
+        distance_ratio = Returns(1.0),
+    ) where {R <: AbstractRateDensity, A}
+        _check_intrinsic_factory(intrinsic, algorithm)
+        c = _cosmology_map(cosmology)
+        return new{A, R, typeof(intrinsic), typeof(c), typeof(distance_ratio)}(
+            merger_rate,
+            algorithm,
+            intrinsic,
+            c,
+            distance_ratio,
+        )
+    end
+end
+
+"""
+    BackgroundSpectrum(background, frequencies)
     BackgroundSpectrum(solver)
 
-Wrap any function `solver(Λ)` that returns the spectrum as a vector. To add an algorithm, define
-its type and a method
-`GWBackground.BackgroundSpectrum(merger_rate, frequencies, algorithm::MyAlgorithm; kwargs...)`
-that returns such a wrapper. It receives the keywords above as the caller gave them.
+Prepare the mean one-sided strain spectral density in Hz⁻¹ on `frequencies` (Hz).
+Construct `S_h = BackgroundSpectrum(background, frequencies)` once, then evaluate
+`S_h(Λ)` for each set of hyperparameters. Chains can share the prepared CBC prediction.
+
+To support a new background, define
+`GWBackground.BackgroundSpectrum(bg::MyBackground, frequencies)` and return
+`BackgroundSpectrum(solver)` where `solver(Λ)` returns the spectrum vector.
 """
 struct BackgroundSpectrum{S}
     solver::S
@@ -38,8 +67,7 @@ end
 (background::BackgroundSpectrum)(Λ::NamedTuple) = background.solver(Λ)
 
 """
-    BackgroundMoments(merger_rate, frequencies, algorithm; intrinsic = nothing,
-        cosmology = FlatLCDM, distance_ratio = Returns(1.0))
+    BackgroundMoments(background, frequencies)
 
 Moments of the background as a function of the hyperparameters. The arguments are those of
 [`BackgroundSpectrum`](@ref). `BackgroundMoments(...)(Λ)` returns the named tuple
@@ -51,9 +79,8 @@ Algorithms that predict only the mean spectrum, such as [`InspiralApproximation`
 
     BackgroundMoments(solver)
 
-Wrap any function `solver(Λ)` whose result has those three fields. A custom algorithm supports
-moments through a method
-`GWBackground.BackgroundMoments(merger_rate, frequencies, algorithm::MyAlgorithm; kwargs...)`.
+Wrap a function `solver(Λ)` whose result has those three fields. A custom background supports
+moments through `GWBackground.BackgroundMoments(bg::MyBackground, frequencies)`.
 """
 struct BackgroundMoments{S}
     solver::S
@@ -66,10 +93,8 @@ function (background::BackgroundMoments)(Λ::NamedTuple)
     return (; strain_psd, intensity_second_moment_rate, observer_merger_rate)
 end
 
-# Untyped arguments, so a method for a custom algorithm is always more specific.
-BackgroundMoments(merger_rate, frequencies, algorithm; kwargs...) = throw(ArgumentError(
-    "$(nameof(typeof(algorithm))) predicts only the mean spectrum, not the intensity " *
-        "second moment that shot noise needs",
+BackgroundMoments(background, frequencies) = throw(ArgumentError(
+    "No BackgroundMoments implementation for $(typeof(background))",
 ))
 
 # `cosmology` maps `Λ` to an `AbstractCosmology`. A cosmology type is shorthand for
@@ -88,37 +113,7 @@ _gw_to_em_distance_ratios(distance_ratio, redshift, Λ::NamedTuple) = [
     for z in redshift
 ]
 
-# Checked arguments of a prediction, shared by the built-in algorithms.
-struct _BackgroundSetup{R <: AbstractRateDensity, F <: AbstractVector, I, C, D}
-    merger_rate::R
-    frequencies::F
-    intrinsic::I
-    cosmology::C
-    distance_ratio::D
-end
-
-_BackgroundSetup(
-    merger_rate::AbstractRateDensity,
-    frequencies::AbstractVector;
-    intrinsic = nothing,
-    cosmology = FlatLCDM,
-    distance_ratio = Returns(1.0),
-) = _BackgroundSetup(
-    merger_rate,
-    frequencies,
-    intrinsic,
-    _cosmology_map(cosmology),
-    distance_ratio,
-)
-
-function _check_intrinsic_factory(intrinsic, algorithm)
-    isnothing(intrinsic) &&
-        throw(ArgumentError(
-            "$(nameof(typeof(algorithm))) needs an `intrinsic` function returning the target " *
-                "Population at Λ",
-        ))
-    return intrinsic
-end
+_check_intrinsic_factory(intrinsic, algorithm) = nothing
 
 function _check_intrinsic_population(population)
     population isa Population ||

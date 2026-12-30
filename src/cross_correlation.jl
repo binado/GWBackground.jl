@@ -1,20 +1,14 @@
 """
     distribution(
         estimator::CrossCorrelationEstimator,
-        merger_rate,
-        algorithm;
-        intrinsic = nothing,
-        cosmology = FlatLCDM,
-        distance_ratio = Returns(1.0),
+        background;
         mask = nothing,
         shot_noise = ShotNoise.None(),
     )
 
-Prepare the Gaussian family of the counted cross-correlation vector for the background that
-`algorithm` predicts, observed with `estimator`. `merger_rate`, `intrinsic`, `cosmology`
-and `distance_ratio` are those of [`BackgroundSpectrum`](@ref), and `algorithm` is one of
-[`MonteCarlo`](@ref), [`ImportanceSampling`](@ref), [`InspiralApproximation`](@ref) or your
-own. The prediction is prepared once on the estimator's frequencies. The network, frequency
+Prepare the Gaussian family of the counted cross-correlation vector for `background`
+observed with `estimator`. The estimator sets the frequencies for [`BackgroundSpectrum`](@ref)
+or [`BackgroundMoments`](@ref). The network, frequency
 grid and exposure come from the estimator; shot-noise covariances use its total observing
 time `num_segments * segment_duration` in seconds.
 
@@ -32,7 +26,7 @@ innermost). Convert a `(P, F)` data matrix to a counted vector with
 [`cross_correlation_vector`](@ref).
 
 `shot_noise` selects `ShotNoise.None()`, `ShotNoise.Full()`, `ShotNoise.Fixed(Λ₀)`, or
-`ShotNoise.Projected(Λ₀; rank = 40)`. All non-`None` options require an algorithm that
+`ShotNoise.Projected(Λ₀; rank = 40)`. All non-`None` options require a background that
 supports [`BackgroundMoments`](@ref) and has an [`inclination`](@ref) method;
 `ShotNoise.Projected` additionally requires [`MonteCarlo`](@ref) and `1 <= rank <= N`. For
 `ShotNoise.Projected`, `logpdf` and `rand` on `family(Λ)` work in the reduced representation
@@ -40,25 +34,18 @@ without rebuilding the dense `N × N` covariance.
 """
 function distribution(
     e::CrossCorrelationEstimator,
-    merger_rate,
-    algorithm;
-    intrinsic = nothing,
-    cosmology = FlatLCDM,
-    distance_ratio = Returns(1.0),
+    background;
     mask = nothing,
     shot_noise = ShotNoise.None(),
 )
     observation = _prepare_observation(e; mask)
     (; frequencies, overlap, counted, index, variance) = observation
-    prediction = (; intrinsic, cosmology, distance_ratio)
-    # Deferred, because algorithms without moments still work without shot noise.
-    moments() = BackgroundMoments(merger_rate, frequencies, algorithm; prediction...)
-    background = shot_noise isa ShotNoise.Full ?
-        moments() :
-        BackgroundSpectrum(merger_rate, frequencies, algorithm; prediction...)
-    shot = _prepare_shot_noise(shot_noise, moments, algorithm, observation)
+    prediction = shot_noise isa ShotNoise.Full ?
+        BackgroundMoments(background, frequencies) :
+        BackgroundSpectrum(background, frequencies)
+    shot = _prepare_shot_noise(shot_noise, background, observation)
     return _CrossCorrelationFamily(
-        background,
+        prediction,
         frequencies,
         e.bands,
         detector_pairs(e.network),
@@ -71,9 +58,9 @@ function distribution(
 end
 
 # Gaussian family of the counted cross-correlation vector prepared once per estimator and
-# prediction: background, overlap matrix, counted entries, detector variance and shot strategy.
+# prediction: spectrum or moments, overlap matrix, counted entries, detector variance and shot strategy.
 struct _CrossCorrelationFamily{P, S, R <: Tuple}
-    background::P
+    prediction::P
     frequencies::Vector{Float64}
     bands::R
     pairs::Vector{Tuple{Symbol, Symbol}}
@@ -154,7 +141,7 @@ Expected `(npair, nfreq)` cross-correlation matrix ``\\Gamma_{ab}(f) S_h(f \\mid
 on the bound frequency grid. The one-argument form returns a reusable callable `Λ -> ...`.
 """
 function expected_cross_correlation(family::_CrossCorrelationFamily, Λ::NamedTuple)
-    spectrum = _spectral_density(family.background, Λ)
+    spectrum = _spectral_density(family.prediction, Λ)
     _check_spectrum_length(family, spectrum)
     return family.overlap .* transpose(spectrum)
 end
@@ -224,7 +211,7 @@ covariance(family::_CrossCorrelationFamily{<:Any, _NoShotNoise}, ::NamedTuple) =
 )
 
 function covariance(family::_CrossCorrelationFamily{<:Any, _FullShotNoise}, Λ::NamedTuple)
-    moment = family.background(Λ).intensity_second_moment_rate
+    moment = family.prediction(Λ).intensity_second_moment_rate
     return _full_covariance(family, moment)
 end
 
@@ -258,7 +245,7 @@ function _shot_component(
     family::_CrossCorrelationFamily{<:Any, _FullShotNoise},
     Λ::NamedTuple,
 )
-    moment = family.background(Λ).intensity_second_moment_rate
+    moment = family.prediction(Λ).intensity_second_moment_rate
     return Symmetric(_full_shot_covariance(family, moment))
 end
 
@@ -282,18 +269,18 @@ end
 # Gaussian law of the counted vector at `Λ`; `family(Λ)` forwards here. Projected shot noise
 # keeps the reduced representation instead of a dense `N × N` covariance.
 function _gaussian(family::_CrossCorrelationFamily{<:Any, _NoShotNoise}, Λ::NamedTuple)
-    μ = _mean_pair_correlation(family, family.background(Λ))
+    μ = _mean_pair_correlation(family, family.prediction(Λ))
     return MvNormal(μ, copy(family.variance))
 end
 
 function _gaussian(family::_CrossCorrelationFamily{<:Any, _FullShotNoise}, Λ::NamedTuple)
-    m = family.background(Λ)
+    m = family.prediction(Λ)
     μ = _mean_pair_correlation(family, m.strain_psd)
     return MvNormal(μ, _full_covariance(family, m.intensity_second_moment_rate))
 end
 
 function _gaussian(family::_CrossCorrelationFamily{<:Any, <:_FixedShotNoise}, Λ::NamedTuple)
-    μ = _mean_pair_correlation(family, family.background(Λ))
+    μ = _mean_pair_correlation(family, family.prediction(Λ))
     Σ = family.shot.covariance
     T = promote_type(eltype(μ), eltype(Σ))
     owned = PDMat(copy(Σ.mat), copy(Σ.chol))

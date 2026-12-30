@@ -80,10 +80,8 @@ using TestItems
     # Returns the spectrum held in `Λ`, whatever its length.
     struct _SpectrumToy end
     GWBackground.BackgroundSpectrum(
-        rate,
+        ::_SpectrumToy,
         frequencies,
-        ::_SpectrumToy;
-        kwargs...,
     ) = GWBackground.BackgroundSpectrum(Λ -> Λ.spectrum)
 
     const _DETECTORS = Network([:H1, :L1, :V1])
@@ -767,8 +765,8 @@ end
         @test fix_comp.detector == var_comp.detector
         @test fix_comp.shot ≈ var_comp.shot rtol = 1.0e-13
         @test fix_comp.detector + fix_comp.shot ≈ Σ₀ rtol = 1.0e-13
-        @test fixed.background isa GWBackground.BackgroundSpectrum
-        @test variable.background isa GWBackground.BackgroundMoments
+        @test fixed.prediction isa GWBackground.BackgroundSpectrum
+        @test variable.prediction isa GWBackground.BackgroundMoments
 
         # Dual-safe MvNormal at Λ ≠ Λ₀
         grad = ForwardDiff.derivative(
@@ -811,7 +809,7 @@ end
             shot_noise = ShotNoise.Projected(Λ₀; rank),
         )
         corr = projected(2)
-        @test corr.background isa GWBackground.BackgroundSpectrum
+        @test corr.prediction isa GWBackground.BackgroundSpectrum
         @test analysis_mask(corr) == mask
         @test cross_correlation_vector(corr, [1 2 3; 4 5 6; 7 8 9]) == [1, 3, 5, 6, 7, 8]
 
@@ -947,7 +945,7 @@ end
                 intrinsic,
                 inclination = _DistinctInclination(),
             )
-            @test GWBackground.inclination(distinct.algorithm) === _DistinctInclination()
+            @test GWBackground.inclination(distinct) === _DistinctInclination()
             @test _strain_psd(distinct, frequencies, Λ) ≈
                 mean_ratio .* _strain_psd(quadrupolar, frequencies, Λ)
             @test _second_moment(distinct, frequencies, Λ) ≈
@@ -1285,7 +1283,7 @@ end
         frequencies = [30.0, 60.0]
         family = _family(
             _likelihood_estimator(_DETECTORS, frequencies, 1.0),
-            _custom_background(_SpectrumToy());
+            _SpectrumToy();
             mask = [true, false],
         )
         X = zeros(3, 2)
