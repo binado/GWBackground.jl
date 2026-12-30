@@ -59,7 +59,10 @@ spectrum = BackgroundSpectrum(background, freqs)
 S_h = spectrum(fiducials)
 
 network = Network([:S1, :R1, :C1])
-ρ = snr(S_h, effective_psd(network, freqs), JULIAN_YEAR_SEC, frequency_bin_width(freqs))
+estimator = CrossCorrelationEstimator(
+    network, freqs; num_segments = 1, segment_duration = JULIAN_YEAR_SEC
+)
+ρ = snr(S_h, estimator)
 (; network = network.names, one_year_snr = round(ρ; digits = 1))
 ```
 

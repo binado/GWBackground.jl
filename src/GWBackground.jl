@@ -50,7 +50,6 @@ using Hubble
 include("redshift.jl")
 include("units.jl")
 include("constants.jl")
-include("frequency.jl")
 include("waveform.jl")
 include("inclination.jl")
 include("spectral_density.jl")
@@ -101,12 +100,9 @@ export ReferenceIntensityCatalog,
     MonteCarlo,
     ImportanceSampling,
     InspiralApproximation,
-    phinney_kernel,
     with_luminosity_distance,
     relative_ess,
     network_spectral_density_estimator,
-    uniform_cumulative_mass_moment,
-    uniform_prior_mass_moments,
     CrossCorrelationMeasurement,
     project_background,
     draw_num_events_per_segment,
@@ -131,34 +127,25 @@ export Network,
 # Plots, with methods in the Makie extension
 export spectrumplot, spectrumplot!, orfplot, orfplot!, measurementplot, measurementplot!
 
-# Redshift grid
-export DEFAULT_Z_GRID
-
 # Spectral density
-export inner_product,
-    snr²,
-    snr,
-    snr²_per_bin,
-    Ωgw,
-    characteristic_strain,
-    characteristic_noise
+export snr, Ωgw, characteristic_strain, characteristic_noise
 
 # Waveforms. The caller picks a generator from any waveform package; this package
 # stores the face-on intensity.
 export intensity
 
-# Constants and frequency grids
-export SPEED_OF_LIGHT,
+# Documented API that `using` does not bring into scope: constants and the kernels behind the
+# built-in algorithms.
+public SPEED_OF_LIGHT,
     GRAVITATIONAL_CONSTANT,
     SOLAR_MASS,
     SOLAR_MASS_IN_SECONDS,
     PARSEC,
     MEGAPARSEC,
     ISCO_ALPHA,
-    AbstractFrequencySpacing,
-    LinearSpacing,
-    frequency_grid,
-    bin_widths
+    phinney_kernel,
+    uniform_cumulative_mass_moment,
+    uniform_prior_mass_moments
 
 # Extension point for prediction algorithms
 public AbstractCBCAlgorithm
@@ -171,13 +158,10 @@ export ShotNoise,
     expected_cross_correlation,
     cross_correlation_vector,
     analysis_mask,
-    covariance,
     covariance_components,
     shot_noise_components,
     distribution,
     amplitude_weights,
-    amplitude_estimate,
-    amplitude_variance,
     likelihood,
     loglikelihood,
     gwbackground_turing_model

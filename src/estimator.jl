@@ -223,6 +223,27 @@ function pair_correlation_uncertainty(e::CrossCorrelationEstimator)
     )
 end
 
+"""
+    spectrum_uncertainty(estimator::CrossCorrelationEstimator) -> Vector{Float64}
+
+Noise standard deviation of the network estimate of ``S_h`` in every bin of
+[`frequencies`](@ref)`(estimator)`, at the estimator's derived `observation_time`. Each band
+uses its own bin width.
+"""
+function spectrum_uncertainty(e::CrossCorrelationEstimator)
+    return reduce(
+        vcat,
+        map(
+            band -> spectrum_uncertainty(
+                effective_psd(e.network, band),
+                band;
+                observation_time = e.observation_time,
+            ),
+            e.bands,
+        ),
+    )
+end
+
 # Isotropic overlap reduction functions Γₐᵦ(f) as an `(npair, nfreq)` matrix, rows in
 # `detector_pairs(network)` order and columns over `frequencies` in Hz.
 function _pair_overlap_matrix(network::Network, frequencies::AbstractVector{<:Real})

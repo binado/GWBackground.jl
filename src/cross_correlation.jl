@@ -135,20 +135,15 @@ end
 
 """
     expected_cross_correlation(family, Λ::NamedTuple) -> Matrix
-    expected_cross_correlation(family)
 
 Expected `(npair, nfreq)` cross-correlation matrix ``\\Gamma_{ab}(f) S_h(f \\mid \\Lambda)``
-on the bound frequency grid. The one-argument form returns a reusable callable `Λ -> ...`.
+on the bound frequency grid.
 """
 function expected_cross_correlation(family::_CrossCorrelationFamily, Λ::NamedTuple)
     spectrum = _spectral_density(family.prediction, Λ)
     _check_spectrum_length(family, spectrum)
     return family.overlap .* transpose(spectrum)
 end
-
-expected_cross_correlation(
-    family::_CrossCorrelationFamily,
-) = Λ -> expected_cross_correlation(family, Λ)
 
 function _check_spectrum_length(
     family::_CrossCorrelationFamily,
@@ -198,39 +193,10 @@ function _full_covariance(family::_CrossCorrelationFamily{<:Any, _FullShotNoise}
 end
 
 """
-    covariance(family, Λ::NamedTuple)
-    covariance(family)
-
-`N × N` covariance matrix of the pair-major counted cross-correlation vector at
-hyperparameters `Λ`. The one-argument form returns a reusable callable `Λ -> ...`.
-"""
-covariance(family::_CrossCorrelationFamily) = Λ -> covariance(family, Λ)
-
-covariance(family::_CrossCorrelationFamily{<:Any, _NoShotNoise}, ::NamedTuple) = copy(
-    family.variance,
-)
-
-function covariance(family::_CrossCorrelationFamily{<:Any, _FullShotNoise}, Λ::NamedTuple)
-    moment = family.prediction(Λ).intensity_second_moment_rate
-    return _full_covariance(family, moment)
-end
-
-covariance(family::_CrossCorrelationFamily{<:Any, <:_FixedShotNoise}, ::NamedTuple) = copy(
-    family.shot.covariance.mat,
-)
-
-function covariance(
-    family::_CrossCorrelationFamily{<:Any, _ProjectedShotNoise},
-    Λ::NamedTuple,
-)
-    return Symmetric(_shot_component(family, Λ) + family.variance)
-end
-
-"""
     covariance_components(family, Λ::NamedTuple) -> (; detector, shot)
 
 Named `N × N` covariance matrices `(; detector, shot)` in pair-major counted order.
-Their sum equals `covariance(family, Λ)`. For `ShotNoise.None()`, `shot` is zero.
+Their sum equals `cov(family(Λ))`. For `ShotNoise.None()`, `shot` is zero.
 """
 function covariance_components(family::_CrossCorrelationFamily, Λ::NamedTuple)
     return (; detector = copy(family.variance), shot = _shot_component(family, Λ))

@@ -214,8 +214,8 @@ end
         network = Network([:V1, :H1, :L1])
         @test detector_pairs(network) == [(:H1, :L1), (:H1, :V1), (:L1, :V1)]
         @test [e.detector for e in (network[:V1], network[:H1])] ==
-            select_network(network, [:V1, :H1]).detectors
-        @test_throws ArgumentError select_network(Network([:H1, :L1]), [:H1, :K1])
+            network[[:V1, :H1]].detectors
+        @test_throws ArgumentError Network([:H1, :L1])[[:H1, :K1]]
         @test_throws ArgumentError Network([:H1, :H1])
         pair = Network([:H1, :L1])
         f = [20.0, 40.0, 60.0]

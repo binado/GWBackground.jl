@@ -27,8 +27,6 @@ end
                 :select_network,
                 :shot_noise_components,
                 :amplitude_weights,
-                :amplitude_estimate,
-                :amplitude_variance,
                 :covariance_components,
                 :likelihood,
                 :distribution,

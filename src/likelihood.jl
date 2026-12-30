@@ -159,7 +159,8 @@ response `wᵀμ = 1`. The family method uses the mean and covariance of `family
 shot-noise strategy: diagonal division for `ShotNoise.None()`, a dense solve for
 `ShotNoise.Full()`, the cached factor for `ShotNoise.Fixed` and a reduced solve in the
 whitened basis for `ShotNoise.Projected`, which never rebuilds the dense covariance. The
-matrix method reuses an already computed mean and covariance.
+matrix method reuses an already computed mean and covariance. The amplitude estimate from a
+data vector `x` is `dot(w, x)`, with variance `dot(w, Σ, w)`.
 
 Throws an `ArgumentError` when the response `μᵀΣ⁻¹μ` is zero or not finite, and a
 `DimensionMismatch` when `μ` and `Σ` disagree in size.
@@ -200,20 +201,4 @@ function _normalized_weights(μ::AbstractVector, solved::AbstractVector)
     isfinite(response) && !iszero(response) ||
         throw(ArgumentError("amplitude response μᵀΣ⁻¹μ must be finite and nonzero"))
     return solved ./ response
-end
-
-"""`w · observed` for one flattened realization."""
-function amplitude_estimate(
-    weights::AbstractVector{<:Real},
-    observed::AbstractVector{<:Real},
-)
-    return dot(weights, observed)
-end
-
-"""`wᵀ Σ w`."""
-function amplitude_variance(
-    weights::AbstractVector{<:Real},
-    covariance::AbstractMatrix{<:Real},
-)
-    return dot(weights, covariance * weights)
 end
