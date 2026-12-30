@@ -276,8 +276,9 @@ function _project_chunk(segments, centers, indices, seeds, bands, pairs, generat
     return collect(Tuple{Matrix{Float64}, Matrix{Float64}}, _pair_powers.(buffers))
 end
 
-@inline averaged_pair_correlation(incoherent, coherent, r) = (1 - r) * incoherent +
-    r * coherent
+_averaged_pair_correlation(incoherent, coherent, coherent_weight) = (1 - coherent_weight) *
+    incoherent +
+    coherent_weight * coherent
 
 _pair_powers(buffer) = (buffer.incoherent, buffer.coherent)
 
@@ -383,7 +384,11 @@ function project_background(
         [
             _PAIR_RESPONSE_SCALE .*
                 permutedims(
-                    @. averaged_pair_correlation(incoherent, coherent, band.coherent_weight)
+                    @. _averaged_pair_correlation(
+                        incoherent,
+                        coherent,
+                        band.coherent_weight,
+                    )
                 ) ./
                 duration
             for (band, (incoherent, coherent)) in zip(bands, total)

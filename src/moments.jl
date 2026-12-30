@@ -83,7 +83,7 @@ end
         cosmology = FlatLCDM, distance_ratio = Returns(1.0))
 
 The spectrum of a [`CBCBackgroundSpectrumProblem`](@ref) together with the raw intensity second
-moment and the total merger rate, as [`BackgroundMoments`](@ref). The arguments are the
+moment and the observer-frame merger rate, as [`BackgroundMoments`](@ref). The arguments are the
 same. Algorithms without an `init` method for this problem throw an `ArgumentError`.
 """
 struct CBCBackgroundMomentsProblem{R <: AbstractRateDensity, F <: AbstractVector, I, C, D}

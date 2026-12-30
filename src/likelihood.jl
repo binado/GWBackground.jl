@@ -126,8 +126,8 @@ function _direct_loglikelihood(
     issuccess(factor) || return -Inf
     shot = family.shot
     x = residual ./ shot.detector_std
-    y = _weighted_intensity_sum(transpose(shot.basis), x)
-    complement = x - _weighted_intensity_sum(shot.basis, y)
+    y = _matvec(transpose(shot.basis), x)
+    complement = x - _matvec(shot.basis, y)
     sqmahal = sum(abs2, complement) + sum(abs2, factor.L \ y)
     logdetcov = shot.detector_logdet + logdet(factor)
     return -(length(residual) * log(2π) + logdetcov + sqmahal) / 2
@@ -190,8 +190,8 @@ _amplitude_weights(d::MvNormal) = _normalized_weights(mean(d), d.Σ \ mean(d))
 # m = D⁻¹μ and y = Bᵀm.
 function _amplitude_weights(d::_ProjectedNormal)
     m = d.μ ./ d.detector_std
-    y = _weighted_intensity_sum(transpose(d.basis), m)
-    solved = m - _weighted_intensity_sum(d.basis, y - d.factor \ y)
+    y = _matvec(transpose(d.basis), m)
+    solved = m - _matvec(d.basis, y - d.factor \ y)
     return _normalized_weights(d.μ, solved ./ d.detector_std)
 end
 

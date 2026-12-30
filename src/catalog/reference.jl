@@ -270,7 +270,7 @@ is intended for high redshift, so choose a catalog band that covers the observed
 redshifted over the window.
 
 The window must start at or above `catalog.reference_redshift`. Sources below it are not
-integrated, so the spectrum and total merger rate omit the local volume. Build the catalog at
+integrated, so the spectrum and observer-frame merger rate omit the local volume. Build the catalog at
 the lower edge of the window to include it.
 """
 Base.@kwdef struct MonteCarlo{C <: ReferenceIntensityCatalog}
@@ -435,7 +435,7 @@ function _prepare_draws(
                 "proposal. Use ImportanceSampling to change it.",
         ))
     intensity = algorithm.catalog.intensity
-    mean_intensity = _weighted_intensity_sum(intensity, _uniform_weights(intensity))
+    mean_intensity = _matvec(intensity, _uniform_weights(intensity))
     return _EqualWeightDraws(_redshifted_mean_intensity(
         intensity_scale,
         interp_index,
@@ -541,7 +541,7 @@ _redshifted_mean_intensity(
     prepared.intensity_scale,
     prepared.interp_index,
     prepared.interp_fraction,
-    _weighted_intensity_sum(prepared.catalog.intensity, weights),
+    _matvec(prepared.catalog.intensity, weights),
 )
 
 _strain_psd(
@@ -695,9 +695,9 @@ function _evaluate(solver::_CatalogMomentsSolver, Λ::NamedTuple)
     return merge(_evaluation(moments), (; importance_relative_ess = ess))
 end
 
-# Matrix-vector contraction for intensity matrices. A ForwardDiff.Dual overload lives in
+# Matrix-vector product. A ForwardDiff.Dual overload lives in
 # `ext/GWBackgroundForwardDiffExt.jl` so ForwardDiff stays a weak dependency.
-function _weighted_intensity_sum(A::AbstractMatrix{<:Real}, weights::AbstractVector{<:Real})
+function _matvec(A::AbstractMatrix{<:Real}, weights::AbstractVector{<:Real})
     length(weights) == size(A, 2) ||
         throw(DimensionMismatch("weight length must match intensity sample dimension"))
     return A * weights

@@ -5,6 +5,11 @@ using TestItems
 end
 
 @testitem "constants and frequency grids" setup = [FrequenciesSetup] begin
+    using GWBackground:
+        ISOTROPIC_DETECTOR_RESPONSE,
+        MEAN_QUADRUPOLE_INTENSITY,
+        MEAN_SQUARED_QUADRUPOLE_INTENSITY
+
     @testset "LAL constants" begin
         @test SPEED_OF_LIGHT == 299792458.0
         @test JULIAN_YEAR_SEC == 31557600.0

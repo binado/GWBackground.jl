@@ -20,12 +20,6 @@ julia --project=. -e 'using Pkg; Pkg.test()'
 just test
 ```
 
-## API changes
-
-- Use `pair_correlation_uncertainty(estimator)` for the detector-pair uncertainties and `spectrum_uncertainty(Sₑ, f; observation_time)` for the combined spectrum.
-- `BackgroundMoments` exposes `strain_psd`, `intensity_second_moment_rate` and `observer_merger_rate`. The second field is the rate-weighted raw moment before detector projection. The DynamicPPL derived rate site is now `observer_merger_rate`.
-- Analytic face-on catalogs require an aligned-spin quadrupolar frequency-domain generator. The `intensity` and `project_background` functions still accept general frequency-domain waveforms.
-
 ## Usage
 
 ```julia

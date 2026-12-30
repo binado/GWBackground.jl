@@ -3,7 +3,7 @@ _mean_spectrum_nodes(prepared::_PreparedIntensityCatalog) = MEAN_QUADRUPOLE_INTE
 
 function _reduced_shot_covariance(shot, weights)
     r = size(shot.basis, 2)
-    return Symmetric(reshape(_weighted_intensity_sum(shot.nodes, weights), r, r))
+    return Symmetric(reshape(_matvec(shot.nodes, weights), r, r))
 end
 
 # Mean, reduced shot covariance and total rate at `Λ` from the fixed node responses.
@@ -13,7 +13,7 @@ function _projected_prediction(family, Λ::NamedTuple)
     state = _redshift_integrand(prepared, Λ)
     sol = _distance_solution(prepared, state)
     return (;
-        strain_psd = _weighted_intensity_sum(shot.mean_nodes, state.kernel),
+        strain_psd = _matvec(shot.mean_nodes, state.kernel),
         reduced = _reduced_shot_covariance(
             shot,
             _second_moment_weights(prepared, state, sol),
@@ -53,8 +53,8 @@ end
 
 function Distributions._logpdf(d::_ProjectedNormal, data::AbstractVector{<:Real})
     x = (data .- d.μ) ./ d.detector_std
-    y = _weighted_intensity_sum(transpose(d.basis), x)
-    complement = x - _weighted_intensity_sum(d.basis, y)
+    y = _matvec(transpose(d.basis), x)
+    complement = x - _matvec(d.basis, y)
     sqmahal = sum(abs2, complement) + sum(abs2, d.factor.L \ y)
     logdetcov = d.detector_logdet + logdet(d.factor)
     return -(length(d) * log(2π) + logdetcov + sqmahal) / 2

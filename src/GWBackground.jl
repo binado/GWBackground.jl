@@ -120,7 +120,6 @@ export ReferenceIntensityCatalog,
 export Network,
     orf,
     Stokes,
-    ISOTROPIC_DETECTOR_RESPONSE,
     NORMALIZED_ORF_SCALE,
     select_network,
     detector_pairs,
@@ -157,12 +156,15 @@ export SPEED_OF_LIGHT,
     PARSEC,
     MEGAPARSEC,
     ISCO_ALPHA,
-    MEAN_QUADRUPOLE_INTENSITY,
-    MEAN_SQUARED_QUADRUPOLE_INTENSITY,
     AbstractFrequencySpacing,
     LinearSpacing,
     frequency_grid,
     bin_widths
+
+# Isotropic averages: documented API that `using` does not bring into scope
+public ISOTROPIC_DETECTOR_RESPONSE,
+    MEAN_QUADRUPOLE_INTENSITY,
+    MEAN_SQUARED_QUADRUPOLE_INTENSITY
 
 # Gaussian likelihoods and Turing inference
 export ShotNoise,

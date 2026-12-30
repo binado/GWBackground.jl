@@ -90,7 +90,7 @@ et_data = select_network(m, et)        # the ET rows of the same draw
 
 [`likelihood`](@ref)`(family, measurement)` binds a measurement only when its pair labels and bands match the family and throws `ArgumentError` otherwise. `likelihood(family, X)` still binds an unlabeled matrix without checks.
 
-With a Makie backend loaded, [`measurementplot`](@ref)`(measurement, estimator)` plots every pair with its detector-noise error bars, in units of `σ` with `standardized = true`.
+With a Makie backend loaded, [`measurementplot`](@ref)`(measurement, estimator)` plots every pair with its detector-noise error bars, in units of that standard deviation with `standardized = true`.
 
 ## Simulating CBC observations
 
@@ -239,7 +239,7 @@ For predictive workflows or diagnostics, sample a length-`N` counted vector from
 
 ## End-to-end workflow
 
-This example compares spectra and likelihood scores for a small waveform catalog and an analytic inspiral background at fixed hyperparameters. It is executed during the documentation build, and saves and reloads a mock pair matrix on a uniform grid with JLD2. For an existing measurement, load it with `JLD2.load_object(path)` and build a [`CrossCorrelationEstimator`](@ref) with the detector network and segmentation used to obtain it; the measurement records its pair labels and bands but not the full network or segment duration. Check labels with [`detector_pairs`](@ref)`(measurement)`.
+This example compares likelihood scores for a small waveform catalog and an analytic inspiral background at fixed hyperparameters. It is executed during the documentation build, and saves and reloads a mock measurement on a uniform grid with JLD2. For an existing measurement, load it with `JLD2.load_object(path)` and build a [`CrossCorrelationEstimator`](@ref) with the detector network and segmentation used to obtain it; the measurement records its pair labels and bands but not the full network or segment duration. Check labels with [`detector_pairs`](@ref)`(measurement)`.
 
 ```@example workflow
 using Hubble: FlatLCDM
@@ -292,12 +292,11 @@ estimator = CrossCorrelationEstimator(
 )
 
 # Simulate one detector-noise realization and round-trip it through JLD2.
-spectra = map(models) do (; algorithm, intrinsic)
-    solve(CBCBackgroundSpectrumProblem(ConstantRate(), grid; intrinsic), algorithm; Λ = Λ₀)
-end
 family₀ = distribution(estimator, ConstantRate(), models.cbc.algorithm)
 μ = expected_cross_correlation(family₀, Λ₀)
-mock = μ .+ pair_correlation_uncertainty(estimator) .* randn(Xoshiro(42), size(μ))
+X = μ .+ pair_correlation_uncertainty(estimator) .* randn(Xoshiro(42), size(μ))
+# No events are drawn, so every segment count is zero.
+mock = CrossCorrelationMeasurement(estimator, X, zeros(Int, estimator.num_segments))
 measurement = mktempdir() do directory
     path = joinpath(directory, "measurement.jld2")
     JLD2.save_object(path, mock)
@@ -373,3 +372,10 @@ The table below maps removed transitional APIs to the current API. External call
 | `propagation_distance_ratio(redshift, Λ)`, and `Ξ₀` and `Ξₙ` in `Λ` or `ReferenceIntensityCatalog(...)` | `distance_ratio = (z, Λ) -> ...` in the problem, [`distribution`](@ref) or [`simulate`](@ref) | Without it, predictions and simulations use general relativity even if `Λ` holds propagation parameters. The catalog's reference distance is the electromagnetic one. |
 | `IsotropicDeclination()` | The `declination` entry of `extrinsic` | |
 | `read_population_file` | None | Read catalog files with HDF5 or CSV directly. |
+| `σ(Sₑ, freqs; observation_time)` | [`spectrum_uncertainty`](@ref)`(Sₑ, freqs; observation_time)` | |
+| `σ(S₁, S₂, freqs; ...)`, `σ(net, freqs; ...)`, `σ(estimator)` | [`pair_correlation_uncertainty`](@ref) with the same arguments | |
+| `simulation(estimator, FixedSpectrumInjection(Sₕ))` | None | [`simulate`](@ref) draws events from a population. |
+| `INCLINATION_MEAN`, `INCLINATION_RAW_SECOND_MOMENT` | `GWBackground.MEAN_QUADRUPOLE_INTENSITY`, `GWBackground.MEAN_SQUARED_QUADRUPOLE_INTENSITY` | Public but not exported. |
+| `BackgroundMoments` fields `spectral_density`, `intensity_second_moment`, `total_merger_rate` | `strain_psd`, `intensity_second_moment_rate`, `observer_merger_rate` | The DynamicPPL derived site is `observer_merger_rate` too. |
+| `GWDistributions.AbstractSourceFrameDensity`, `source_frame_density` | `AbstractRateDensity`, `rate_density` | |
+| `ReferenceIntensityCatalog(freqs, generator, samples)` with any frequency-domain generator | The same call with an `AlignedSpinQuadrupolarWaveformGenerator` | The analytic inclination moments need it. |

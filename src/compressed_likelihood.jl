@@ -57,7 +57,7 @@ See the "Noise models" page of the user guide for the derivation.
 end
 
 function _residual_norm2(mean::_CompressedMean, a)
-    residual = mean.data - _weighted_intensity_sum(mean.nodes, a)
+    residual = mean.data - _matvec(mean.nodes, a)
     return mean.residual_norm2 + sum(abs2, residual)
 end
 
@@ -159,7 +159,7 @@ covariance along the retained modes, ``-2\ell = \lVert x_\perp\rVert^2 +
     factor = cholesky(B + I; check = false)
     issuccess(factor) || return -Inf
     projected = likelihood.projected
-    y = projected.data - _weighted_intensity_sum(projected.nodes, a)
+    y = projected.data - _matvec(projected.nodes, a)
     norm2 = _residual_norm2(likelihood.mean, a) + sum(abs2, factor.L \ y)
     return -0.5 * (norm2 + logdet(factor) + likelihood.normalization)
 end

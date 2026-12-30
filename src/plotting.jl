@@ -39,8 +39,8 @@ function orfplot! end
 
 Plot the cross-correlation of every detector pair of `measurement` with the detector-noise
 standard deviation [`pair_correlation_uncertainty`](@ref)`(estimator)` as error bars. Bins outside the noise curves have
-infinite `σ` and are left out. With `standardized = true`, values and error bars are divided
-by `σ`, which keeps every bin visible when the noise varies strongly over the band. Throws an `ArgumentError` when `estimator` has other bands or
+an infinite standard deviation and are left out. With `standardized = true`, values and error
+bars are divided by it, which keeps every bin visible when the noise varies strongly over the band. Throws an `ArgumentError` when `estimator` has other bands or
 detector pairs than `measurement`. `legend` holds keywords of
 `axislegend`. Other keywords go to `scatter!`.
 
