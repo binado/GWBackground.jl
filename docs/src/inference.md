@@ -48,12 +48,13 @@ For a `MonteCarlo` algorithm, simulation draws fresh sources from the catalog pr
 For `ImportanceSampling` and `InspiralApproximation`, also pass `intrinsic` to
 `CBCBackground` to draw from `intrinsic(Λ)`. The algorithm supplies the redshift bounds.
 A custom cosmology such as `Λ -> FlatLCDM(100 * Λ.h, Λ.Ωₘ)` applies to event counts,
-redshifts, delayed rates and luminosity distances. The rate and distance ratio still receive
-the original `Λ`.
+redshifts and luminosity distances. The rate function receives the original `Λ` and the
+resolved cosmology, so delayed rates use it too. The distance ratio receives the original `Λ`.
 
 Use the same waveform generator that built the catalog. Only the inclination model can
 be checked. For bias studies, pass different backgrounds to `simulate` and `distribution`,
 or supply a custom population with `simulate(rng, estimator, pop, generator; distance_ratio)`.
+There, `distance_ratio(z)` takes only the redshift.
 
 A draw from a simulation and a draw from a family are different objects:
 
@@ -153,7 +154,7 @@ A [`CBCBackground`](@ref) pairs a merger rate with a prediction algorithm and th
 ```julia
 using GWDistributions: MadauDickinson, OrderedUniformSourceMassPair, Population
 
-merger_rate = MadauDickinson()                       # reads R₀, γ, κ and zₚ from Λ
+merger_rate(Λ, cosmology) = MadauDickinson(; Λ.R₀, Λ.γ, Λ.κ, Λ.zₚ)
 algorithm = MonteCarlo(catalog;
     minimum_redshift = 0.1, maximum_redshift = 2.0, num_redshift_nodes = 16)
 
@@ -181,11 +182,22 @@ moments(Λ).strain_psd
 
 The target must stay inside the support of the proposal: draws outside the target get zero weight, but regions the proposal never drew cannot be recovered. The likelihood diagnostic `importance_relative_ess` measures how well the catalog covers the target.
 
-A rate law is any `GWDistributions.AbstractRateDensity`. For your own, annotate `z::Real`:
+The merger rate is a function of `Λ` and the background's cosmology at `Λ` that returns a `GWDistributions.AbstractRateDensity`. Most rates ignore the cosmology. A delayed rate needs it for its lookback times:
 
 ```julia
-struct ConstantRate <: GWDistributions.AbstractRateDensity end
-GWDistributions.rate_density(::ConstantRate, z::Real, Λ) = Λ.R₀
+delay = PowerLawDelay(-1, 0.02, 13)  # Gyr
+delayed_rate(Λ, cosmology) = DelayConvolvedRate(merger_rate(Λ, cosmology), delay, cosmology)
+```
+
+A custom rate holds its parameters and returns a plain number in Gpc⁻³ yr⁻¹:
+
+```julia
+struct ConstantRate{T <: Real} <: GWDistributions.AbstractRateDensity
+    R₀::T
+end
+GWDistributions.rate_density(rate::ConstantRate, z::Real) = rate.R₀
+
+background = CBCBackground((Λ, _) -> ConstantRate(Λ.R₀), algorithm)
 ```
 
 To compute a CBC background another way, subtype [`AbstractCBCAlgorithm`](@ref) and add a [`BackgroundSpectrum`](@ref) method for `CBCBackground{<:MyAlgorithm}`.
@@ -209,7 +221,7 @@ family = distribution(estimator, background)
 
 To support `ShotNoise.Full()` and `ShotNoise.Fixed`, also implement [`BackgroundMoments`](@ref)`(background, frequencies)` and [`inclination`](@ref)`(background)`.
 
-For modified gravitational-wave propagation, pass `distance_ratio`, a function of redshift and `Λ` that returns the ratio of the gravitational-wave to the electromagnetic luminosity distance. [`CBCBackground`](@ref), [`simulate`](@ref) and [`with_luminosity_distance`](@ref) all take it:
+For modified gravitational-wave propagation, pass `distance_ratio`, a function of redshift and `Λ` that returns the ratio of the gravitational-wave to the electromagnetic luminosity distance. [`CBCBackground`](@ref) takes it:
 
 ```julia
 modified_propagation(z, Λ) = Λ.Ξ₀ + (1 - Λ.Ξ₀) / (1 + z)^Λ.n
@@ -217,7 +229,7 @@ background = CBCBackground(rate, algorithm; distance_ratio = modified_propagatio
 S_h = BackgroundSpectrum(background, frequencies)
 ```
 
-The default is one, as in general relativity, whatever parameters `Λ` holds. In simulations, `Λ` is the `params` of the population's redshift distribution.
+The default is one, as in general relativity, whatever parameters `Λ` holds. The population overload of [`simulate`](@ref) and [`with_luminosity_distance`](@ref) have no `Λ` and take a function of redshift only, such as `z -> modified_propagation(z, Λ)`.
 
 A family from [`distribution`](@ref) is also a function of `Λ`. `family(Λ)` is a multivariate normal, so `mean`, `cov`, `var`, `logpdf` and `rand` from Distributions.jl apply to it, in pair-major counted order. [`expected_cross_correlation`](@ref)`(family, Λ)` gives the mean as a `P × F` matrix instead, including the entries that are not counted. The matrix type of `cov` depends on the shot-noise strategy; use `Matrix(cov(family(Λ)))` for a plain one.
 
@@ -266,8 +278,11 @@ using Random: Xoshiro
 using Turing
 
 Λ₀ = (; H₀ = 67.66, Ωₘ = 0.3096, R₀ = 30.0)
-struct ConstantRate <: AbstractRateDensity end
-GWDistributions.rate_density(::ConstantRate, z::Real, Λ) = Λ.R₀  # Gpc⁻³ yr⁻¹
+struct ConstantRate{T <: Real} <: AbstractRateDensity
+    R₀::T  # Gpc⁻³ yr⁻¹
+end
+GWDistributions.rate_density(rate::ConstantRate, z::Real) = rate.R₀
+merger_rate(Λ, cosmology) = ConstantRate(Λ.R₀)
 masses = Population(OrderedUniformSourceMassPair(; low = 1.0, high = 2.5))
 redshifts = (; minimum_redshift = 0.05, maximum_redshift = 1.0)
 
@@ -282,9 +297,9 @@ catalog = ReferenceIntensityCatalog(
 )
 
 models = (;
-    cbc = CBCBackground(ConstantRate(), MonteCarlo(catalog; redshifts..., num_redshift_nodes = 8)),
+    cbc = CBCBackground(merger_rate, MonteCarlo(catalog; redshifts..., num_redshift_nodes = 8)),
     inspiral = CBCBackground(
-        ConstantRate(), InspiralApproximation(; redshifts..., num_redshift_nodes = 8);
+        merger_rate, InspiralApproximation(; redshifts..., num_redshift_nodes = 8);
         intrinsic = Λ -> masses,
     ),
 )
@@ -342,7 +357,8 @@ The table below maps removed transitional APIs to the current API. External call
 | `CompactBinaryBackground(ref; weighting = Reweighting(log_prob), ...)` | [`ImportanceSampling`](@ref)`(ref; window...)` with `intrinsic = Λ -> Population(; ...)` | The densities come from the target population and `ref.proposal`. |
 | `InspiralBackground(rate; minimum_component_mass, maximum_component_mass, redshift_quadrature_order, ...)` | [`InspiralApproximation`](@ref)`(; ..., num_redshift_nodes)` with `intrinsic = Λ -> Population(OrderedUniformSourceMassPair(; low, high))` | The mass bounds may depend on `Λ`. |
 | `ReferenceIntensityCatalog(...; proposal_log_prob)` | [`ReferenceIntensityCatalog`](@ref)`(...; proposal)` | Pass the `Population` the draws came from. Regenerate stored catalogs from their draws. |
-| `merger_rate(z, Λ)` functions | A `GWDistributions.AbstractRateDensity` | |
+| `merger_rate(z, Λ)` functions, or an `AbstractRateDensity` in `CBCBackground` | `(Λ, cosmology) -> rate`, where `rate` is a `GWDistributions.AbstractRateDensity` | Rates hold their parameters: `MadauDickinson(; Λ.R₀, Λ.γ, Λ.κ, Λ.zₚ)`. |
+| `distance_ratio(z, Λ)` in the population overload of `simulate` and in `with_luminosity_distance` | `distance_ratio(z)` | [`CBCBackground`](@ref) still takes `distance_ratio(z, Λ)`. |
 | `spectral_density(bg, frequencies, Λ)` | [`BackgroundSpectrum`](@ref)`(bg, frequencies)(Λ)` | Without `(Λ)`, it replaces the two-argument form. |
 | `background_moments(bg, frequencies, Λ)`, `intensity_second_moment(bg, frequencies, Λ)`, `total_merger_rate(bg, Λ)` | [`BackgroundMoments`](@ref)`(bg, frequencies)(Λ)` | Fields `strain_psd`, `intensity_second_moment_rate` and `observer_merger_rate`. `observer_merger_rate` of a distribution comes from GWDistributions. |
 | `importance_relative_ess(bg, Λ)` | The Turing site `importance_relative_ess`, or [`relative_ess`](@ref)`(log_weights)` | |
@@ -382,7 +398,7 @@ The table below maps removed transitional APIs to the current API. External call
 | `coba(mass)` | `Population(; ...)` | Name the source laws directly, such as `UniformAlignedSpin`, `UniformTidal` and `UniformCosine`. |
 | `with_luminosity_distance(events, pop)` | [`with_luminosity_distance`](@ref)`(events, pop[:redshift])` | [`simulate`](@ref) adds distances itself; see [Simulating CBC observations](@ref) for the staged form. |
 | `split_events_into_segments(columns, counts)` | [`split_events_into_segments`](@ref)`(events, counts)` | Takes a vector of events and returns views of it. |
-| `propagation_distance_ratio(redshift, Λ)`, and `Ξ₀` and `Ξₙ` in `Λ` or `ReferenceIntensityCatalog(...)` | `distance_ratio = (z, Λ) -> ...` in [`CBCBackground`](@ref) or [`simulate`](@ref) | Without it, predictions and simulations use general relativity even if `Λ` holds propagation parameters. The catalog's reference distance is the electromagnetic one. |
+| `propagation_distance_ratio(redshift, Λ)`, and `Ξ₀` and `Ξₙ` in `Λ` or `ReferenceIntensityCatalog(...)` | `distance_ratio = (z, Λ) -> ...` in [`CBCBackground`](@ref), or `z -> ...` in the population overload of [`simulate`](@ref) | Without it, predictions and simulations use general relativity even if `Λ` holds propagation parameters. The catalog's reference distance is the electromagnetic one. |
 | `IsotropicDeclination()` | The `declination` entry of `extrinsic` | |
 | `read_population_file` | None | Read catalog files with HDF5 or CSV directly. |
 | `σ(Sₑ, freqs; observation_time)` | [`spectrum_uncertainty`](@ref)`(Sₑ, freqs; observation_time)` | |

@@ -21,8 +21,10 @@ abstract type AbstractCBCAlgorithm end
 Compact-binary background independent of the observing grid. Use the same model with
 [`BackgroundSpectrum`](@ref), [`BackgroundMoments`](@ref) and [`distribution`](@ref).
 
-- `merger_rate` is a `GWDistributions.AbstractRateDensity`, such as
-  `MadauDickinson()`: the source-frame rate density in Gpc⁻³ yr⁻¹.
+- `merger_rate(Λ, cosmology)` returns a `GWDistributions.AbstractRateDensity`, the
+  source-frame rate density in Gpc⁻³ yr⁻¹. For example,
+  `(Λ, _) -> MadauDickinson(; Λ.R₀, Λ.γ, Λ.κ, Λ.zₚ)`. `cosmology` is the background's
+  cosmology at `Λ` without units, for rates such as `DelayConvolvedRate` that depend on it.
 - `algorithm` is [`MonteCarlo`](@ref), [`ImportanceSampling`](@ref),
   [`InspiralApproximation`](@ref) or your own [`AbstractCBCAlgorithm`](@ref).
 - `intrinsic` maps `Λ` to the target `GWDistributions.Population` of intrinsic parameters,
@@ -36,7 +38,7 @@ Compact-binary background independent of the observing grid. Use the same model 
   luminosity distance at redshift `z`, one by default as in general relativity. For
   example, `(z, Λ) -> Λ.Ξ₀ + (1 - Λ.Ξ₀) / (1 + z)^Λ.n`.
 """
-struct CBCBackground{A <: AbstractCBCAlgorithm, R <: AbstractRateDensity, I, C, D}
+struct CBCBackground{A <: AbstractCBCAlgorithm, R, I, C, D}
     merger_rate::R
     algorithm::A
     intrinsic::I
@@ -49,7 +51,7 @@ struct CBCBackground{A <: AbstractCBCAlgorithm, R <: AbstractRateDensity, I, C, 
         intrinsic = nothing,
         cosmology = FlatLCDM,
         distance_ratio = Returns(1.0),
-    ) where {R <: AbstractRateDensity, A <: AbstractCBCAlgorithm}
+    ) where {R, A <: AbstractCBCAlgorithm}
         _check_intrinsic_factory(intrinsic, algorithm)
         c = _cosmology_map(cosmology)
         return new{A, R, typeof(intrinsic), typeof(c), typeof(distance_ratio)}(
@@ -131,6 +133,9 @@ _cosmology_map(f) = f
 # The assertion rejects a callable that does not return a cosmology. `ustrip` drops the units of
 # a quantity-valued `H₀`, so the kernels only see plain numbers.
 _cosmology(cosmology_map, Λ::NamedTuple) = ustrip(cosmology_map(Λ)::AbstractCosmology)
+
+# The assertion rejects a callable that does not return a rate.
+_merger_rate(rate_map, Λ::NamedTuple, cosmo) = rate_map(Λ, cosmo)::AbstractRateDensity
 
 # GW-to-EM luminosity-distance ratio at every redshift.
 _gw_to_em_distance_ratios(distance_ratio, redshift, Λ::NamedTuple) = [

@@ -30,14 +30,17 @@ using GWDistributions:
     OrderedUniformSourceMassPair,
     Population
 
-struct ConstantRate <: AbstractRateDensity end
-GWDistributions.rate_density(::ConstantRate, z::Real, Λ) = Λ.R₀
+struct ConstantRate{T <: Real} <: AbstractRateDensity
+    R₀::T
+end
+GWDistributions.rate_density(rate::ConstantRate, z::Real) = rate.R₀
+merger_rate(Λ, cosmology) = ConstantRate(Λ.R₀)
 
 frequencies = range(20, 100; length = 5)
 masses = Population(OrderedUniformSourceMassPair(; low = 1.0, high = 2.5))
 algorithm = InspiralApproximation(; minimum_redshift = 0.05, maximum_redshift = 1.0, num_redshift_nodes = 8)
 
-background = CBCBackground(ConstantRate(), algorithm; intrinsic = _ -> masses)
+background = CBCBackground(merger_rate, algorithm; intrinsic = _ -> masses)
 S_h = BackgroundSpectrum(background, frequencies)
 S_h((; H₀ = 67.66, Ωₘ = 0.3096, R₀ = 30.0))
 ```

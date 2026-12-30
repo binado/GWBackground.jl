@@ -2,7 +2,8 @@ using TestItems
 
 # Shared prediction and likelihood fixtures.
 @testmodule BackgroundModels begin
-    export _RateLaw,
+    export _rate_map,
+        _madau,
         _LogDensity,
         _FLAT,
         _flat_proposal,
@@ -48,11 +49,16 @@ using TestItems
         extrinsic
     using Hubble: FlatLCDM, luminosity_distance
 
-    # Rate law from a function of redshift and hyperparameters.
-    struct _RateLaw{F} <: AbstractRateDensity
+    # Rate from a function of redshift and hyperparameters, bound to one `Λ`.
+    struct _RateLaw{F, P <: NamedTuple} <: AbstractRateDensity
         f::F
+        Λ::P
     end
-    GWDistributions.rate_density(law::_RateLaw, z::Real, Λ) = law.f(z, Λ)
+    GWDistributions.rate_density(law::_RateLaw, z::Real) = law.f(z, law.Λ)
+    _rate_map(f) = (Λ, _) -> _RateLaw(f, Λ)
+
+    # Madau–Dickinson rate from the hyperparameters.
+    _madau(Λ, _ = nothing) = MadauDickinson(; Λ.γ, Λ.κ, Λ.zₚ, Λ.R₀)
 
     # Univariate law with a prescribed, possibly unnormalized or invalid, log density.
     struct _LogDensity{F} <: ContinuousUnivariateDistribution
@@ -87,7 +93,7 @@ using TestItems
             MonteCarlo(catalog; window...) :
             ImportanceSampling(catalog; window...)
         return CBCBackground(
-            _RateLaw(merger_rate),
+            _rate_map(merger_rate),
             algorithm;
             intrinsic,
             cosmology,
@@ -133,10 +139,9 @@ using TestItems
     # Nearby compact-binary population with an observer rate of about 0.47 Hz and no tides,
     # for TaylorF2 projections on short segments.
     function _likelihood_population()
-        params = (; H₀ = 67.66, Ωₘ = 0.3096, γ = 2.35, κ = 4.4, zₚ = 2.14, R₀ = 4.0e7)
         redshifts = RedshiftDistribution(
-            MadauDickinson();
-            params,
+            MadauDickinson(; γ = 2.35, κ = 4.4, zₚ = 2.14, R₀ = 4.0e7),
+            FlatLCDM(67.66, 0.3096);
             minimum_redshift = 0.01,
             maximum_redshift = 0.1,
         )
@@ -160,7 +165,7 @@ using TestItems
             high = maximum_component_mass,
         )
         return CBCBackground(
-            _RateLaw(merger_rate),
+            _rate_map(merger_rate),
             InspiralApproximation(; window...);
             intrinsic = Λ -> Population(masses),
             cosmology,

@@ -13,16 +13,16 @@ Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 Turing = "fce5fe82-541a-59a6-adf8-730c64b5f9a0"
 
 [sources]
-GWDistributions = {rev = "90c7c8b2c4997072995970663040a7e34f01f5c7", subdir = "packages/GWDistributions", url = "https://github.com/binado/GravitationalWaves.jl"}
+GWDistributions = {rev = "a17c109c29dfd909537bf8c5b0a4d9f3564c168b", subdir = "packages/GWDistributions", url = "https://github.com/binado/GravitationalWaves.jl"}
 Hubble = {rev = "f6d87b9286bb71d76f8fdc8fc6283a8e227ecacf", url = "https://github.com/binado/Hubble.jl"}
-PhenomWaveforms = {rev = "90c7c8b2c4997072995970663040a7e34f01f5c7", subdir = "packages/PhenomWaveforms", url = "https://github.com/binado/GravitationalWaves.jl"}
+PhenomWaveforms = {rev = "a17c109c29dfd909537bf8c5b0a4d9f3564c168b", subdir = "packages/PhenomWaveforms", url = "https://github.com/binado/GravitationalWaves.jl"}
 
 [compat]
 CairoMakie = "0.15"
 Distributions = "0.25.123"
 Documenter = "1"
 DocumenterVitepress = "0.3"
-GWDistributions = "0.7"
+GWDistributions = "0.8"
 Hubble = "0.8"
 JLD2 = "0.6"
 PhenomWaveforms = "0.2"

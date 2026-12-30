@@ -343,13 +343,7 @@ struct _ImportanceWeightedDraws{I}
 end
 
 # Everything about a catalog, a window and an observed grid that does not depend on `Λ`.
-struct _PreparedIntensityCatalog{
-    R <: AbstractRateDensity,
-    K,
-    P,
-    C <: ReferenceIntensityCatalog,
-    D,
-}
+struct _PreparedIntensityCatalog{R, K, P, C <: ReferenceIntensityCatalog, D}
     merger_rate::R
     cosmology::K
     distance_ratio::P
@@ -588,7 +582,7 @@ _strain_psd(prepared::_PreparedIntensityCatalog, kernel, weights) = _inclination
 function _redshift_integrand(prepared::_PreparedIntensityCatalog, Λ::NamedTuple)
     (; redshift, redshift_weights, catalog) = prepared
     cosmo = _cosmology(prepared.cosmology, Λ)
-    rate = rate_density(prepared.merger_rate, redshift, Λ; cosmology = Returns(cosmo))
+    rate = rate_density.(_merger_rate(prepared.merger_rate, Λ, cosmo), redshift)
     ratio = _gw_to_em_distance_ratios(prepared.distance_ratio, redshift, Λ)
     kernel = redshift_weights .*
         phinney_kernel(redshift, rate, ratio, cosmo, catalog.reference_distance)
