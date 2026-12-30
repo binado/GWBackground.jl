@@ -343,13 +343,7 @@ struct _ImportanceWeightedDraws{I}
 end
 
 # Everything about a catalog, a window and an observed grid that does not depend on `Λ`.
-struct _PreparedIntensityCatalog{
-    R <: AbstractRateDensity,
-    K,
-    P,
-    C <: ReferenceIntensityCatalog,
-    D,
-}
+struct _PreparedIntensityCatalog{R, K, P, C <: ReferenceIntensityCatalog, D}
     merger_rate::R
     cosmology::K
     distance_ratio::P
@@ -500,19 +494,24 @@ _log_ratios(
     ::NamedTuple;
     strict,
 ) = nothing
-function _log_ratios(
-    draws::_ImportanceWeightedDraws,
-    catalog::ReferenceIntensityCatalog,
-    Λ::NamedTuple;
-    strict::Bool,
-)
-    target = _check_intrinsic_population(draws.intrinsic(Λ))
+function _catalog_target(catalog, population)
+    target = _check_intrinsic_population(population)
     proposal = catalog.proposal
     issetequal(colnames(target), colnames(proposal)) ||
         throw(ArgumentError(
             "the target population has columns $(colnames(target)), but the catalog " *
                 "proposal has $(colnames(proposal))",
         ))
+    return target
+end
+
+function _log_ratios(
+    draws::_ImportanceWeightedDraws,
+    catalog::ReferenceIntensityCatalog,
+    Λ::NamedTuple;
+    strict::Bool,
+)
+    target = _catalog_target(catalog, draws.intrinsic(Λ))
     log_ratios = logpdf(target, catalog.intrinsic) .- draws.proposal_log_density
     strict && _check_log_weights(log_ratios)
     return log_ratios
@@ -583,7 +582,7 @@ _strain_psd(prepared::_PreparedIntensityCatalog, kernel, weights) = _inclination
 function _redshift_integrand(prepared::_PreparedIntensityCatalog, Λ::NamedTuple)
     (; redshift, redshift_weights, catalog) = prepared
     cosmo = _cosmology(prepared.cosmology, Λ)
-    rate = rate_density(prepared.merger_rate, redshift, Λ)
+    rate = rate_density.(_merger_rate(prepared.merger_rate, Λ, cosmo), redshift)
     ratio = _gw_to_em_distance_ratios(prepared.distance_ratio, redshift, Λ)
     kernel = redshift_weights .*
         phinney_kernel(redshift, rate, ratio, cosmo, catalog.reference_distance)

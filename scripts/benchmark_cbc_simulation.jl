@@ -21,6 +21,7 @@ using GWDistributions:
     UniformCosine,
     UniformTidal,
     extrinsic
+using Hubble: FlatLCDM
 using Random: Xoshiro
 
 const NUM_SEGMENTS = 1_600
@@ -36,8 +37,8 @@ const ESTIMATOR = CrossCorrelationEstimator(
     segment_duration = SEGMENT_DURATION,
 )
 const REDSHIFTS = RedshiftDistribution(
-    MadauDickinson();
-    params = (; H₀ = 67.66, Ωₘ = 0.3096, γ = 2.35, κ = 4.4, zₚ = 2.14, R₀ = 240.0),
+    MadauDickinson(; γ = 2.35, κ = 4.4, zₚ = 2.14, R₀ = 240.0),
+    FlatLCDM(67.66, 0.3096);
     minimum_redshift = 0.35,
     maximum_redshift = 20.0,
 )

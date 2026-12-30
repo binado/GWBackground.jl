@@ -22,7 +22,6 @@ using TestItems
         AbstractRateDensity,
         GWDistributions,
         JULIAN_YEAR_SEC,
-        MadauDickinson,
         OrderedUniformSourceMassPair,
         Population,
         RedshiftDistribution,
@@ -101,20 +100,20 @@ using TestItems
         bg::CBCBackground{<:_AlgorithmToy},
         frequencies,
     ) = BackgroundSpectrum(
-        Λ -> rate_density(bg.merger_rate, 0.0, Λ) ./ bg.cosmology(Λ).H₀ ./ frequencies,
+        function (Λ)
+            c = bg.cosmology(Λ)
+            return rate_density(bg.merger_rate(Λ, c), 0.0) ./ c.H₀ ./ frequencies
+        end,
     )
 
-    # Counts vectorized rate evaluations. A table over redshift would add a call.
-    struct _CountedRate <: AbstractRateDensity
+    # Counts rate evaluations. A table over redshift would add more than one per node.
+    struct _CountedRate{T <: Real} <: AbstractRateDensity
         calls::Base.RefValue{Int}
+        R₀::T
     end
-    function GWDistributions.rate_density(
-        law::_CountedRate,
-        z::AbstractVector{<:Real},
-        Λ::NamedTuple,
-    )
-        law.calls[] += 1
-        return fill(Λ.R₀, length(z))
+    function GWDistributions.rate_density(rate::_CountedRate, ::Real)
+        rate.calls[] += 1
+        return rate.R₀
     end
 
     # Counts distance solutions.
@@ -243,11 +242,13 @@ end
         Λ = (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 20.0, γ = 2.7, κ = 3.0, zₚ = 2.0)
         window = (; minimum_redshift = 0.5, maximum_redshift = 1.5)
         algorithm = MonteCarlo(_prediction_catalog(); window..., num_redshift_nodes = 32)
-        moments = BackgroundMoments(
-            CBCBackground(MadauDickinson(), algorithm),
-            _PREDICTION_FREQS,
-        )(Λ)
-        law = RedshiftDistribution(MadauDickinson(); params = Λ, window..., n_grid = 4000)
+        moments = BackgroundMoments(CBCBackground(_madau, algorithm), _PREDICTION_FREQS)(Λ)
+        law = RedshiftDistribution(
+            _madau(Λ),
+            FlatLCDM(Λ.H₀, Λ.Ωₘ);
+            window...,
+            n_grid = 4000,
+        )
         @test moments.observer_merger_rate ≈
             GWDistributions.observer_merger_rate(law) rtol = 1.0e-6
     end
@@ -347,7 +348,7 @@ end
             cosmology = c,
         )
         bg = CBCBackground(
-            MadauDickinson(),
+            _madau,
             MonteCarlo(catalog; window..., num_redshift_nodes = 8);
             distance_ratio = _modified_propagation,
         )
@@ -357,8 +358,8 @@ end
         (; redshift, redshift_weights) = spectrum.solver.prepared
         events = with_luminosity_distance(
             StructArray((; redshift)),
-            RedshiftDistribution(MadauDickinson(); params = Λ, window...);
-            distance_ratio = _modified_propagation,
+            RedshiftDistribution(_madau(Λ), c; window...);
+            distance_ratio = z -> _modified_propagation(z, Λ),
         )
         sources = [
             (;
@@ -369,7 +370,7 @@ end
             )
             for event in events
         ]
-        rate = rate_density(MadauDickinson(), redshift, Λ)
+        rate = rate_density.(_madau(Λ), redshift)
         volume = 4π .* comoving_volume_element.(Ref(c), redshift)
         weights = @. redshift_weights *
             1.0e-9 *
@@ -394,7 +395,7 @@ end
             maximum_redshift = 2,
             num_redshift_nodes = 8,
         )
-        rate = _RateLaw((z, Λ) -> Λ.R₀)
+        rate = _rate_map((z, Λ) -> Λ.R₀)
         # The lowest cutoff masses fall inside the mass range at 1500 Hz and above.
         frequencies = [40.0, 800.0, 1500.0]
         spectrum = BackgroundSpectrum(
@@ -450,7 +451,7 @@ end
     end
 
     @testset "custom algorithms predict a CBC background" begin
-        bg = CBCBackground(_RateLaw((z, Λ) -> Λ.R₀), _AlgorithmToy())
+        bg = CBCBackground(_rate_map((z, Λ) -> Λ.R₀), _AlgorithmToy())
         (; R₀, H₀) = _PREDICTION_Λ
         @test BackgroundSpectrum(bg, _PREDICTION_FREQS)(_PREDICTION_Λ) ≈
             R₀ ./ H₀ ./ _PREDICTION_FREQS
@@ -487,6 +488,7 @@ end
             return Population(; mass_1 = counted_law(targets, 0.1), mass_2 = _FLAT)
         end
         counted_cosmology(Λ) = _CountedCosmology(FlatLCDM(Λ.H₀, Λ.Ωₘ), solves)
+        counted_rate(Λ, _) = _CountedRate(rates, Λ.R₀)
         counters = (; rates, solves, factories, proposals, targets)
         function counted(f)
             foreach(c -> c[] = 0, counters)
@@ -499,7 +501,7 @@ end
             algorithm = Algorithm(catalog; _PREDICTION_WINDOW...)
             for (Background, distances) in ((BackgroundSpectrum, 0), (BackgroundMoments, 1))
                 bg = CBCBackground(
-                    _CountedRate(rates),
+                    counted_rate,
                     algorithm;
                     intrinsic,
                     cosmology = counted_cosmology,
@@ -514,7 +516,7 @@ end
                         targets = 0,
                     )
                 evaluated = (;
-                    rates = 1,
+                    rates = _PREDICTION_WINDOW.num_redshift_nodes,
                     solves = distances,
                     factories = reweights,
                     proposals = 0,
@@ -570,7 +572,7 @@ end
 
         mc = MonteCarlo(catalog; _PREDICTION_WINDOW...)
         is = ImportanceSampling(catalog; _PREDICTION_WINDOW...)
-        rate = _RateLaw((z, Λ) -> Λ.R₀)
+        rate = _rate_map((z, Λ) -> Λ.R₀)
         spectrum(algorithm; kwargs...) = BackgroundSpectrum(
             CBCBackground(rate, algorithm; kwargs...),
             _PREDICTION_FREQS,
@@ -582,8 +584,15 @@ end
             CBCBackground(rate, inspiral; intrinsic = _prediction_target),
             _PREDICTION_FREQS,
         )
-        @test_throws MethodError CBCBackground((z, Λ) -> Λ.R₀, mc)
-        @test_throws MethodError CBCBackground(nothing, mc)
+        # The rate is a function of `Λ` and the cosmology, so a wrong one is rejected on evaluation:
+        # a function that does not return a rate, and a rate that is not wrapped in a function.
+        evaluate(merger_rate) = _strain_psd(
+            CBCBackground(merger_rate, mc),
+            _PREDICTION_FREQS,
+            _PREDICTION_Λ,
+        )
+        @test_throws TypeError evaluate((Λ, _) -> Λ.R₀)
+        @test_throws MethodError evaluate(rate(_PREDICTION_Λ, nothing))
         @test_throws MethodError CBCBackground(rate, "MonteCarlo")
         # Errors name what is wrong: the algorithm, or the frequencies.
         no_moments = CBCBackground(rate, inspiral; intrinsic = _prediction_target)

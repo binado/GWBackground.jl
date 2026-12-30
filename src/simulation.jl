@@ -484,9 +484,9 @@ end
                              distance_ratio = Returns(1.0))
 
 A copy of `events` with a `luminosity_distance` field, the gravitational-wave luminosity
-distance in Mpc of each event's `redshift`: `Hubble.luminosity_distance` in the cosmology
-of `redshifts.params`, times `distance_ratio(z, redshifts.params)`, which is one by default
-as in general relativity. The other columns are shared with `events`.
+distance in Mpc of each event's `redshift`: `Hubble.luminosity_distance` with
+`redshifts.cosmology`, times `distance_ratio(z)`, which is one by default as in general
+relativity. The other columns are shared with `events`.
 
 Throws an `ArgumentError` when `events` already has a `luminosity_distance` field.
 """
@@ -499,9 +499,8 @@ function with_luminosity_distance(
         throw(ArgumentError(
             "events already have a `luminosity_distance` field; it is derived from `redshift`",
         ))
-    cosmology = Hubble.ustrip(Hubble.cosmology(redshifts.params))
-    distance = Hubble.luminosity_distance.(Ref(cosmology), events.redshift) .*
-        _gw_to_em_distance_ratios(distance_ratio, events.redshift, redshifts.params)
+    distance = Hubble.luminosity_distance.(Ref(redshifts.cosmology), events.redshift) .*
+        distance_ratio.(events.redshift)
     return StructArray((;
         StructArrays.components(events)...,
         luminosity_distance = distance,
@@ -522,8 +521,8 @@ frequency-domain waveform `generator`. It runs these stages:
    `segment_duration` `T` and the observer-frame rate `observer_merger_rate(pop[:redshift])`;
 2. `rand(rng, timed, sum(counts))` with `timed = pop` when `pop` has an `arrival_time` entry
    and otherwise `pop` merged with `arrival_time = Uniform(-T / 2, T / 2)`;
-3. [`with_luminosity_distance`](@ref) with `pop[:redshift]` and `distance_ratio`, so `pop` must not have a
-   `luminosity_distance` entry of its own;
+3. [`with_luminosity_distance`](@ref) with `pop[:redshift]` and `distance_ratio(z)`, so `pop`
+   must not have a `luminosity_distance` entry of its own;
 4. [`split_events_into_segments`](@ref) and [`project_background`](@ref) with the same `rng`
    and remaining keywords.
 
@@ -557,4 +556,73 @@ function simulate(
     )
     segments = split_events_into_segments(events, counts)
     return project_background(rng, estimator, segments, generator; detector_noise, outside)
+end
+
+_simulation_intrinsic(bg::CBCBackground{<:MonteCarlo}, Λ) = bg.algorithm.catalog.proposal
+_simulation_intrinsic(bg::CBCBackground{<:ImportanceSampling}, Λ) = _catalog_target(
+    bg.algorithm.catalog,
+    bg.intrinsic(Λ),
+)
+function _simulation_intrinsic(bg::CBCBackground{<:InspiralApproximation}, Λ)
+    population = bg.intrinsic(Λ)
+    _uniform_mass_law(population)
+    return population
+end
+
+function _simulation_population(bg::CBCBackground, Λ)
+    intrinsic = _simulation_intrinsic(bg, Λ)
+    :theta_jn in keys(intrinsic) &&
+        throw(ArgumentError(
+            "the background averages over isotropic inclinations, omit theta_jn",
+        ))
+    (; minimum_redshift, maximum_redshift) = bg.algorithm
+    cosmo = _cosmology(bg.cosmology, Λ)
+    redshifts = RedshiftDistribution(
+        _merger_rate(bg.merger_rate, Λ, cosmo),
+        cosmo;
+        minimum_redshift,
+        maximum_redshift,
+    )
+    oriented = merge(intrinsic, Population(; inclination = UniformCosine()))
+    return merge(oriented, extrinsic(redshifts))
+end
+
+"""
+    simulate(rng, estimator, background::CBCBackground, generator, Λ;
+             detector_noise = false, outside = :error)
+
+Draw events from the same model used by [`distribution`](@ref). The algorithm sets the
+redshift window. [`MonteCarlo`](@ref) draws fresh sources from the catalog proposal,
+while [`ImportanceSampling`](@ref) and [`InspiralApproximation`](@ref) draw from
+`background.intrinsic(Λ)`. Sky location and inclination are isotropic. Polarization,
+coalescence phase and arrival time are uniform.
+
+Use the waveform generator that built the catalog. Its inclination model is checked,
+but the catalog does not record the waveform itself. For the inspiral approximation,
+the generator determines the simulated waveform and may differ from the analytic cutoff.
+Use the population overload for custom orientations or deliberate model mismatches.
+"""
+function simulate(
+    rng::AbstractRNG,
+    estimator::CrossCorrelationEstimator,
+    background::CBCBackground,
+    generator::AbstractWaveformGenerator{FrequencyDomain},
+    Λ::NamedTuple;
+    detector_noise::Bool = false,
+    outside::Symbol = :error,
+)
+    if background.algorithm isa _CatalogAlgorithm
+        inclination(generator) == inclination(background) ||
+            throw(ArgumentError("generator and catalog have different inclination models"))
+    end
+    pop = _simulation_population(background, Λ)
+    return simulate(
+        rng,
+        estimator,
+        pop,
+        generator;
+        distance_ratio = Base.Fix2(background.distance_ratio, Λ),
+        detector_noise,
+        outside,
+    )
 end

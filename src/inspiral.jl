@@ -160,7 +160,7 @@ Base.@kwdef struct InspiralApproximation <: AbstractCBCAlgorithm
     end
 end
 
-struct _InspiralSolver{R <: AbstractRateDensity, K, P, I}
+struct _InspiralSolver{R, K, P, I}
     merger_rate::R
     cosmology::K
     distance_ratio::P
@@ -217,7 +217,7 @@ function (solver::_InspiralSolver)(Λ::NamedTuple)
     (; redshift, redshift_weights) = solver
     masses = _uniform_mass_law(solver.intrinsic(Λ))
     cosmo = _cosmology(solver.cosmology, Λ)
-    rate = rate_density(solver.merger_rate, redshift, Λ)
+    rate = rate_density.(_merger_rate(solver.merger_rate, Λ, cosmo), redshift)
     ratio = _gw_to_em_distance_ratios(solver.distance_ratio, redshift, Λ)
     integrand = @. redshift_weights *
         rate /
