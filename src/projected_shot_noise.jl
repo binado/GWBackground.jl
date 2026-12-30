@@ -10,7 +10,7 @@ end
 
 # Mean, reduced shot covariance and total rate at `Λ` from the fixed node responses.
 function _projected_prediction(family, Λ::NamedTuple)
-    prepared = family.solver.prepared
+    prepared = family.background.solver.prepared
     shot = family.shot
     state = _redshift_integrand(prepared, Λ)
     sol = _distance_solution(prepared, state)

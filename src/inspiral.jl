@@ -136,10 +136,10 @@ end
         alpha = ISCO_ALPHA)
 
 Closed-form Newtonian inspiral spectrum for a uniform ordered component-mass population, cut
-off at `alpha / (M_det t_⊙)`. It solves [`CBCBackgroundSpectrumProblem`](@ref) only. The redshift
+off at `alpha / (M_det t_⊙)`. It supports [`BackgroundSpectrum`](@ref) only. The redshift
 integral is Gauss–Legendre in redshift.
 
-The `intrinsic` function of the problem must return a population whose masses follow an
+The `intrinsic` function must return a population whose masses follow an
 `OrderedUniformSourceMassPair`. Its bounds are read at every `Λ`, so they can be inferred.
 Other laws, such as spins, do not enter this approximation.
 """
@@ -171,12 +171,19 @@ struct _InspiralSolver{R <: AbstractRateDensity, K, P, I}
     frequency_factor::Vector{Float64}
 end
 
-function CommonSolve.init(
-    problem::CBCBackgroundSpectrumProblem,
-    algorithm::InspiralApproximation,
+function BackgroundSpectrum(
+    merger_rate,
+    frequencies,
+    algorithm::InspiralApproximation;
+    kwargs...,
 )
-    intrinsic = _check_intrinsic_factory(problem.intrinsic, algorithm)
-    frequencies = Float64.(collect(problem.frequencies))
+    setup = _BackgroundSetup(merger_rate, frequencies; kwargs...)
+    return BackgroundSpectrum(_prepare_inspiral(setup, algorithm))
+end
+
+function _prepare_inspiral(setup::_BackgroundSetup, algorithm::InspiralApproximation)
+    intrinsic = _check_intrinsic_factory(setup.intrinsic, algorithm)
+    frequencies = Float64.(collect(setup.frequencies))
     !isempty(frequencies) && all(>(0), frequencies) ||
         throw(ArgumentError("frequencies must be non-empty and positive"))
     redshift, redshift_weights = _redshift_quadrature(
@@ -185,9 +192,9 @@ function CommonSolve.init(
         algorithm.num_redshift_nodes,
     )
     return _InspiralSolver(
-        problem.merger_rate,
-        problem.cosmology,
-        problem.distance_ratio,
+        setup.merger_rate,
+        setup.cosmology,
+        setup.distance_ratio,
         intrinsic,
         redshift,
         redshift_weights,

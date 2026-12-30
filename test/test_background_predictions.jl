@@ -1,7 +1,6 @@
 using TestItems
 
 @testsnippet PredictionsSetup begin
-    using CommonSolve: CommonSolve
     using ForwardDiff
     using Hubble:
         AbstractCosmology,
@@ -14,6 +13,7 @@ using TestItems
     using PhenomWaveforms: TaylorF2
     using GWBackground:
         BackgroundMoments,
+        BackgroundSpectrum,
         QuadrupolarInclination,
         ReferenceIntensityCatalog,
         intensity,
@@ -78,6 +78,33 @@ using TestItems
         end
     end
 
+    # Custom algorithm with moments, written as the documentation suggests: only the algorithm is
+    # typed, which must not be ambiguous with the fallback for algorithms without moments.
+    struct _MomentsToy end
+    GWBackground.inclination(::_MomentsToy) = QuadrupolarInclination()
+    GWBackground.BackgroundSpectrum(
+        rate,
+        frequencies,
+        ::_MomentsToy;
+        kwargs...,
+    ) = BackgroundSpectrum(Λ -> fill(Λ.A, length(frequencies)))
+    GWBackground.BackgroundMoments(
+        rate,
+        frequencies,
+        ::_MomentsToy;
+        kwargs...,
+    ) = BackgroundMoments(
+        Λ -> (;
+            strain_psd = fill(Λ.A, length(frequencies)),
+            intensity_second_moment_rate = fill(
+                Λ.A^2,
+                length(frequencies),
+                length(frequencies),
+            ),
+            observer_merger_rate = 1.0,
+        ),
+    )
+
     # Counts vectorized rate evaluations. A table over redshift would add a call.
     struct _CountedRate <: AbstractRateDensity
         calls::Base.RefValue{Int}
@@ -99,14 +126,17 @@ using TestItems
     Hubble.H₀(c::_CountedCosmology) = Hubble.H₀(c.cosmology)
     Hubble.hubble_distance(c::_CountedCosmology) = Hubble.hubble_distance(c.cosmology)
     Hubble.E(c::_CountedCosmology, z::Real) = Hubble.E(c.cosmology, z)
-    function CommonSolve.solve(c::_CountedCosmology, solver::BackgroundSolver; grid)
+    function Hubble.solve(c::_CountedCosmology, solver::BackgroundSolver; grid)
         c.solves[] += 1
-        return solve(c.cosmology, solver; grid)
+        return Hubble.solve(c.cosmology, solver; grid)
     end
 end
 
-@testitem "solvers against references" setup = [BackgroundModels, PredictionsSetup] begin
-    @testset "one-shot, repeated and concurrent solves agree" begin
+@testitem "backgrounds against references" setup = [
+    BackgroundModels,
+    PredictionsSetup,
+] begin
+    @testset "one-shot, repeated and concurrent evaluations agree" begin
         mc = _prediction_background()
         is = _prediction_background(; intrinsic = _prediction_target)
         insp = _inspiral_background(
@@ -122,8 +152,8 @@ end
             for i in 1:16
         ]
         for bg in (mc, is, insp)
-            solver = _spectrum_solver(bg, _PREDICTION_FREQS)
-            other = _spectrum_solver(bg, [15.0, 35.0, 70.0, 120.0])
+            solver = _spectrum(bg, _PREDICTION_FREQS)
+            other = _spectrum(bg, [15.0, 35.0, 70.0, 120.0])
             @test solver(_PREDICTION_Λ) == _strain_psd(bg, _PREDICTION_FREQS, _PREDICTION_Λ)
             other(_PREDICTION_Λ)
             serial = map(solver, proposals)
@@ -131,9 +161,10 @@ end
             @test fetch.(tasks) == serial
         end
         for bg in (mc, is)
-            solver = _moments_solver(bg, _PREDICTION_FREQS)
+            solver = _background_moments(bg, _PREDICTION_FREQS)
             moments = solver(_PREDICTION_Λ)
-            @test moments isa BackgroundMoments
+            @test keys(moments) ==
+                (:strain_psd, :intensity_second_moment_rate, :observer_merger_rate)
             @test moments.strain_psd == _strain_psd(bg, _PREDICTION_FREQS, _PREDICTION_Λ)
             @test moments.intensity_second_moment_rate ==
                 _second_moment(bg, _PREDICTION_FREQS, _PREDICTION_Λ)
@@ -149,7 +180,7 @@ end
 
         # The user's frequency vector is copied.
         frequencies = copy(_PREDICTION_FREQS)
-        solver = _spectrum_solver(insp, frequencies)
+        solver = _spectrum(insp, frequencies)
         before = solver(_PREDICTION_Λ)
         frequencies .= 1.0
         @test solver(_PREDICTION_Λ) == before
@@ -202,7 +233,7 @@ end
                 _PREDICTION_Λ,
             ) rtol = 1.0e-12
         ess = GWBackground._evaluate(
-            _spectrum_solver(is, _PREDICTION_FREQS),
+            _spectrum(is, _PREDICTION_FREQS),
             _PREDICTION_Λ,
         ).importance_relative_ess
         @test ess ≈ sum(ratios)^2 / (3 * sum(abs2, ratios))
@@ -213,11 +244,7 @@ end
         Λ = (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 20.0, γ = 2.7, κ = 3.0, zₚ = 2.0)
         window = (; minimum_redshift = 0.5, maximum_redshift = 1.5)
         algorithm = MonteCarlo(_prediction_catalog(); window..., num_redshift_nodes = 32)
-        moments = solve(
-            CBCBackgroundMomentsProblem(MadauDickinson(), _PREDICTION_FREQS),
-            algorithm;
-            Λ,
-        )
+        moments = BackgroundMoments(MadauDickinson(), _PREDICTION_FREQS, algorithm)(Λ)
         law = RedshiftDistribution(MadauDickinson(); params = Λ, window..., n_grid = 4000)
         @test moments.observer_merger_rate ≈
             GWDistributions.observer_merger_rate(law) rtol = 1.0e-6
@@ -225,7 +252,7 @@ end
 
     @testset "gradients match finite differences" begin
         params(x) = (; H₀ = x[1], Ωₘ = x[2], R₀ = x[3], μ = x[4], σ = x[5])
-        solver = _moments_solver(
+        solver = _background_moments(
             _prediction_background(; intrinsic = _prediction_target),
             _PREDICTION_FREQS,
         )
@@ -240,7 +267,7 @@ end
 end
 
 @testitem "distance ratio" setup = [BackgroundModels, PredictionsSetup] begin
-    @testset "distance ratio in every solver" begin
+    @testset "distance ratio in every algorithm" begin
         g = _modified_propagation
         Λ = merge(_PREDICTION_Λ, (; Ξ₀ = 1.4, n = 1.9))
         rate(z, Λ) = Λ.R₀ * (1 + z)
@@ -274,7 +301,7 @@ end
                 _strain_psd(background(), _PREDICTION_FREQS, Λ);
                 rtol = 1.0e-2,
             )
-            solver = _spectrum_solver(modified, _PREDICTION_FREQS)
+            solver = _spectrum(modified, _PREDICTION_FREQS)
             @test @inferred(solver(Λ)) == spectrum
             _check_gradient(
                 x -> 1.0e50 * sum(solver(merge(Λ, (; Ξ₀ = x[1], n = x[2])))),
@@ -317,15 +344,15 @@ end
             reference_redshift = 0.1,
             cosmology = c,
         )
-        problem = CBCBackgroundSpectrumProblem(
+        spectrum = BackgroundSpectrum(
             MadauDickinson(),
-            frequencies;
+            frequencies,
+            MonteCarlo(catalog; window..., num_redshift_nodes = 8);
             distance_ratio = _modified_propagation,
         )
-        solver = init(problem, MonteCarlo(catalog; window..., num_redshift_nodes = 8))
         # Sum the waveforms of face-on sources placed at the quadrature nodes, at the distances
         # that a simulation gives them.
-        (; redshift, redshift_weights) = solver.prepared
+        (; redshift, redshift_weights) = spectrum.solver.prepared
         events = with_luminosity_distance(
             StructArray((; redshift)),
             RedshiftDistribution(MadauDickinson(); params = Λ, window...);
@@ -348,7 +375,7 @@ end
             volume /
             ((1 + redshift) * JULIAN_YEAR_SEC)
         expected = (2 / 5) .* (intensity(frequencies, sources, TaylorF2()) * weights)
-        @test solver(Λ) ≈ expected rtol = 1.0e-4
+        @test spectrum(Λ) ≈ expected rtol = 1.0e-4
     end
 end
 
@@ -368,10 +395,7 @@ end
         rate = _RateLaw((z, Λ) -> Λ.R₀)
         # The lowest cutoff masses fall inside the mass range at 1500 Hz and above.
         frequencies = [40.0, 800.0, 1500.0]
-        solver = init(
-            CBCBackgroundSpectrumProblem(rate, frequencies; intrinsic = law),
-            algorithm,
-        )
+        spectrum = BackgroundSpectrum(rate, frequencies, algorithm; intrinsic = law)
         for (low, high) in ((1.0, 2.5), (1.2, 2.0))
             fixed = _inspiral_background(
                 (z, Λ) -> Λ.R₀;
@@ -381,10 +405,10 @@ end
                 maximum_component_mass = high,
                 num_redshift_nodes = 8,
             )
-            @test solver(merge(_PREDICTION_Λ, (; low, high))) ==
+            @test spectrum(merge(_PREDICTION_Λ, (; low, high))) ==
                 _strain_psd(fixed, frequencies, _PREDICTION_Λ)
         end
-        at(x) = 1.0e50 * sum(solver(merge(_PREDICTION_Λ, (; low = x[1], high = x[2]))))
+        at(x) = 1.0e50 * sum(spectrum(merge(_PREDICTION_Λ, (; low = x[1], high = x[2]))))
         gradient = ForwardDiff.gradient(at, [1.1, 2.3])
         h = 1.0e-5
         @test gradient[1] ≈ (at([1.1 + h, 2.3]) - at([1.1 - h, 2.3])) / 2h rtol = 1.0e-5
@@ -396,13 +420,46 @@ end
     BackgroundModels,
     PredictionsSetup,
 ] begin
-    @testset "custom algorithms add an init method" begin
+    @testset "custom algorithms add a constructor method" begin
         f = [20.0, 40.0, 80.0]
         Λ = (; A = 1.0e-45, α = -2.3)
-        solver = _spectrum_solver(_POWER_LAW, f)
+        solver = _spectrum(_POWER_LAW, f)
         @test solver(Λ) == Λ.A .* (f ./ 30.0).^Λ.α
         @test _strain_psd(_POWER_LAW, f, Λ) == solver(Λ)
-        @test_throws ArgumentError _moments_solver(_POWER_LAW, f)
+        @test_throws ArgumentError _background_moments(_POWER_LAW, f)
+        # Any function of `Λ` can be wrapped, and moments keep only their three fields.
+        moments = BackgroundMoments(
+            Λ -> (;
+                observer_merger_rate = 2.0,
+                strain_psd = solver(Λ),
+                intensity_second_moment_rate = ones(3, 3),
+                extra = nothing,
+            ),
+        )
+        @test moments(Λ) ==
+            (;
+                strain_psd = solver(Λ),
+                intensity_second_moment_rate = ones(3, 3),
+                observer_merger_rate = 2.0,
+            )
+    end
+
+    @testset "custom algorithms with moments support shot noise" begin
+        toy = _custom_background(_MomentsToy())
+        Λ = (; A = 1.0e-46)
+        @test _background_moments(toy, _PREDICTION_FREQS)(Λ).observer_merger_rate == 1.0
+        estimator = CrossCorrelationEstimator(
+            Network([:H1, :L1, :V1]),
+            [20.0, 40.0, 60.0];
+            num_segments = 1,
+            segment_duration = JULIAN_YEAR_SEC,
+        )
+        full = _family(estimator, toy; shot_noise = ShotNoise.Full())
+        fixed = _family(estimator, toy; shot_noise = ShotNoise.Fixed(Λ))
+        shot = covariance_components(full, Λ).shot
+        @test !iszero(shot)
+        @test covariance_components(fixed, Λ).shot ≈ shot
+        @test sum(Matrix, values(_shot_noise_components(estimator, toy, Λ))) ≈ shot
     end
 
     @testset "each expensive step runs once" begin
@@ -427,17 +484,16 @@ end
         cases = ((MonteCarlo, nothing, 0), (ImportanceSampling, target, 1))
         for (Algorithm, intrinsic, reweights) in cases
             algorithm = Algorithm(catalog; _PREDICTION_WINDOW...)
-            for (Problem, distances) in (
-                    (CBCBackgroundSpectrumProblem, 0),
-                    (CBCBackgroundMomentsProblem, 1),
+            for (Background, distances) in ((BackgroundSpectrum, 0), (BackgroundMoments, 1))
+                solver, prepared = counted(
+                    () -> Background(
+                        _CountedRate(rates),
+                        _PREDICTION_FREQS,
+                        algorithm;
+                        intrinsic,
+                        cosmology = counted_cosmology,
+                    ),
                 )
-                problem = Problem(
-                    _CountedRate(rates),
-                    _PREDICTION_FREQS;
-                    intrinsic,
-                    cosmology = counted_cosmology,
-                )
-                solver, prepared = counted(() -> init(problem, algorithm))
                 @test prepared ==
                     (;
                         rates = 0,
@@ -463,14 +519,14 @@ end
 
         # MonteCarlo contracts its Gram matrix once, and only for moments.
         mc = _prediction_background()
-        moments = _moments_solver(mc, _PREDICTION_FREQS)
-        @test GWBackground._gram(moments, nothing) === moments.gram
-        @test !hasproperty(_spectrum_solver(mc, _PREDICTION_FREQS), :gram)
+        moments = _background_moments(mc, _PREDICTION_FREQS)
+        @test GWBackground._gram(moments.solver, nothing) === moments.solver.gram
+        @test !hasproperty(_spectrum(mc, _PREDICTION_FREQS).solver, :gram)
     end
 end
 
 @testitem "invalid predictions" setup = [BackgroundModels, PredictionsSetup] begin
-    @testset "invalid algorithms, problems and populations are rejected" begin
+    @testset "invalid algorithms, arguments and populations are rejected" begin
         catalog = _prediction_catalog()
         window(; kwargs...) = merge(_PREDICTION_WINDOW, NamedTuple(kwargs))
         for Algorithm in (MonteCarlo, ImportanceSampling)
@@ -504,27 +560,26 @@ end
         mc = MonteCarlo(catalog; _PREDICTION_WINDOW...)
         is = ImportanceSampling(catalog; _PREDICTION_WINDOW...)
         rate = _RateLaw((z, Λ) -> Λ.R₀)
-        problem(; kwargs...) = CBCBackgroundSpectrumProblem(
+        spectrum(algorithm; kwargs...) = BackgroundSpectrum(
             rate,
-            _PREDICTION_FREQS;
+            _PREDICTION_FREQS,
+            algorithm;
             kwargs...,
         )
-        @test_throws ArgumentError init(problem(; intrinsic = _prediction_target), mc)
-        @test_throws ArgumentError init(problem(), is)
-        @test_throws ArgumentError init(problem(), inspiral)
-        @test_throws ArgumentError init(
-            CBCBackgroundMomentsProblem(
-                rate,
-                _PREDICTION_FREQS;
-                intrinsic = _prediction_target,
-            ),
-            inspiral,
+        @test_throws ArgumentError spectrum(mc; intrinsic = _prediction_target)
+        @test_throws ArgumentError spectrum(is)
+        @test_throws ArgumentError spectrum(inspiral)
+        @test_throws ArgumentError BackgroundMoments(
+            rate,
+            _PREDICTION_FREQS,
+            inspiral;
+            intrinsic = _prediction_target,
         )
         function_rate = (z, Λ) -> Λ.R₀
-        # The problem itself requires a rate law.
-        for Problem in (CBCBackgroundSpectrumProblem, CBCBackgroundMomentsProblem)
-            @test_throws MethodError Problem(function_rate, _PREDICTION_FREQS)
-            @test_throws MethodError Problem(nothing, _PREDICTION_FREQS)
+        # The rate must be a rate law.
+        for Background in (BackgroundSpectrum, BackgroundMoments)
+            @test_throws MethodError Background(function_rate, _PREDICTION_FREQS, mc)
+            @test_throws MethodError Background(nothing, _PREDICTION_FREQS, mc)
         end
 
         # Populations returned at Λ.
@@ -537,39 +592,27 @@ end
             Λ -> Population(masses; mass_2 = Uniform(1.0, 2.0), redshift = Uniform()),
         )
         for intrinsic in bad_targets
-            @test_throws ArgumentError solve(problem(; intrinsic), is; Λ = _PREDICTION_Λ)
-            @test_throws ArgumentError solve(
-                problem(; intrinsic),
-                inspiral;
-                Λ = _PREDICTION_Λ,
-            )
+            @test_throws ArgumentError spectrum(is; intrinsic)(_PREDICTION_Λ)
+            @test_throws ArgumentError spectrum(inspiral; intrinsic)(_PREDICTION_Λ)
         end
         # A mass law other than the ordered uniform pair.
-        @test_throws ArgumentError solve(
-            problem(;
-                intrinsic = Λ -> Population(; source_frame_mass_1 = Uniform(1.0, 2.0)),
-            ),
-            inspiral;
-            Λ = _PREDICTION_Λ,
-        )
+        not_a_pair = Λ -> Population(; source_frame_mass_1 = Uniform(1.0, 2.0))
+        @test_throws ArgumentError spectrum(inspiral; intrinsic = not_a_pair)(_PREDICTION_Λ)
         # Errors of the user's function propagate.
-        @test_throws KeyError solve(
-            problem(; intrinsic = Λ -> throw(KeyError(:x))),
-            is;
-            Λ = _PREDICTION_Λ,
-        )
+        failing = spectrum(is; intrinsic = Λ -> throw(KeyError(:x)))
+        @test_throws KeyError failing(_PREDICTION_Λ)
 
         # A draw outside the proposal's support cannot be reweighted, but can be averaged.
         outside = _prediction_catalog(; proposal = Population(;
             mass_1 = Uniform(1.0, 2.0),
             mass_2 = Uniform(1.0, 2.0),
         ))
-        @test_throws ArgumentError init(
-            problem(; intrinsic = _prediction_target),
-            ImportanceSampling(outside; _PREDICTION_WINDOW...),
+        @test_throws ArgumentError spectrum(
+            ImportanceSampling(outside; _PREDICTION_WINDOW...);
+            intrinsic = _prediction_target,
         )
-        @test init(problem(), MonteCarlo(outside; _PREDICTION_WINDOW...))(_PREDICTION_Λ) ==
-            init(problem(), mc)(_PREDICTION_Λ)
+        @test spectrum(MonteCarlo(outside; _PREDICTION_WINDOW...))(_PREDICTION_Λ) ==
+            spectrum(mc)(_PREDICTION_Λ)
 
         # A target with no support on the catalog gives zero moments and the physical rate.
         empty = _moments(
@@ -588,18 +631,18 @@ end
     end
 end
 
-@testitem "solver type inference" setup = [BackgroundModels, PredictionsSetup] begin
-    @testset "solver evaluations are inferred" begin
+@testitem "background type inference" setup = [BackgroundModels, PredictionsSetup] begin
+    @testset "background evaluations are inferred" begin
         mc = _prediction_background()
-        spectrum = _spectrum_solver(mc, _PREDICTION_FREQS)
-        moments = _moments_solver(mc, _PREDICTION_FREQS)
+        spectrum = _spectrum(mc, _PREDICTION_FREQS)
+        moments = _background_moments(mc, _PREDICTION_FREQS)
         @test (@inferred spectrum(_PREDICTION_Λ)) isa Vector{Float64}
-        @test (@inferred moments(_PREDICTION_Λ)) isa BackgroundMoments
+        @test (@inferred moments(_PREDICTION_Λ)) isa NamedTuple
         @test (@inferred GWBackground._evaluate(spectrum, _PREDICTION_Λ)) isa NamedTuple
         is = _prediction_background(; intrinsic = _prediction_target)
         for s in (
-                _spectrum_solver(is, _PREDICTION_FREQS),
-                _moments_solver(is, _PREDICTION_FREQS),
+                _spectrum(is, _PREDICTION_FREQS),
+                _background_moments(is, _PREDICTION_FREQS),
             )
             @inferred s(_PREDICTION_Λ)
             @inferred GWBackground._evaluate(s, _PREDICTION_Λ)

@@ -9,7 +9,7 @@ CurrentModule = GWBackground
 - `frequencies` are in Hz. Each frequency band is uniformly spaced; [`frequencies`](@ref)`(x)` returns the flat `Vector{Float64}` of bin centers in band order for an estimator or a measurement.
 - A [`CrossCorrelationEstimator`](@ref) fixes the [`Network`](@ref), one or more uniform frequency bands (stored in `bands`) and the segmentation: `num_segments` segments of `segment_duration` seconds. Its derived field `observation_time` is the total exposure `num_segments * segment_duration` in seconds; there is no independent time override.
 - Observation times, segment durations and Hubble constants may be plain numbers in seconds and km/s/Mpc, or [DynamicQuantities](https://github.com/JuliaPhysics/DynamicQuantities.jl) quantities such as `1u"yr"`. Quantities are converted where they enter and wrong dimensions throw a `DimensionError`; results are always plain numbers. For quantities in `Λ`, only `H₀` is converted.
-- `observer_merger_rate` in [`BackgroundMoments`](@ref) is the observer-frame merger rate in Hz ($\mathrm{s}^{-1}$), integrated over the redshift window of the algorithm.
+- `observer_merger_rate` from [`BackgroundMoments`](@ref) is the observer-frame merger rate in Hz ($\mathrm{s}^{-1}$), integrated over the redshift window of the algorithm.
 
 A [`CrossCorrelationMeasurement`](@ref) stores the segment-averaged pair statistic $X_{ab}(f)$ in Hz$^{-1}$. Where the overlap reduction function is nonzero, it relates to the draft's overlap-normalized estimator by
 
@@ -23,7 +23,7 @@ At fixed hyperparameters $\Lambda$, the mean across realizations is
 \mathbb{E}[X_{ab}(f)\mid\Lambda] = \Gamma_{ab}(f)\,S_h(f \mid \Lambda),
 ```
 
-where $S_h(f \mid \Lambda)$ is the one-sided strain spectral density that solves a [`CBCBackgroundSpectrumProblem`](@ref). The normalized sky measure $d\Omega/(4\pi)$ gives `NORMALIZED_ORF_SCALE` = $5/2$, equivalent to a prefactor of $5/(8\pi)$ with $d\Omega$.
+where $S_h(f \mid \Lambda)$ is the one-sided strain spectral density that [`BackgroundSpectrum`](@ref) predicts. The normalized sky measure $d\Omega/(4\pi)$ gives `NORMALIZED_ORF_SCALE` = $5/2$, equivalent to a prefactor of $5/(8\pi)$ with $d\Omega$.
 
 At an overlap zero, $X_{ab}(f)$ is still defined and can fluctuate around its zero mean. Dividing by $\Gamma_{ab}(f)$ would be undefined there. The likelihood works directly with $X$ and its covariance, so these bins remain eligible for analysis.
 
@@ -135,24 +135,22 @@ measurement = project_background(rng, estimator, segments, generator;
 - A measurement no longer binds to a family on the same grid by frequency equality alone. Pair labels and bands must match, and a mismatch is an `ArgumentError` rather than a `DimensionMismatch`.
 - Measurement files are plain JLD2 objects: `JLD2.save_object(path, measurement)` and `JLD2.load_object(path)`. The HDF5 reader and writer (and `BACKGROUND_FORMAT_VERSION`) are gone, so Python `astrogwb` files are no longer read. JLD2 stores the struct as is, so regenerate observations from their source configuration after a field change, and invalidate any cache keyed on old files or on the old measurement fields.
 
-## Prediction problems and algorithms
+## Predictions and algorithms
 
-A problem states what to predict and an algorithm states how. Both use the [CommonSolve.jl](https://github.com/SciML/CommonSolve.jl) functions `init` and `solve`:
+[`BackgroundSpectrum`](@ref) prepares a prediction and returns a function of `Λ`. The algorithm states how to compute it:
 
 ```julia
 using GWDistributions: MadauDickinson, OrderedUniformSourceMassPair, Population
 
 merger_rate = MadauDickinson()                       # reads R₀, γ, κ and zₚ from Λ
-problem = CBCBackgroundSpectrumProblem(merger_rate, frequencies)
 algorithm = MonteCarlo(catalog;
     minimum_redshift = 0.1, maximum_redshift = 2.0, num_redshift_nodes = 16)
 
-S_h = solve(problem, algorithm; Λ)                   # one evaluation
-solver = init(problem, algorithm)                    # prepare once
-S_h = solver(Λ)                                      # reuse for many Λ
+S_h = BackgroundSpectrum(merger_rate, frequencies, algorithm)   # prepare once
+S_h(Λ)                                                          # evaluate for many Λ
 ```
 
-[`CBCBackgroundMomentsProblem`](@ref) takes the same arguments and also returns the intensity second moment and the total merger rate, as [`BackgroundMoments`](@ref). Solvers are read-only, so threads and chains can share one.
+[`BackgroundMoments`](@ref) takes the same arguments. Its evaluations return `(; strain_psd, intensity_second_moment_rate, observer_merger_rate)`, adding the intensity second moment and the total merger rate. Both are read-only, so threads and chains can share one.
 
 | Algorithm | Intrinsic population at `Λ` | Spectrum | Moments |
 |:--|:--|:--|:--|
@@ -164,8 +162,9 @@ To infer intrinsic parameters, pass a function from `Λ` to the target populatio
 
 ```julia
 target(Λ) = Population(OrderedUniformSourceMassPair(; low = Λ.low, high = Λ.high))
-problem = CBCBackgroundMomentsProblem(merger_rate, frequencies; intrinsic = target)
-moments = solve(problem, ImportanceSampling(catalog; window...); Λ)
+moments = BackgroundMoments(merger_rate, frequencies, ImportanceSampling(catalog; window...);
+    intrinsic = target)
+moments(Λ).strain_psd
 ```
 
 The target must stay inside the support of the proposal: draws outside the target get zero weight, but regions the proposal never drew cannot be recovered. The likelihood diagnostic `importance_relative_ess` measures how well the catalog covers the target.
@@ -177,10 +176,9 @@ struct ConstantRate <: GWDistributions.AbstractRateDensity end
 GWDistributions.rate_density(::ConstantRate, z::Real, Λ) = Λ.R₀
 ```
 
-A new way to compute the spectrum is an algorithm type with one `init` method. It then works with `solve` and, with `ShotNoise.None()`, with [`distribution`](@ref). Adding a method for `CBCBackgroundMomentsProblem` that returns [`BackgroundMoments`](@ref), together with an [`inclination`](@ref)`(algorithm)` method that returns its inclination model, also enables `ShotNoise.Full()` and `ShotNoise.Fixed`:
+A new way to compute the spectrum is an algorithm type with one [`BackgroundSpectrum`](@ref) method that wraps a function of `Λ`. It then also works with [`distribution`](@ref) and `ShotNoise.None()`. A [`BackgroundMoments`](@ref) method, together with an [`inclination`](@ref)`(algorithm)` method that returns its inclination model, enables `ShotNoise.Full()` and `ShotNoise.Fixed`:
 
 ```julia
-using CommonSolve: CommonSolve
 using GWDistributions: rate_density
 
 # A fixed inspiral shape whose amplitude scales with the local merger rate.
@@ -188,24 +186,26 @@ struct RateScaledPowerLaw
     amplitude::Float64  # Hz⁻¹ at `pivot`, per Gpc⁻³ yr⁻¹
     pivot::Float64      # Hz
 end
-function CommonSolve.init(problem::CBCBackgroundSpectrumProblem, algorithm::RateScaledPowerLaw)
-    shape = algorithm.amplitude .* (problem.frequencies ./ algorithm.pivot) .^ (-7 / 3)
-    return Λ -> rate_density(problem.merger_rate, 0.0, Λ) .* shape
+function GWBackground.BackgroundSpectrum(
+    merger_rate, frequencies, algorithm::RateScaledPowerLaw; kwargs...
+)
+    shape = algorithm.amplitude .* (frequencies ./ algorithm.pivot) .^ (-7 / 3)
+    return BackgroundSpectrum(Λ -> rate_density(merger_rate, 0.0, Λ) .* shape)
 end
 
-solve(CBCBackgroundSpectrumProblem(merger_rate, frequencies), RateScaledPowerLaw(1e-49, 25.0); Λ)
+BackgroundSpectrum(merger_rate, frequencies, RateScaledPowerLaw(1e-49, 25.0))(Λ)
 ```
 
-For modified gravitational-wave propagation, pass `distance_ratio`, a function of redshift and `Λ` that returns the ratio of the gravitational-wave to the electromagnetic luminosity distance. The problems, [`distribution`](@ref), [`simulate`](@ref) and [`with_luminosity_distance`](@ref) all take it:
+For modified gravitational-wave propagation, pass `distance_ratio`, a function of redshift and `Λ` that returns the ratio of the gravitational-wave to the electromagnetic luminosity distance. [`BackgroundSpectrum`](@ref), [`BackgroundMoments`](@ref), [`distribution`](@ref), [`simulate`](@ref) and [`with_luminosity_distance`](@ref) all take it:
 
 ```julia
 modified_propagation(z, Λ) = Λ.Ξ₀ + (1 - Λ.Ξ₀) / (1 + z)^Λ.n
-problem = CBCBackgroundSpectrumProblem(rate, frequencies; distance_ratio = modified_propagation)
+S_h = BackgroundSpectrum(rate, frequencies, algorithm; distance_ratio = modified_propagation)
 ```
 
 The default is one, as in general relativity, whatever parameters `Λ` holds. In simulations, `Λ` is the `params` of the population's redshift distribution.
 
-The problem requires a rate law, because the rate is part of what is predicted, not of how. A background without one, such as a cosmological power law, needs its own problem type. That type works with `solve`, but [`distribution`](@ref) only builds the `CBC` problems.
+The built-in algorithms require a rate law. For a background without one, such as a cosmological power law, wrap a function directly: `BackgroundSpectrum(Λ -> Λ.A .* frequencies .^ Λ.α)`. [`distribution`](@ref) takes a rate and an algorithm, so there it needs an algorithm type that ignores the rate.
 
 The reusable-callable pattern also applies to a Gaussian family from [`distribution`](@ref):
 
@@ -223,7 +223,7 @@ The reusable-callable pattern also applies to a Gaussian family from [`distribut
 
 ## Shot-noise variants and likelihoods
 
-The default `ShotNoise.None()` uses detector noise alone. `ShotNoise.Full()` is the reference for proposal-dependent shot covariance. `ShotNoise.Fixed(Λ₀)` and `ShotNoise.Projected(Λ₀; rank = 40)` approximate it. All three require an algorithm that solves a [`CBCBackgroundMomentsProblem`](@ref). The projected variant requires [`MonteCarlo`](@ref).
+The default `ShotNoise.None()` uses detector noise alone. `ShotNoise.Full()` is the reference for proposal-dependent shot covariance. `ShotNoise.Fixed(Λ₀)` and `ShotNoise.Projected(Λ₀; rank = 40)` approximate it. All three require an algorithm that supports [`BackgroundMoments`](@ref). The projected variant requires [`MonteCarlo`](@ref).
 
 Bind a measurement or a `(P, F)` cross-correlation matrix `X` to `family` with [`likelihood`](@ref)`(family, measurement)` or `likelihood(family, X)`, and score proposals with `loglikelihood(ℒ, Λ)`. See [Noise models and shot-noise variants](noise-models.md) for the mathematical details and automatic QR compression.
 
@@ -331,14 +331,15 @@ The table below maps removed transitional APIs to the current API. External call
 | Removed API | Current API | Notes |
 |:--|:--|:--|
 | `ReferenceCatalog` | [`ReferenceIntensityCatalog`](@ref) | Stores face-on intensities on a reference frequency grid. |
-| `AbstractBackgroundModel`, `AbstractBackground` | An algorithm type with a `CommonSolve.init(problem::CBCBackgroundSpectrumProblem, algorithm)` method | The method returns a callable `Λ -> spectrum`. |
-| `CatalogModel(ref; ...)`, `CompactBinaryBackground(ref; merger_rate, cosmology, weighting = UniformWeights(), window...)` | [`MonteCarlo`](@ref)`(ref; window...)` | The rate law and cosmology go in the problem, or in [`distribution`](@ref). |
+| `AbstractBackgroundModel`, `AbstractBackground` | An algorithm type with a [`BackgroundSpectrum`](@ref)`(merger_rate, frequencies, algorithm; kwargs...)` method | The method returns `BackgroundSpectrum(Λ -> spectrum)`. |
+| `init(CBCBackgroundSpectrumProblem(rate, frequencies; ...), algorithm)`, `init(CBCBackgroundMomentsProblem(...), algorithm)` | [`BackgroundSpectrum`](@ref)`(rate, frequencies, algorithm; ...)`, [`BackgroundMoments`](@ref)`(...)` | `solve(problem, algorithm; Λ)` is the same followed by `(Λ)`. Moments evaluate to a named tuple with the same fields. `solve` for cosmologies comes from Hubble.jl. |
+| `CatalogModel(ref; ...)`, `CompactBinaryBackground(ref; merger_rate, cosmology, weighting = UniformWeights(), window...)` | [`MonteCarlo`](@ref)`(ref; window...)` | The rate law and cosmology go in [`BackgroundSpectrum`](@ref) or [`distribution`](@ref). |
 | `CompactBinaryBackground(ref; weighting = Reweighting(log_prob), ...)` | [`ImportanceSampling`](@ref)`(ref; window...)` with `intrinsic = Λ -> Population(; ...)` | The densities come from the target population and `ref.proposal`. |
 | `InspiralBackground(rate; minimum_component_mass, maximum_component_mass, redshift_quadrature_order, ...)` | [`InspiralApproximation`](@ref)`(; ..., num_redshift_nodes)` with `intrinsic = Λ -> Population(OrderedUniformSourceMassPair(; low, high))` | The mass bounds may depend on `Λ`. |
 | `ReferenceIntensityCatalog(...; proposal_log_prob)` | [`ReferenceIntensityCatalog`](@ref)`(...; proposal)` | Pass the `Population` the draws came from. Regenerate stored catalogs from their draws. |
 | `merger_rate(z, Λ)` functions | A `GWDistributions.AbstractRateDensity` | |
-| `spectral_density(bg, frequencies, Λ)` | `solve(`[`CBCBackgroundSpectrumProblem`](@ref)`(rate, frequencies), algorithm; Λ)` | `init(problem, algorithm)` replaces the two-argument form. |
-| `background_moments(bg, frequencies, Λ)`, `intensity_second_moment(bg, frequencies, Λ)`, `total_merger_rate(bg, Λ)` | `solve(`[`CBCBackgroundMomentsProblem`](@ref)`(rate, frequencies), algorithm; Λ)` | Fields `strain_psd`, `intensity_second_moment_rate` and `observer_merger_rate`. `observer_merger_rate` of a distribution comes from GWDistributions. |
+| `spectral_density(bg, frequencies, Λ)` | [`BackgroundSpectrum`](@ref)`(rate, frequencies, algorithm)(Λ)` | Without `(Λ)`, it replaces the two-argument form. |
+| `background_moments(bg, frequencies, Λ)`, `intensity_second_moment(bg, frequencies, Λ)`, `total_merger_rate(bg, Λ)` | [`BackgroundMoments`](@ref)`(rate, frequencies, algorithm)(Λ)` | Fields `strain_psd`, `intensity_second_moment_rate` and `observer_merger_rate`. `observer_merger_rate` of a distribution comes from GWDistributions. |
 | `importance_relative_ess(bg, Λ)` | The Turing site `importance_relative_ess`, or [`relative_ess`](@ref)`(log_weights)` | |
 | `BackgroundDraw` | [`CrossCorrelationMeasurement`](@ref) | Store it with `JLD2.save_object`; the Julia `X` field replaces `pair_spectral_density`. |
 | `simulate_background(...)` | [`simulate`](@ref)`(rng, estimator, pop, generator; detector_noise)` | Each call is a full-grid measurement. |
@@ -369,7 +370,7 @@ The table below maps removed transitional APIs to the current API. External call
 | `coba(mass)` | `Population(; ...)` | Name the source laws directly, such as `UniformAlignedSpin`, `UniformTidal` and `UniformCosine`. |
 | `with_luminosity_distance(events, pop)` | [`with_luminosity_distance`](@ref)`(events, pop[:redshift])` | [`simulate`](@ref) adds distances itself; see [Simulating CBC observations](@ref) for the staged form. |
 | `split_events_into_segments(columns, counts)` | [`split_events_into_segments`](@ref)`(events, counts)` | Takes a vector of events and returns views of it. |
-| `propagation_distance_ratio(redshift, Λ)`, and `Ξ₀` and `Ξₙ` in `Λ` or `ReferenceIntensityCatalog(...)` | `distance_ratio = (z, Λ) -> ...` in the problem, [`distribution`](@ref) or [`simulate`](@ref) | Without it, predictions and simulations use general relativity even if `Λ` holds propagation parameters. The catalog's reference distance is the electromagnetic one. |
+| `propagation_distance_ratio(redshift, Λ)`, and `Ξ₀` and `Ξₙ` in `Λ` or `ReferenceIntensityCatalog(...)` | `distance_ratio = (z, Λ) -> ...` in [`BackgroundSpectrum`](@ref), [`distribution`](@ref) or [`simulate`](@ref) | Without it, predictions and simulations use general relativity even if `Λ` holds propagation parameters. The catalog's reference distance is the electromagnetic one. |
 | `IsotropicDeclination()` | The `declination` entry of `extrinsic` | |
 | `read_population_file` | None | Read catalog files with HDF5 or CSV directly. |
 | `σ(Sₑ, freqs; observation_time)` | [`spectrum_uncertainty`](@ref)`(Sₑ, freqs; observation_time)` | |

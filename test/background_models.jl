@@ -1,7 +1,7 @@
 using TestItems
 
 # Fixtures shared by the prediction and likelihood tests. A test "background" bundles the
-# arguments of a prediction problem with the algorithm that solves it.
+# arguments of a prediction with the algorithm that computes it.
 @testmodule BackgroundModels begin
     export _RateLaw,
         _LogDensity,
@@ -17,10 +17,8 @@ using TestItems
         _custom_background,
         _PowerLawToy,
         _POWER_LAW,
-        _spectrum_problem,
-        _moments_problem,
-        _spectrum_solver,
-        _moments_solver,
+        _spectrum,
+        _background_moments,
         _strain_psd,
         _moments,
         _second_moment,
@@ -29,20 +27,17 @@ using TestItems
         _family,
         _shot_noise_components
 
-    using CommonSolve: CommonSolve
     using Distributions: ContinuousUnivariateDistribution, Distributions, logpdf
     using GWBackground:
-        CBCBackgroundMomentsProblem,
-        CBCBackgroundSpectrumProblem,
+        BackgroundMoments,
+        BackgroundSpectrum,
         GWBackground,
         ImportanceSampling,
         InspiralApproximation,
         MonteCarlo,
         QuadrupolarInclination,
         ReferenceIntensityCatalog,
-        init,
-        relative_ess,
-        solve
+        relative_ess
     using GWDistributions:
         AbstractRateDensity,
         GWDistributions,
@@ -187,33 +182,27 @@ using TestItems
 
     # Power law with index `Λ.α`, scaled by the local merger rate: the smallest custom algorithm.
     struct _PowerLawToy end
-    CommonSolve.init(
-        problem::CBCBackgroundSpectrumProblem,
-        ::_PowerLawToy,
-    ) = let f = problem.frequencies, rate = problem.merger_rate
-        Λ -> rate_density(rate, 0.0, Λ) .* (f ./ 30.0).^Λ.α
-    end
+    GWBackground.BackgroundSpectrum(
+        rate,
+        frequencies,
+        ::_PowerLawToy;
+        kwargs...,
+    ) = BackgroundSpectrum(Λ -> rate_density(rate, 0.0, Λ) .* (frequencies ./ 30.0).^Λ.α)
 
     const _POWER_LAW = _custom_background(_PowerLawToy())
 
-    _spectrum_problem(bg, f) = CBCBackgroundSpectrumProblem(
+    _predict(Background, bg, f) = Background(
         bg.merger_rate,
-        f;
+        f,
+        bg.algorithm;
         bg.intrinsic,
         bg.cosmology,
         bg.distance_ratio,
     )
-    _moments_problem(bg, f) = CBCBackgroundMomentsProblem(
-        bg.merger_rate,
-        f;
-        bg.intrinsic,
-        bg.cosmology,
-        bg.distance_ratio,
-    )
-    _spectrum_solver(bg, f) = init(_spectrum_problem(bg, f), bg.algorithm)
-    _moments_solver(bg, f) = init(_moments_problem(bg, f), bg.algorithm)
-    _strain_psd(bg, f, Λ) = solve(_spectrum_problem(bg, f), bg.algorithm; Λ)
-    _moments(bg, f, Λ) = solve(_moments_problem(bg, f), bg.algorithm; Λ)
+    _spectrum(bg, f) = _predict(BackgroundSpectrum, bg, f)
+    _background_moments(bg, f) = _predict(BackgroundMoments, bg, f)
+    _strain_psd(bg, f, Λ) = _spectrum(bg, f)(Λ)
+    _moments(bg, f, Λ) = _background_moments(bg, f)(Λ)
     _second_moment(bg, f, Λ) = _moments(bg, f, Λ).intensity_second_moment_rate
     _total_rate(bg, Λ) = _moments(
         bg,

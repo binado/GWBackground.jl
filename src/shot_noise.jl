@@ -85,9 +85,10 @@ function _catalog_covariance(index, nfreq, duration, overlap, moment::AbstractMa
     return _catalog_covariance!(cov, index, nfreq, duration, overlap, moment)
 end
 
-_prepare_shot_noise(::ShotNoise.None, problem, algorithm, observation) = _NoShotNoise()
+# `moments()` builds the `BackgroundMoments` of the family for the strategies that need it.
+_prepare_shot_noise(::ShotNoise.None, moments, algorithm, observation) = _NoShotNoise()
 
-function _prepare_shot_noise(::ShotNoise.Full, problem, algorithm, observation)
+function _prepare_shot_noise(::ShotNoise.Full, moments, algorithm, observation)
     (; network, frequencies, duration) = observation
     return _FullShotNoise(
         duration,
@@ -95,9 +96,9 @@ function _prepare_shot_noise(::ShotNoise.Full, problem, algorithm, observation)
     )
 end
 
-function _prepare_shot_noise(strategy::ShotNoise.Fixed, problem, algorithm, observation)
+function _prepare_shot_noise(strategy::ShotNoise.Fixed, moments, algorithm, observation)
     (; network, frequencies, duration, index, variance) = observation
-    moment = solve(problem, algorithm; Λ = strategy.fiducials).intensity_second_moment_rate
+    moment = moments()(strategy.fiducials).intensity_second_moment_rate
     overlap = _connected_stokes_overlap(network, frequencies, inclination(algorithm))
     shot_cov = _catalog_covariance(index, length(frequencies), duration, overlap, moment)
     shot_diagonal = diag(shot_cov)
@@ -106,7 +107,7 @@ function _prepare_shot_noise(strategy::ShotNoise.Fixed, problem, algorithm, obse
     return _FixedShotNoise(Σ, shot_diagonal)
 end
 
-_prepare_shot_noise(::ShotNoise.Projected, problem, algorithm, observation) = throw(
+_prepare_shot_noise(::ShotNoise.Projected, moments, algorithm, observation) = throw(
     ArgumentError(
         "ShotNoise.Projected requires MonteCarlo, got $(nameof(typeof(algorithm)))",
     ),
@@ -114,7 +115,7 @@ _prepare_shot_noise(::ShotNoise.Projected, problem, algorithm, observation) = th
 
 function _prepare_shot_noise(
     strategy::ShotNoise.Projected,
-    problem,
+    moments,
     algorithm::MonteCarlo,
     observation,
 )
@@ -127,7 +128,7 @@ function _prepare_shot_noise(
     std = sqrt.(variance.diag)
     whitening = inv.(std)
 
-    (; prepared, gram) = init(problem, algorithm)
+    (; prepared, gram) = moments().solver
     state = _redshift_integrand(prepared, strategy.fiducials)
     weights = _second_moment_weights(prepared, state, _distance_solution(prepared, state))
     moment = _second_moment(prepared, gram, weights)
@@ -182,7 +183,7 @@ The weights are the [`inclination_moments`](@ref) of `inclination(algorithm)`, `
 
 Every matrix is zero when the merger rate is zero. The diagnostic is computed on demand
 and does not add work to regular families or likelihood evaluations. `algorithm` must
-solve a [`CBCBackgroundMomentsProblem`](@ref) and have an [`inclination`](@ref) method.
+support [`BackgroundMoments`](@ref) and have an [`inclination`](@ref) method.
 """
 function shot_noise_components(
     e::CrossCorrelationEstimator,
@@ -195,14 +196,15 @@ function shot_noise_components(
     mask = nothing,
 )
     (; index, duration, frequencies, overlap) = _prepare_observation(e; mask)
-    problem = CBCBackgroundMomentsProblem(
+    background = BackgroundMoments(
         merger_rate,
-        frequencies;
+        frequencies,
+        algorithm;
         intrinsic,
         cosmology,
         distance_ratio,
     )
-    moments = solve(problem, algorithm; Λ)
+    moments = background(Λ)
     rate = moments.observer_merger_rate
     moment = moments.intensity_second_moment_rate
     n = length(index)
