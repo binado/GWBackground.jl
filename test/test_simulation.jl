@@ -66,19 +66,9 @@ using TestItems
     # events. Detector-frame masses come from the source-frame pair and the redshift; no tides,
     # so TaylorF2 applies.
     function _cbc_population(; R₀ = 4.0e7)
-        params = (;
-            H₀ = 67.66,
-            Ωₘ = 0.3096,
-            γ = 2.35,
-            κ = 4.4,
-            zₚ = 2.14,
-            R₀,
-            Ξ₀ = 1.2,
-            n = 1.91,
-        )
         redshifts = RedshiftDistribution(
-            MadauDickinson();
-            params,
+            MadauDickinson(; γ = 2.35, κ = 4.4, zₚ = 2.14, R₀),
+            FlatLCDM(67.66, 0.3096);
             minimum_redshift = 0.01,
             maximum_redshift = 0.1,
         )
@@ -89,8 +79,11 @@ using TestItems
         return merge(intrinsic, extrinsic(redshifts))
     end
 
-    # GW luminosity distances of `_cbc_population`'s cosmology and propagation, computed here
-    # independently of the package.
+    # Modified propagation at fixed parameters, for simulations of an explicit population.
+    _fixed_propagation(z) = _modified_propagation(z, (; Ξ₀ = 1.2, n = 1.91))
+
+    # GW luminosity distances of `_cbc_population`'s cosmology and `_fixed_propagation`, computed
+    # here independently of the package.
     function _with_distances(events)
         cosmology = FlatLCDM(67.66, 0.3096)
         distance = [
@@ -851,7 +844,7 @@ end
                 estimator,
                 pop,
                 TaylorF2();
-                distance_ratio = _modified_propagation,
+                distance_ratio = _fixed_propagation,
                 options...,
             )
             expected, events = staged(staged_rng, uniform; options...)
@@ -869,7 +862,7 @@ end
 
         # A supplied arrival law is used unchanged.
         early = merge(pop, Population(; arrival_time = Uniform(-T / 2, -T / 4)))
-        modified = (; distance_ratio = _modified_propagation)
+        modified = (; distance_ratio = _fixed_propagation)
         direct = simulate(Xoshiro(22), estimator, early, TaylorF2(); modified...)
         expected, events = staged(Xoshiro(22), early)
         @test direct.X == expected.X
@@ -926,26 +919,17 @@ end
             segment_duration = 4.0,
         )
         redshifts = RedshiftDistribution(
-            MadauDickinson();
-            params = (;
-                H₀ = 67.66,
-                Ωₘ = 0.3096,
-                γ = 2.35,
-                κ = 4.4,
-                zₚ = 2.14,
-                Ξ₀ = 1.2,
-                n = 2.0,
-            ),
+            MadauDickinson(; γ = 2.35, κ = 4.4, zₚ = 2.14),
+            FlatLCDM(67.66, 0.3096),
         )
         sources = StructArray((; redshift = [1.0]))
         electromagnetic = luminosity_distance(FlatLCDM(67.66, 0.3096), 1.0)
-        # The propagation parameters act only through `distance_ratio`.
         default = with_luminosity_distance(sources, redshifts)
         @test only(default.luminosity_distance) ≈ electromagnetic rtol = 1.0e-12
         events = with_luminosity_distance(
             sources,
             redshifts;
-            distance_ratio = _modified_propagation,
+            distance_ratio = z -> _modified_propagation(z, (; Ξ₀ = 1.2, n = 2.0)),
         )
         @test only(events.luminosity_distance) ≈ 1.15 * electromagnetic rtol = 1.0e-12
 
@@ -1132,7 +1116,16 @@ end
             num_segments = 64,
             segment_duration = 4.0,
         )
-        params = _cbc_population()[:redshift].params
+        params = (;
+            H₀ = 67.66,
+            Ωₘ = 0.3096,
+            γ = 2.35,
+            κ = 4.4,
+            zₚ = 2.14,
+            R₀ = 4.0e7,
+            Ξ₀ = 1.2,
+            n = 1.91,
+        )
         Λ = merge(Base.structdiff(params, (; H₀ = nothing)), (; h = params.H₀ / 100))
         factory(p) = FlatLCDM(100 * p.h, p.Ωₘ)
         window = (; minimum_redshift = 0.05, maximum_redshift = 0.1)
@@ -1150,13 +1143,14 @@ end
         importance = ImportanceSampling(catalog; window..., num_redshift_nodes = 16)
         inspiral = InspiralApproximation(; window...)
         distance_ratio = _modified_propagation
+        rate(Λ, cosmology) = DelayConvolvedRate(
+            _madau(Λ),
+            PowerLawDelay(-1, 0.02, 13),
+            cosmology;
+            n_delay_nodes = 8,
+        )
         for algorithm in (mc, importance, inspiral)
             intrinsic = algorithm === mc ? nothing : Returns(target)
-            rate = DelayConvolvedRate(
-                MadauDickinson(),
-                PowerLawDelay(-1, 0.02, 13);
-                n_delay_nodes = 8,
-            )
             bg = CBCBackground(
                 rate,
                 algorithm;
@@ -1165,13 +1159,20 @@ end
                 distance_ratio,
             )
             standard = CBCBackground(rate, algorithm; intrinsic, distance_ratio)
-            redshifts = RedshiftDistribution(rate; params, window...)
+            c = factory(Λ)
+            redshifts = RedshiftDistribution(rate(params, c), c; window...)
             masses = algorithm === mc ? proposal : target
             oriented = merge(masses, Population(; inclination = UniformCosine()))
             pop = merge(oriented, extrinsic(redshifts))
             rng, replay = Xoshiro(42), Xoshiro(42)
             draw = simulate(rng, estimator, bg, generator, Λ)
-            ref = simulate(replay, estimator, pop, generator; distance_ratio)
+            ref = simulate(
+                replay,
+                estimator,
+                pop,
+                generator;
+                distance_ratio = _fixed_propagation,
+            )
             @test sum(draw.segment_counts) > 0
             @test draw.segment_counts == ref.segment_counts
             @test draw.X ≈ ref.X
@@ -1184,7 +1185,7 @@ end
         @test_throws ArgumentError simulate(Xoshiro(1), estimator, mismatch, generator, Λ)
 
         # Narrow masses keep finite-catalog error small compared with realization scatter.
-        bg = CBCBackground(MadauDickinson(), mc; cosmology = factory, distance_ratio)
+        bg = CBCBackground(_madau, mc; cosmology = factory, distance_ratio)
         injection = merge(Λ, (; Ξ₀ = 4.0))
         expected = expected_cross_correlation(distribution(estimator, bg), injection)
         rng = Xoshiro(123)

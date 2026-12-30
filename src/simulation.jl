@@ -485,8 +485,8 @@ end
 
 A copy of `events` with a `luminosity_distance` field, the gravitational-wave luminosity
 distance in Mpc of each event's `redshift`: `Hubble.luminosity_distance` with
-`redshifts.cosmology`, times `distance_ratio(z, redshifts.params)`, which is one by default
-as in general relativity. The other columns are shared with `events`.
+`redshifts.cosmology`, times `distance_ratio(z)`, which is one by default as in general
+relativity. The other columns are shared with `events`.
 
 Throws an `ArgumentError` when `events` already has a `luminosity_distance` field.
 """
@@ -499,9 +499,8 @@ function with_luminosity_distance(
         throw(ArgumentError(
             "events already have a `luminosity_distance` field; it is derived from `redshift`",
         ))
-    cosmology = redshifts.cosmology
-    distance = Hubble.luminosity_distance.(Ref(cosmology), events.redshift) .*
-        _gw_to_em_distance_ratios(distance_ratio, events.redshift, redshifts.params)
+    distance = Hubble.luminosity_distance.(Ref(redshifts.cosmology), events.redshift) .*
+        distance_ratio.(events.redshift)
     return StructArray((;
         StructArrays.components(events)...,
         luminosity_distance = distance,
@@ -522,8 +521,8 @@ frequency-domain waveform `generator`. It runs these stages:
    `segment_duration` `T` and the observer-frame rate `observer_merger_rate(pop[:redshift])`;
 2. `rand(rng, timed, sum(counts))` with `timed = pop` when `pop` has an `arrival_time` entry
    and otherwise `pop` merged with `arrival_time = Uniform(-T / 2, T / 2)`;
-3. [`with_luminosity_distance`](@ref) with `pop[:redshift]` and `distance_ratio`, so `pop` must not have a
-   `luminosity_distance` entry of its own;
+3. [`with_luminosity_distance`](@ref) with `pop[:redshift]` and `distance_ratio(z)`, so `pop`
+   must not have a `luminosity_distance` entry of its own;
 4. [`split_events_into_segments`](@ref) and [`project_background`](@ref) with the same `rng`
    and remaining keywords.
 
@@ -577,10 +576,10 @@ function _simulation_population(bg::CBCBackground, Λ)
             "the background averages over isotropic inclinations, omit theta_jn",
         ))
     (; minimum_redshift, maximum_redshift) = bg.algorithm
+    cosmo = _cosmology(bg.cosmology, Λ)
     redshifts = RedshiftDistribution(
-        bg.merger_rate;
-        params = Λ,
-        cosmology = bg.cosmology,
+        _merger_rate(bg.merger_rate, Λ, cosmo),
+        cosmo;
         minimum_redshift,
         maximum_redshift,
     )
@@ -622,7 +621,7 @@ function simulate(
         estimator,
         pop,
         generator;
-        distance_ratio = background.distance_ratio,
+        distance_ratio = Base.Fix2(background.distance_ratio, Λ),
         detector_noise,
         outside,
     )
