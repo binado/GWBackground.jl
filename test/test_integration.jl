@@ -2,7 +2,7 @@ using TestItems
 
 @testsnippet IntegrationSetup begin
     using Hubble: FlatLCDM, luminosity_distance
-    using Distributions: Uniform, logpdf
+    using Distributions: Uniform, cov, logpdf
     using LinearAlgebra: Symmetric, dot, logdet
     using Random: Xoshiro
     using ForwardDiff: ForwardDiff
@@ -15,9 +15,7 @@ using TestItems
         ReferenceIntensityCatalog,
         ShotNoise,
         _direct_likelihood,
-        amplitude_estimate,
         amplitude_weights,
-        covariance,
         covariance_components,
         cross_correlation_vector,
         detector_pairs,
@@ -244,7 +242,7 @@ end
             family = _family(estimator, model; mask, shot_noise)
             x = cross_correlation_vector(family, data.X)
             μ = cross_correlation_vector(family, expected_cross_correlation(family, Λ))
-            Σ = Matrix(covariance(family, Λ))
+            Σ = Matrix(cov(family(Λ)))
             direct = -(
                 length(x) * log(2π) + logdet(Symmetric(Σ)) + dot(x - μ, Σ \ (x - μ))
             ) /
@@ -259,7 +257,7 @@ end
             # Optimal amplitude weights agree with the dense solve.
             w = amplitude_weights(family, Λ)
             @test w ≈ (Σ \ μ) / dot(μ, Σ \ μ) rtol = 1.0e-8
-            @test amplitude_estimate(w, μ) ≈ 1
+            @test dot(w, μ) ≈ 1
         end
 
         # The physical shot-noise budget reconstructs the Full shot covariance on both networks.

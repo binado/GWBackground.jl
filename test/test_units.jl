@@ -1,6 +1,11 @@
 using TestItems
 
 @testsnippet UnitsSetup begin
+    using GWBackground:
+        GRAVITATIONAL_CONSTANT,
+        PARSEC,
+        SOLAR_MASS_IN_SECONDS,
+        phinney_kernel
     using DynamicQuantities: @u_str, @us_str, DimensionError, RealQuantity
     using ForwardDiff
     using Hubble: FlatLCDM
@@ -21,8 +26,6 @@ end
         network = Network([:H1, :L1])
         year = 365.25 * 86400
         for T in (1u"yr", 1us"yr", RealQuantity(1u"yr"), 365.25u"day")
-            @test snr(S, noise, T, 20.0) ≈ snr(S, noise, year, 20.0)
-            @test snr²_per_bin(S, noise, T, 20.0) ≈ snr²_per_bin(S, noise, year, 20.0)
             @test characteristic_noise(noise, f, T) ≈ characteristic_noise(noise, f, year)
             @test pair_correlation_uncertainty(network, f; observation_time = T) ≈
                 pair_correlation_uncertainty(network, f; observation_time = year)
@@ -37,7 +40,7 @@ end
             @test e.segment_duration isa Float64
             @test e.observation_time ≈ 2 * year
         end
-        @test_throws DimensionError snr(S, noise, 1u"m", 20.0)
+        @test_throws DimensionError spectrum_uncertainty(noise, f; observation_time = 1u"m")
         @test_throws DimensionError CrossCorrelationEstimator(
             network,
             f;

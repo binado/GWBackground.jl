@@ -85,7 +85,7 @@ A [`CrossCorrelationMeasurement`](@ref) stores `bands` (a tuple of ranges), `pai
 network = Network([:E1, :E2, :E3, :C1, :C2])
 e = CrossCorrelationEstimator(network, grid; num_segments, segment_duration)
 m = simulate(rng, e, pop, generator; detector_noise = true)
-et = select_network(network, [:E1, :E2, :E3])
+et = network[[:E1, :E2, :E3]]
 et_data = select_network(m, et)        # the ET rows of the same draw
 ```
 
@@ -128,7 +128,7 @@ measurement = project_background(rng, estimator, segments, generator;
 
 ## Shot-noise budget and amplitude weights
 
-[`shot_noise_components`](@ref)`(estimator, background, Λ; mask = nothing)` returns `(; count, intensity, linear, circular)`, the physical split of the `ShotNoise.Full()` shot covariance on the same counted entries. It is computed on demand and adds nothing to regular families. [`amplitude_weights`](@ref)`(family, Λ)` (or `amplitude_weights(μ, Σ)` for a mean and covariance already in hand) returns the minimum-variance weights for an overall amplitude for every shot-noise strategy, with `amplitude_estimate` and `amplitude_variance` applying them.
+[`shot_noise_components`](@ref)`(estimator, background, Λ; mask = nothing)` returns `(; count, intensity, linear, circular)`, the physical split of the `ShotNoise.Full()` shot covariance on the same counted entries. It is computed on demand and adds nothing to regular families. [`amplitude_weights`](@ref)`(family, Λ)` (or `amplitude_weights(μ, Σ)` for a mean and covariance already in hand) returns the minimum-variance weights for an overall amplitude for every shot-noise strategy, which `dot(w, x)` applies to a counted data vector.
 
 ## Migration from the single-grid layout
 
@@ -209,10 +209,7 @@ S_h = BackgroundSpectrum(background, frequencies)
 
 The default is one, as in general relativity, whatever parameters `Λ` holds. In simulations, `Λ` is the `params` of the population's redshift distribution.
 
-The reusable-callable pattern also applies to a Gaussian family from [`distribution`](@ref):
-
-- `expected_cross_correlation(family)` returns `Λ -> expected_cross_correlation(family, Λ)` (a `P × F` matrix).
-- `covariance(family)` returns `Λ -> covariance(family, Λ)` (an `N × N` symmetric matrix in pair-major counted order).
+A family from [`distribution`](@ref) is also a function of `Λ`. `family(Λ)` is a multivariate normal, so `mean`, `cov`, `var`, `logpdf` and `rand` from Distributions.jl apply to it, in pair-major counted order. [`expected_cross_correlation`](@ref)`(family, Λ)` gives the mean as a `P × F` matrix instead, including the entries that are not counted. The matrix type of `cov` depends on the shot-noise strategy; use `Matrix(cov(family(Λ)))` for a plain one.
 
 ## Pair-major counted mask ordering
 
@@ -284,7 +281,7 @@ models = (;
 
 # One year of observation analysed as one effective segment.
 network = Network([:H1, :L1, :V1])
-grid = frequency_grid(20, 100, 5)
+grid = range(20, 100; length = 5)
 estimator = CrossCorrelationEstimator(
     network, grid; num_segments = 1, segment_duration = JULIAN_YEAR_SEC
 )
@@ -343,7 +340,14 @@ The table below maps removed transitional APIs to the current API. External call
 | `simulate_background(...)` | [`simulate`](@ref)`(rng, estimator, pop, generator; detector_noise)` | Each call is a full-grid measurement. |
 | `isotropic_overlap_reduction_function`, `overlap_reduction_function`, `pairwise_overlap_reduction_function`, `stokes_overlap_reduction_functions(net, freqs)` | [`orf`](@ref)`(det1, det2, freqs)`, `orf(detectors, freqs)`, `orf(`[`Stokes`](@ref)`(), net, freqs)` | One function, selected by its arguments. |
 | `gaussian_bin_scale(; effective_psd, frequencies, observation_time)`, `network_cross_power_std`, `cross_correlation_standard_deviation` | [`spectrum_uncertainty`](@ref)`(Sₑ, freqs; observation_time)`, `pair_correlation_uncertainty(S₁, S₂, freqs; observation_time)`, `pair_correlation_uncertainty(net, freqs; observation_time)`, `pair_correlation_uncertainty(estimator)` | Observation times are in seconds, not Julian years. |
-| `spectral_snr`, `spectral_snr_squared`, `per_bin_snr_squared` | [`snr`](@ref), [`snr²`](@ref), [`snr²_per_bin`](@ref) | Same arguments. |
+| `spectral_snr`, `spectral_snr_squared`, `per_bin_snr_squared` | [`snr`](@ref)`(Sₕ, estimator)` or `snr(Sₕ, σ)` | See the next row. |
+| `snr(Sₕ, Sₑ, T, Δf)`, `snr²`, `inner_product`, `snr²_per_bin` | [`snr`](@ref)`(Sₕ, estimator)`, its square, `dot(a ./ σ, b ./ σ)`, `abs2.(Sₕ ./ σ)` | `σ` is [`spectrum_uncertainty`](@ref)`(estimator)`, or `spectrum_uncertainty(Sₑ, f; observation_time)`. |
+| `frequency_grid(low, high, n)`, `LinearSpacing`, `bin_widths` | `range(low, high; length = n)` | [`frequency_bin_width`](@ref) gives the spacing. |
+| `amplitude_estimate(w, x)`, `amplitude_variance(w, Σ)` | `dot(w, x)`, `dot(w, Σ, w)` | From LinearAlgebra. |
+| `covariance(family, Λ)`, `covariance(family)`, `expected_cross_correlation(family)` | `cov(family(Λ))`, `Λ -> cov(family(Λ))`, `Λ -> expected_cross_correlation(family, Λ)` | `cov` comes from Distributions. |
+| `select_network(network, names)` | `network[names]` | `names` is a vector of `Symbol`s. [`select_network`](@ref)`(measurement, network)` is unchanged. |
+| `DEFAULT_Z_GRID` | None | It was unused. |
+| Exported constants, `phinney_kernel`, `uniform_cumulative_mass_moment`, `uniform_prior_mass_moments` | The same names, qualified, such as `GWBackground.SPEED_OF_LIGHT` | Public but not exported. |
 | `simulate_cbc_background_data(...)` | [`simulate`](@ref)`(...)` | Same arguments. |
 | `measurement.cross_correlation_estimator` | `measurement.X` | Regenerate saved measurements. |
 | `supports_tidal_parameters(generator)` | `AbstractWaveforms.supports_tides(generator)` | |
@@ -356,7 +360,7 @@ The table below maps removed transitional APIs to the current API. External call
 | `fix_shot_noise(obs, bg, Λ₀)` | `ShotNoise.Fixed(Λ₀)` in `distribution` | Precompute fixed shot covariance when preparing the family. |
 | `observation_vector(obs, X)` | [`cross_correlation_vector`](@ref)`(family, X)` | Extracts counted `(P, F)` entries in pair-major order. |
 | `mean_cross_power(obs, m)` | [`expected_cross_correlation`](@ref)`(family, Λ)` | Returns the `(P, F)` matrix; `cross_correlation_vector` extracts counted entries. |
-| `covariance(obs, m)` / `distribution(obs, m)` | [`covariance`](@ref)`(family, Λ)` / `family(Λ)` | Parameterized directly by `Λ` rather than `BackgroundMoments`; `family(Λ)` is the Gaussian law of the counted vector. |
+| `covariance(obs, m)` / `distribution(obs, m)` | `cov(family(Λ))` / `family(Λ)` | Parameterized directly by `Λ` rather than `BackgroundMoments`; `family(Λ)` is the Gaussian law of the counted vector. |
 | `CrossCorrelationModel(bg, net, freqs; observation_time, ...)` | [`distribution`](@ref)`(`[`CrossCorrelationEstimator`](@ref)`(net, freqs; num_segments, segment_duration), background; ...)` | Exposure comes from the estimator's segmentation. For a total-time-only analysis use one effective segment of that duration. |
 | `distribution(correlation, Λ)` | `family(Λ)` | Call the family returned by `distribution(estimator, background; ...)`. |
 | `simulate_cross_correlation(rng, ...; simulate_detector_noise)` | [`simulate`](@ref)`(rng, estimator, pop, generator; detector_noise)` | Draw events from the population. |

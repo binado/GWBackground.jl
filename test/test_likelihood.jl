@@ -12,11 +12,8 @@ using TestItems
         QuadrupolarInclination,
         ReferenceIntensityCatalog,
         ShotNoise,
-        amplitude_estimate,
-        amplitude_variance,
         amplitude_weights,
         analysis_mask,
-        covariance,
         covariance_components,
         cross_correlation_vector,
         detector_pairs,
@@ -31,7 +28,7 @@ using TestItems
         pair_correlation_uncertainty
     using GWDistributions: JULIAN_YEAR_SEC, Population
     using Distributions: MvNormal, cov, logpdf, mean, var
-    using LinearAlgebra: Diagonal, I, Symmetric, diag, eigen, logdet
+    using LinearAlgebra: Diagonal, I, Symmetric, diag, dot, eigen, logdet
     using PhenomWaveforms: TaylorF2
     using Random: MersenneTwister, Xoshiro
 
@@ -182,7 +179,7 @@ end
             for shot_noise in (ShotNoise.None(), ShotNoise.Full())
                 family = _family(e, model; shot_noise)
                 family_ref = _family(reference, model; shot_noise)
-                @test covariance(family, _Λ) ≈ covariance(family_ref, _Λ) rtol = 1.0e-12
+                @test cov(family(_Λ)) ≈ cov(family_ref(_Λ)) rtol = 1.0e-12
                 @test loglikelihood(likelihood(family, X), _Λ) ≈
                     loglikelihood(likelihood(family_ref, X), _Λ) rtol = 1.0e-12
             end
@@ -361,7 +358,7 @@ end
     StokesReference,
     LikelihoodsSetup,
 ] begin
-    @testset "Gaussian family expected signal, covariance components, and callables" begin
+    @testset "Gaussian family expected signal, and covariance components" begin
         model = _likelihood_model()
         frequencies = [30.0, 60.0]
         observation_time = 0.4
@@ -375,11 +372,8 @@ end
             shot_noise = ShotNoise.Full(),
         )
 
-        expected_fn = expected_cross_correlation(none)
-        cov_fn = covariance(full)
         expected_mat = expected_cross_correlation(none, _Λ)
         @test size(expected_mat) == (3, 2)
-        @test expected_fn(_Λ) == expected_mat
         @test expected_cross_correlation(full, _Λ) ≈ expected_mat
 
         spectrum = _strain_psd(model, frequencies, _Λ)
@@ -391,14 +385,13 @@ end
         none_comp = covariance_components(none, _Λ)
         @test keys(none_comp) == (:detector, :shot)
         @test iszero(none_comp.shot)
-        @test none_comp.detector == covariance(none, _Λ)
-        @test none_comp.detector + none_comp.shot == covariance(none, _Λ)
+        @test none_comp.detector == cov(none(_Λ))
+        @test none_comp.detector + none_comp.shot == cov(none(_Λ))
 
         full_comp = covariance_components(full, _Λ)
         @test keys(full_comp) == (:detector, :shot)
         @test full_comp.detector == none_comp.detector
-        @test full_comp.detector + full_comp.shot ≈ covariance(full, _Λ) rtol = 1.0e-13
-        @test cov_fn(_Λ) == covariance(full, _Λ)
+        @test full_comp.detector + full_comp.shot ≈ cov(full(_Λ)) rtol = 1.0e-13
 
         seconds = observation_time * JULIAN_YEAR_SEC
         overlaps = gl_stokes(_DETECTORS, frequencies, 64)
@@ -434,16 +427,16 @@ end
             d = corr(_Λ)
             @test d isa MvNormal
             @test mean(d) ≈ signal
-            @test cov(d) ≈ covariance(corr, _Λ)
+            @test cov(d) ≈ cov(corr(_Λ))
             draw = rand(MersenneTwister(42), d)
             @test length(draw) == 6
             @test isfinite(logpdf(d, draw))
         end
 
         weights = amplitude_weights(none, _Λ)
-        @test amplitude_estimate(weights, signal) ≈ 1
-        @test amplitude_variance(weights, covariance(none, _Λ)) ≈
-            1 / sum(signal.^2 ./ diag(covariance(none, _Λ)))
+        @test dot(weights, signal) ≈ 1
+        @test dot(weights, cov(none(_Λ)), weights) ≈
+            1 / sum(signal.^2 ./ diag(cov(none(_Λ))))
 
         # Shot-noise dominance at high rate
         Λ_high = merge(_Λ, (; R₀ = 3.0e6))
@@ -534,9 +527,9 @@ end
                 full_none,
                 expected_cross_correlation(full_none, _Λ),
             )[counted]
-        @test diag(covariance(masked_none, _Λ)) == diag(covariance(full_none, _Λ))[counted]
-        @test Matrix(covariance(masked_shot, _Λ)) ≈
-            Matrix(covariance(full_shot, _Λ))[counted, counted] rtol = 1.0e-13
+        @test diag(cov(masked_none(_Λ))) == diag(cov(full_none(_Λ)))[counted]
+        @test Matrix(cov(masked_shot(_Λ))) ≈
+            Matrix(cov(full_shot(_Λ)))[counted, counted] rtol = 1.0e-13
 
         matrix = [1.0 2.0; 3.0 4.0; 5.0 6.0]
         @test cross_correlation_vector(masked_none, matrix) == [1.0, 3.0, 4.0, 6.0]
@@ -748,13 +741,13 @@ end
         μ₀ = cross_correlation_vector(variable, expected_cross_correlation(variable, Λ₀))
         data = 1.3 .* μ₀
         @test logpdf(fixed(Λ₀), data) ≈ logpdf(variable(Λ₀), data) rtol = 1.0e-12
-        Σ₀ = covariance(fixed, Λ₀)
-        @test Σ₀ ≈ covariance(variable, Λ₀) rtol = 1.0e-13
+        Σ₀ = cov(fixed(Λ₀))
+        @test Σ₀ ≈ cov(variable(Λ₀)) rtol = 1.0e-13
 
         Λ₁ = merge(Λ₀, (; R₀ = Λ₀.R₀ / 2))
         @test cross_correlation_vector(fixed, expected_cross_correlation(fixed, Λ₁)) ≈
             μ₀ / 2 rtol = 1.0e-13
-        @test covariance(fixed, Λ₁) == Σ₀
+        @test cov(fixed(Λ₁)) == Σ₀
         d₁ = fixed(Λ₁)
         @test mean(d₁) ≈ μ₀ / 2 rtol = 1.0e-13
         @test cov(d₁) ≈ Σ₀ rtol = 1.0e-13
@@ -779,11 +772,10 @@ end
         ℒ = likelihood(fixed, X)
         ℒ_direct = GWBackground._direct_likelihood(fixed, X)
         score = logpdf(d₁, cross_correlation_vector(fixed, X))
-        covariance(fixed, Λ₁)[1, 1] *= 2
         fix_comp.detector[1, 1] *= 2
         cov(d₁).mat[1, 1] *= 2
         cov(d₁).chol.factors[1, 1] *= 2
-        @test covariance(fixed, Λ₁) == Σ₀
+        @test cov(fixed(Λ₁)) == Σ₀
         @test covariance_components(fixed, Λ₁).detector == var_comp.detector
         @test loglikelihood(ℒ, Λ₁) ≈ score atol = 1.0e-12 rtol = 0
         @test loglikelihood(ℒ_direct, Λ₁) ≈ score atol = 1.0e-12 rtol = 0
@@ -816,8 +808,8 @@ end
         N_mat = Diagonal(diag(covariance_components(full, Λ₀).detector))
         std = sqrt.(diag(N_mat))
         D = Diagonal(inv.(std))
-        A₀ = D * (covariance(full, Λ₀) - N_mat) * D
-        A = D * (covariance(full, Λ) - N_mat) * D
+        A₀ = D * (cov(full(Λ₀)) - N_mat) * D
+        A = D * (cov(full(Λ)) - N_mat) * D
         U = eigen(Symmetric(A₀)).vectors[:, end:-1:(end - 1)]
         P = U * U'
         expected_cov = Symmetric(N_mat + Diagonal(std) * P * A * P * Diagonal(std))
@@ -829,12 +821,12 @@ end
                 full,
                 expected_cross_correlation(full, Λ),
             ) rtol = 1.0e-13
-        @test covariance(corr, Λ) ≈ expected_cov rtol = 1.0e-12
+        @test cov(corr(Λ)) ≈ expected_cov rtol = 1.0e-12
         comp = covariance_components(corr, Λ)
         @test comp.detector + comp.shot ≈ expected_cov rtol = 1.0e-12
         comp.detector[1, 1] *= 2
         @test covariance_components(corr, Λ).detector == N_mat
-        @test !isapprox(covariance(corr, Λ), covariance(corr, Λ₀); rtol = 1.0e-3)
+        @test !isapprox(cov(corr(Λ)), cov(corr(Λ₀)); rtol = 1.0e-3)
 
         d = corr(Λ)
         reference = MvNormal(μ, expected_cov)
@@ -849,7 +841,7 @@ end
         @test size(rand(MersenneTwister(3), d, 4)) == (length(data), 4)
 
         full_rank = projected(count(mask))
-        @test covariance(full_rank, Λ) ≈ covariance(full, Λ) rtol = 1.0e-12
+        @test cov(full_rank(Λ)) ≈ cov(full(Λ)) rtol = 1.0e-12
         parameters(x) = merge(Λ, (; H₀ = x[1], γ = x[2], Ξ₀ = x[3]))
         score(c, x) = logpdf(c(parameters(x)), data)
         x = [Λ.H₀, Λ.γ, Λ.Ξ₀]
@@ -879,7 +871,7 @@ end
             @test total ≈ shot rtol = 1.0e-10
             @test all(p -> size(p) == size(shot), parts)
             @test keys(covariance_components(full, Λ)) == (:detector, :shot)
-            @test Matrix(covariance(full, Λ)) ≈
+            @test Matrix(cov(full(Λ))) ≈
                 Matrix(covariance_components(full, Λ).detector) + shot
 
             # Analytic terms for a cross-band entry.
@@ -1301,11 +1293,10 @@ end
         @test_throws DimensionMismatch family(Λ_short)
         @test_throws DimensionMismatch loglikelihood(ℒ, Λ_short)
 
-        Σ = covariance(family, Λ_masked)
-        covariance(family, Λ_masked)[1, 1] *= 2
+        Σ = cov(family(Λ_masked))
         covariance_components(family, Λ_masked).detector[1, 1] *= 2
         cov(d).diag[1] *= 2
-        @test covariance(family, Λ_masked) == Σ
+        @test cov(family(Λ_masked)) == Σ
     end
 
     @testset "amplitude weights solve the dense system for every strategy" begin
@@ -1328,12 +1319,12 @@ end
                 shot_noise,
             )
             μ = cross_correlation_vector(family, expected_cross_correlation(family, Λ))
-            Σ = Matrix(covariance(family, Λ))
+            Σ = Matrix(cov(family(Λ)))
             w = amplitude_weights(family, Λ)
             reference = Σ \ μ / (μ' * (Σ \ μ))
             @test w ≈ reference rtol = 1.0e-8
-            @test amplitude_estimate(w, μ) ≈ 1
-            @test amplitude_variance(w, Σ) ≈ 1 / (μ' * (Σ \ μ)) rtol = 1.0e-8
+            @test dot(w, μ) ≈ 1
+            @test dot(w, Σ, w) ≈ 1 / (μ' * (Σ \ μ)) rtol = 1.0e-8
             @test amplitude_weights(μ, Σ) ≈ reference rtol = 1.0e-8
             @test amplitude_weights(μ, Symmetric(Σ)) ≈ reference rtol = 1.0e-8
             @test amplitude_weights(μ, Diagonal(diag(Σ))) ≈
@@ -1366,7 +1357,7 @@ end
             a = _family(whole, model; mask, shot_noise)
             b = _family(split, model; mask, shot_noise)
             @test mean(a(Λ)) ≈ mean(b(Λ)) rtol = 1.0e-12
-            @test Matrix(covariance(a, Λ)) ≈ Matrix(covariance(b, Λ)) rtol = 1.0e-10
+            @test Matrix(cov(a(Λ))) ≈ Matrix(cov(b(Λ))) rtol = 1.0e-10
             x = mean(a(Λ)) .+ 1.0e-48 .* collect(1.0:count(mask))
             flat = zeros(12)
             flat[a.index] .= x
@@ -1401,6 +1392,6 @@ end
         direct = NORMALIZED_ORF_SCALE^2 * K[1, 2, 2, 3] * M[2, 3] / T
         @test direct != 0
         @test Matrix(components.shot)[row, column] ≈ direct rtol = 1.0e-10
-        @test Matrix(covariance(family, Λ))[row, column] ≈ direct rtol = 1.0e-10
+        @test Matrix(cov(family(Λ)))[row, column] ≈ direct rtol = 1.0e-10
     end
 end

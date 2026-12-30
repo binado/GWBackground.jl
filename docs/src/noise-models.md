@@ -291,7 +291,7 @@ the retained modes.
 Check the approximation away from ``\Lambda_0`` and increase `rank` until
 the posterior stops changing. At ``r = n``, the result agrees with
 `ShotNoise.Full()` up to rounding error. For diagnostics, `cov(d)` and
-`covariance(family, Λ)` rebuild the dense covariance.
+`cov(family(Λ))` rebuild the dense covariance.
 
 ## QR compression of the mean
 
@@ -398,7 +398,7 @@ where ``M`` is the raw intensity second moment per unit time, ``QQ+UU`` is retur
 
 ## Optimal amplitude weights
 
-`amplitude_weights(family, Λ)` returns weights ``w = \Sigma^{-1}\mu / (\mu^T\Sigma^{-1}\mu)`` with unit response ``w^T\mu = 1``, for every strategy. `None` divides by the diagonal, `Full` solves densely, `Fixed` reuses the cached factor and `Projected` solves in the whitened reduced basis without rebuilding the dense covariance. `amplitude_weights(μ, Σ)` reuses a mean and covariance you already computed, and a zero response throws an `ArgumentError`. The amplitude variance is `amplitude_variance(w, Σ)`.
+`amplitude_weights(family, Λ)` returns weights ``w = \Sigma^{-1}\mu / (\mu^T\Sigma^{-1}\mu)`` with unit response ``w^T\mu = 1``, for every strategy. `None` divides by the diagonal, `Full` solves densely, `Fixed` reuses the cached factor and `Projected` solves in the whitened reduced basis without rebuilding the dense covariance. `amplitude_weights(μ, Σ)` reuses a mean and covariance you already computed, and a zero response throws an `ArgumentError`. The amplitude estimate from a data vector `x` is `dot(w, x)`, with variance `dot(w, Σ, w)`.
 
 ## Choosing a variant
 

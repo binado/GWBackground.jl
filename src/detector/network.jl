@@ -14,6 +14,9 @@ unordered pairs in sorted-name order.
 The `names` form looks each name up in `GWDetectors.detectors` and takes its curve from
 `GWDetectors.sensitivities`. `psds` is a `NamedTuple` (or `Dict`) from a name to a bundled
 curve name (see `GWNoise.available_psds()`) or an `InterpolatedPSD` and overrides that default.
+
+`network[:H1]` is the named tuple `(; detector, psd)` of one detector, and `network[[:H1, :V1]]`
+the sub-network of those detectors, in that order.
 """
 struct Network
     names::Vector{Symbol}
@@ -54,15 +57,9 @@ function Base.getindex(network::Network, name::Symbol)
     return (; detector = network.detectors[index], psd = network.psds[index])
 end
 
-"""
-    select_network(network, names) -> Network
-
-Keep `names`, in that order.
-"""
-function select_network(network::Network, names)
-    chosen = Symbol.(collect(names))
-    entries = [network[name] for name in chosen]
-    return Network(chosen, [e.detector for e in entries], [e.psd for e in entries])
+function Base.getindex(network::Network, names::AbstractVector{Symbol})
+    entries = [network[name] for name in names]
+    return Network(names, [e.detector for e in entries], [e.psd for e in entries])
 end
 
 """Unordered detector pairs, as name tuples, in sorted-name order."""

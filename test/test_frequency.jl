@@ -4,8 +4,15 @@ using TestItems
     using GWDistributions: JULIAN_YEAR_SEC
 end
 
-@testitem "constants and frequency grids" setup = [FrequenciesSetup] begin
-    using GWBackground: ISOTROPIC_DETECTOR_RESPONSE, inclination_moments
+@testitem "constants and spectral conversions" setup = [FrequenciesSetup] begin
+    using GWBackground:
+        ISCO_ALPHA,
+        ISOTROPIC_DETECTOR_RESPONSE,
+        MEGAPARSEC,
+        PARSEC,
+        SOLAR_MASS_IN_SECONDS,
+        SPEED_OF_LIGHT,
+        inclination_moments
 
     @testset "LAL constants" begin
         @test SPEED_OF_LIGHT == 299792458.0
@@ -35,25 +42,9 @@ end
         @test NORMALIZED_ORF_SCALE * ISOTROPIC_DETECTOR_RESPONSE ≈ 1
     end
 
-    @testset "frequency grids" begin
-        linear = frequency_grid(10.0, 50.0, 5)
-        @test linear == frequency_grid(LinearSpacing(), 10.0, 50.0, 5)
-        @test linear[1] == 10.0
-        @test linear[end] == 50.0
-        @test length(linear) == 5
-        @test all(diff(linear) .≈ 10.0)
-
-        @test_throws ArgumentError frequency_grid(10.0, 10.0, 4)
-        @test_throws ArgumentError frequency_grid(LinearSpacing(), 1.0, 2.0, 1)
-        @test_throws MethodError frequency_grid(10.0, 50.0, 5, LinearSpacing())
-    end
-
-    @testset "bin widths" begin
-        uniform = frequency_grid(LinearSpacing(), 20.0, 80.0, 4)
-        widths = bin_widths(uniform)
-        @test length(widths) == length(uniform)
-        @test all(widths .≈ 20.0)
-        @test frequency_bin_width(uniform) ≈ 20.0
+    @testset "uniform bin width" begin
+        @test frequency_bin_width(range(20, 80; length = 4)) ≈ 20.0
+        @test frequency_bin_width([20.0, 40.0, 60.0, 80.0]) ≈ 20.0
 
         for invalid in (
                 [20.0, 20.0],
@@ -64,15 +55,10 @@ end
             @test_throws ArgumentError frequency_bin_width(invalid)
         end
 
-        uneven = [10.0, 12.0, 16.0, 30.0]
-        w = bin_widths(uneven)
-        @test w ≈ [2.0, 3.0, 9.0, 14.0]
-        @test_throws ArgumentError frequency_bin_width(uneven)
-        @test_throws ArgumentError bin_widths([1.0])
-        @test_throws ArgumentError bin_widths([2.0, 1.0])
+        @test_throws ArgumentError frequency_bin_width([10.0, 12.0, 16.0, 30.0])
     end
 
-    @testset "spectral conversions and per-bin SNR" begin
+    @testset "spectral conversions" begin
         H₀ = 67.0
         f = [20.0, 40.0, 60.0]
         S = [1.0e-49, 2.0e-49, 4.0e-49]
@@ -85,10 +71,5 @@ end
         noise = [1.0e-48, 1.0e-48, 2.0e-48]
         hn = characteristic_noise(noise, f, T)
         @test hn ≈ @. sqrt(2 * f * noise) / (2 * T * f)^0.25
-
-        Δf = 20.0
-        per_bin = snr²_per_bin(S, noise, T, Δf)
-        @test sum(per_bin) ≈ snr²(S, noise, T, Δf)
-        @test snr²_per_bin(S, noise, T, bin_widths(f)) ≈ per_bin
     end
 end

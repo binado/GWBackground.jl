@@ -33,7 +33,7 @@ using GWDistributions:
 struct ConstantRate <: AbstractRateDensity end
 GWDistributions.rate_density(::ConstantRate, z::Real, Λ) = Λ.R₀
 
-frequencies = frequency_grid(20, 100, 5)
+frequencies = range(20, 100; length = 5)
 masses = Population(OrderedUniformSourceMassPair(; low = 1.0, high = 2.5))
 algorithm = InspiralApproximation(; minimum_redshift = 0.05, maximum_redshift = 1.0, num_redshift_nodes = 8)
 

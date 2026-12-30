@@ -1,7 +1,7 @@
 using TestItems
 
 @testsnippet TuringModelsSetup begin
-    using Distributions: Uniform, logpdf
+    using Distributions: Uniform, cov, logpdf
     using ForwardDiff: ForwardDiff
     using Hubble: FlatLCDM, luminosity_distance
     using GWBackground:
@@ -82,7 +82,7 @@ using TestItems
 
     function _observed_matrix(family, Λ = _Λ)
         expected = expected_cross_correlation(family, Λ)
-        σ = sqrt.(diag(GWBackground.covariance(family, Λ)))
+        σ = sqrt.(diag(cov(family(Λ))))
         # Perturb counted entries deterministically so residuals are non-zero.
         perturbation = similar(expected, Float64)
         fill!(perturbation, 0.0)

@@ -2,7 +2,7 @@
     frequency_bin_width(frequencies)
 
 Return the spacing in Hz of a uniform frequency grid. The grid must have at least
-two bins. For a nonuniform grid, use [`bin_widths`](@ref).
+two bins.
 """
 frequency_bin_width(frequencies::AbstractVector{<:Real}) = step(_uniform_band(frequencies))
 
