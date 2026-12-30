@@ -22,7 +22,7 @@ end
 
     Project the population-dependent covariance onto the leading `rank` modes of
     the detector-whitened shot covariance at `Λ₀`. Requires the `MonteCarlo`
-    algorithm and `1 <= rank <= N`.
+    background and `1 <= rank <= N`.
     """
     struct Projected{P <: NamedTuple}
     fiducials::P
@@ -85,20 +85,22 @@ function _catalog_covariance(index, nfreq, duration, overlap, moment::AbstractMa
     return _catalog_covariance!(cov, index, nfreq, duration, overlap, moment)
 end
 
-_prepare_shot_noise(::ShotNoise.None, problem, algorithm, observation) = _NoShotNoise()
+_prepare_shot_noise(::ShotNoise.None, background, observation) = _NoShotNoise()
 
-function _prepare_shot_noise(::ShotNoise.Full, problem, algorithm, observation)
+function _prepare_shot_noise(::ShotNoise.Full, background, observation)
     (; network, frequencies, duration) = observation
     return _FullShotNoise(
         duration,
-        _connected_stokes_overlap(network, frequencies, inclination(algorithm)),
+        _connected_stokes_overlap(network, frequencies, inclination(background)),
     )
 end
 
-function _prepare_shot_noise(strategy::ShotNoise.Fixed, problem, algorithm, observation)
+function _prepare_shot_noise(strategy::ShotNoise.Fixed, background, observation)
     (; network, frequencies, duration, index, variance) = observation
-    moment = solve(problem, algorithm; Λ = strategy.fiducials).intensity_second_moment_rate
-    overlap = _connected_stokes_overlap(network, frequencies, inclination(algorithm))
+    moment = BackgroundMoments(background, frequencies)(
+        strategy.fiducials,
+    ).intensity_second_moment_rate
+    overlap = _connected_stokes_overlap(network, frequencies, inclination(background))
     shot_cov = _catalog_covariance(index, length(frequencies), duration, overlap, moment)
     shot_diagonal = diag(shot_cov)
     shot_cov[diagind(shot_cov)] .+= variance.diag
@@ -106,16 +108,13 @@ function _prepare_shot_noise(strategy::ShotNoise.Fixed, problem, algorithm, obse
     return _FixedShotNoise(Σ, shot_diagonal)
 end
 
-_prepare_shot_noise(::ShotNoise.Projected, problem, algorithm, observation) = throw(
-    ArgumentError(
-        "ShotNoise.Projected requires MonteCarlo, got $(nameof(typeof(algorithm)))",
-    ),
-)
+_prepare_shot_noise(::ShotNoise.Projected, background, observation) = throw(ArgumentError(
+    "ShotNoise.Projected requires a CBCBackground with MonteCarlo, got $(_background_name(background))",
+))
 
 function _prepare_shot_noise(
     strategy::ShotNoise.Projected,
-    problem,
-    algorithm::MonteCarlo,
+    background::CBCBackground{<:MonteCarlo},
     observation,
 )
     (; network, frequencies, duration, index, variance) = observation
@@ -123,11 +122,11 @@ function _prepare_shot_noise(
     r = strategy.rank
     1 <= r <= n || throw(ArgumentError("projection rank must be between 1 and $n, got $r"))
     nfreq = length(frequencies)
-    overlap = _connected_stokes_overlap(network, frequencies, inclination(algorithm))
+    overlap = _connected_stokes_overlap(network, frequencies, inclination(background))
     std = sqrt.(variance.diag)
     whitening = inv.(std)
 
-    (; prepared, gram) = init(problem, algorithm)
+    (; prepared, gram) = BackgroundMoments(background, frequencies).solver
     state = _redshift_integrand(prepared, strategy.fiducials)
     weights = _second_moment_weights(prepared, state, _distance_solution(prepared, state))
     moment = _second_moment(prepared, gram, weights)
@@ -160,14 +159,11 @@ function _prepare_shot_noise(
 end
 
 """
-    shot_noise_components(estimator, merger_rate, algorithm, Λ::NamedTuple;
-        intrinsic = nothing, cosmology = FlatLCDM, distance_ratio = Returns(1.0),
-        mask = nothing)
+    shot_noise_components(estimator, background, Λ::NamedTuple; mask = nothing)
         -> (; count, intensity, linear, circular)
 
 Physical split of the `ShotNoise.Full()` shot covariance of `distribution(estimator,
-merger_rate, algorithm; intrinsic, cosmology, distance_ratio, mask,
-shot_noise = ShotNoise.Full())` at `Λ`,
+background; mask, shot_noise = ShotNoise.Full())` at `Λ`,
 as `N × N` matrices over the same counted pair-major entries. The four terms sum to the
 shot component of [`covariance_components`](@ref):
 
@@ -177,32 +173,21 @@ shot component of [`covariance_components`](@ref):
 - `linear`: the ``QQ + UU`` contribution, times `linear_weight`,
 - `circular`: the ``VV`` contribution, times `circular_weight`.
 
-The weights are the [`inclination_moments`](@ref) of `inclination(algorithm)`, ``1/71`` and
+The weights are the [`inclination_moments`](@ref) of `inclination(background)`, ``1/71`` and
 ``69/71`` for [`QuadrupolarInclination`](@ref).
 
 Every matrix is zero when the merger rate is zero. The diagnostic is computed on demand
-and does not add work to regular families or likelihood evaluations. `algorithm` must
-solve a [`CBCBackgroundMomentsProblem`](@ref) and have an [`inclination`](@ref) method.
+and does not add work to regular families or likelihood evaluations. `background` must
+support [`BackgroundMoments`](@ref) and have an [`inclination`](@ref) method.
 """
 function shot_noise_components(
     e::CrossCorrelationEstimator,
-    merger_rate,
-    algorithm,
+    background,
     Λ::NamedTuple;
-    intrinsic = nothing,
-    cosmology = FlatLCDM,
-    distance_ratio = Returns(1.0),
     mask = nothing,
 )
     (; index, duration, frequencies, overlap) = _prepare_observation(e; mask)
-    problem = CBCBackgroundMomentsProblem(
-        merger_rate,
-        frequencies;
-        intrinsic,
-        cosmology,
-        distance_ratio,
-    )
-    moments = solve(problem, algorithm; Λ)
+    moments = BackgroundMoments(background, frequencies)(Λ)
     rate = moments.observer_merger_rate
     moment = moments.intensity_second_moment_rate
     n = length(index)
@@ -216,7 +201,7 @@ function shot_noise_components(
         )
     end
     nfreq = length(frequencies)
-    (; linear_weight, circular_weight) = inclination_moments(inclination(algorithm))
+    (; linear_weight, circular_weight) = inclination_moments(inclination(background))
     stokes = orf(Stokes(), e.network, frequencies)
     weighted(term) = Symmetric(_catalog_covariance(index, nfreq, duration, term, moment))
     μ = _mean_pair_correlation(index, overlap, moments.strain_psd)

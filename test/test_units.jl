@@ -70,7 +70,7 @@ end
             maximum_component_mass = 2.5,
             num_redshift_nodes = 8,
         )
-        spectrum = _spectrum_solver(inspiral, f)
+        spectrum = _spectrum(inspiral, f)
         @test spectrum(merge(Λ, (; H₀))) isa Vector{Float64}
         @test spectrum(merge(Λ, (; H₀))) ≈ spectrum(Λ)
 

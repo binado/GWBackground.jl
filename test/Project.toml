@@ -1,7 +1,6 @@
 [deps]
 Aqua = "4c88cf16-eb10-579e-8560-4a9242c79595"
 AbstractWaveforms = "3fb2fa8e-f79f-4f1b-b19c-601ed048030f"
-CommonSolve = "38540f10-b2f7-11e9-35d8-d573e4eb0ff2"
 Hubble = "2d447719-857e-46c1-9a42-11db63d1a3c6"
 Distributions = "31c24e10-a181-5473-b8eb-7969acd0382f"
 DynamicPPL = "366bfd00-2699-11ea-058f-f148b4cae6d8"
@@ -31,7 +30,6 @@ PhenomWaveforms = {url = "https://github.com/binado/GravitationalWaves.jl", subd
 [compat]
 Aqua = "0.8"
 AbstractWaveforms = "0.8"
-CommonSolve = "0.2"
 Hubble = "0.8"
 Distributions = "0.25.123"
 DynamicPPL = "0.41"

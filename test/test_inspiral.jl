@@ -184,7 +184,7 @@ end
             (; h = Λ.H₀ / 100, Ωₘ = Λ.Ωₘ, R₀ = Λ.R₀),
         ) ≈
             spectrum
-        @inferred _spectrum_solver(background, frequencies)(Λ)
+        @inferred _spectrum(background, frequencies)(Λ)
 
         @test_throws ArgumentError _strain_psd(background, Float64[], Λ)
         negative_mass = _inspiral_background(

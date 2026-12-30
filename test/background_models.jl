@@ -1,7 +1,6 @@
 using TestItems
 
-# Fixtures shared by the prediction and likelihood tests. A test "background" bundles the
-# arguments of a prediction problem with the algorithm that solves it.
+# Shared prediction and likelihood fixtures.
 @testmodule BackgroundModels begin
     export _RateLaw,
         _LogDensity,
@@ -14,13 +13,10 @@ using TestItems
         _DistinctInclination,
         _likelihood_population,
         _inspiral_background,
-        _custom_background,
         _PowerLawToy,
         _POWER_LAW,
-        _spectrum_problem,
-        _moments_problem,
-        _spectrum_solver,
-        _moments_solver,
+        _spectrum,
+        _background_moments,
         _strain_psd,
         _moments,
         _second_moment,
@@ -29,20 +25,18 @@ using TestItems
         _family,
         _shot_noise_components
 
-    using CommonSolve: CommonSolve
     using Distributions: ContinuousUnivariateDistribution, Distributions, logpdf
     using GWBackground:
-        CBCBackgroundMomentsProblem,
-        CBCBackgroundSpectrumProblem,
+        CBCBackground,
+        BackgroundMoments,
+        BackgroundSpectrum,
         GWBackground,
         ImportanceSampling,
         InspiralApproximation,
         MonteCarlo,
         QuadrupolarInclination,
         ReferenceIntensityCatalog,
-        init,
-        relative_ess,
-        solve
+        relative_ess
     using GWDistributions:
         AbstractRateDensity,
         GWDistributions,
@@ -51,8 +45,7 @@ using TestItems
         Population,
         RedshiftDistribution,
         UniformCosine,
-        extrinsic,
-        rate_density
+        extrinsic
     using Hubble: FlatLCDM, luminosity_distance
 
     # Rate law from a function of redshift and hyperparameters.
@@ -93,9 +86,9 @@ using TestItems
         algorithm = isnothing(intrinsic) ?
             MonteCarlo(catalog; window...) :
             ImportanceSampling(catalog; window...)
-        return (;
-            merger_rate = _RateLaw(merger_rate),
-            algorithm,
+        return CBCBackground(
+            _RateLaw(merger_rate),
+            algorithm;
             intrinsic,
             cosmology,
             distance_ratio,
@@ -166,54 +159,25 @@ using TestItems
             low = minimum_component_mass,
             high = maximum_component_mass,
         )
-        return (;
-            merger_rate = _RateLaw(merger_rate),
-            algorithm = InspiralApproximation(; window...),
+        return CBCBackground(
+            _RateLaw(merger_rate),
+            InspiralApproximation(; window...);
             intrinsic = Λ -> Population(masses),
             cosmology,
             distance_ratio,
         )
     end
 
-    # Background of a custom algorithm that ignores the population and cosmology. The local merger
-    # rate is `Λ.A`.
-    _custom_background(algorithm) = (;
-        merger_rate = _RateLaw((z, Λ) -> Λ.A),
-        algorithm,
-        intrinsic = nothing,
-        cosmology = FlatLCDM,
-        distance_ratio = Returns(1.0),
-    )
-
-    # Power law with index `Λ.α`, scaled by the local merger rate: the smallest custom algorithm.
     struct _PowerLawToy end
-    CommonSolve.init(
-        problem::CBCBackgroundSpectrumProblem,
-        ::_PowerLawToy,
-    ) = let f = problem.frequencies, rate = problem.merger_rate
-        Λ -> rate_density(rate, 0.0, Λ) .* (f ./ 30.0).^Λ.α
-    end
-
-    const _POWER_LAW = _custom_background(_PowerLawToy())
-
-    _spectrum_problem(bg, f) = CBCBackgroundSpectrumProblem(
-        bg.merger_rate,
-        f;
-        bg.intrinsic,
-        bg.cosmology,
-        bg.distance_ratio,
+    GWBackground.BackgroundSpectrum(::_PowerLawToy, frequencies) = BackgroundSpectrum(
+        Λ -> Λ.A .* (frequencies ./ 30.0).^Λ.α,
     )
-    _moments_problem(bg, f) = CBCBackgroundMomentsProblem(
-        bg.merger_rate,
-        f;
-        bg.intrinsic,
-        bg.cosmology,
-        bg.distance_ratio,
-    )
-    _spectrum_solver(bg, f) = init(_spectrum_problem(bg, f), bg.algorithm)
-    _moments_solver(bg, f) = init(_moments_problem(bg, f), bg.algorithm)
-    _strain_psd(bg, f, Λ) = solve(_spectrum_problem(bg, f), bg.algorithm; Λ)
-    _moments(bg, f, Λ) = solve(_moments_problem(bg, f), bg.algorithm; Λ)
+
+    const _POWER_LAW = _PowerLawToy()
+    const _spectrum = BackgroundSpectrum
+    const _background_moments = BackgroundMoments
+    _strain_psd(bg, f, Λ) = _spectrum(bg, f)(Λ)
+    _moments(bg, f, Λ) = _background_moments(bg, f)(Λ)
     _second_moment(bg, f, Λ) = _moments(bg, f, Λ).intensity_second_moment_rate
     _total_rate(bg, Λ) = _moments(
         bg,
@@ -231,28 +195,6 @@ using TestItems
         )
     end
 
-    _family(estimator, bg; kwargs...) = GWBackground.distribution(
-        estimator,
-        bg.merger_rate,
-        bg.algorithm;
-        bg.intrinsic,
-        bg.cosmology,
-        bg.distance_ratio,
-        kwargs...,
-    )
-    _shot_noise_components(
-        estimator,
-        bg,
-        Λ;
-        mask = nothing,
-    ) = GWBackground.shot_noise_components(
-        estimator,
-        bg.merger_rate,
-        bg.algorithm,
-        Λ;
-        bg.intrinsic,
-        bg.cosmology,
-        bg.distance_ratio,
-        mask,
-    )
+    const _family = GWBackground.distribution
+    const _shot_noise_components = GWBackground.shot_noise_components
 end

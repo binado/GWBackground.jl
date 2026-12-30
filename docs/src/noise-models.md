@@ -382,7 +382,7 @@ weights and want to include shot noise, use `Full` or `Fixed`.
 
 ## Physical shot-noise budget
 
-`ShotNoise.Full()` is a sum of physical terms, and [`shot_noise_components`](@ref)`(estimator, merger_rate, algorithm, Λ; mask = nothing)` returns them without adding work to ordinary likelihood evaluations. For the counted vector with exposure ``T`` (seconds), total merger rate ``\mathcal{R}`` and mean ``\mu``, it returns `(; count, intensity, linear, circular)` with
+`ShotNoise.Full()` is a sum of physical terms, and [`shot_noise_components`](@ref)`(estimator, background, Λ; mask = nothing)` returns them without adding work to ordinary likelihood evaluations. For the counted vector with exposure ``T`` (seconds), total merger rate ``\mathcal{R}`` and mean ``\mu``, it returns `(; count, intensity, linear, circular)` with
 
 ```math
 \text{count}_{ij} = \frac{\mu_i\mu_j}{\mathcal{R}T},\qquad

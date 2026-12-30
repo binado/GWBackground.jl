@@ -271,8 +271,8 @@ end
     MonteCarlo(catalog; minimum_redshift, maximum_redshift, num_redshift_nodes)
 
 Average a [`ReferenceIntensityCatalog`](@ref) with equal weights: the intrinsic population is
-the catalog proposal at every `Λ`, so the average over draws is done once in `init`. It
-solves [`CBCBackgroundSpectrumProblem`](@ref) and [`CBCBackgroundMomentsProblem`](@ref).
+the catalog proposal at every `Λ`, so the average over draws is done once at construction. It
+supports [`BackgroundSpectrum`](@ref) and [`BackgroundMoments`](@ref).
 
 The redshift integral is Gauss–Legendre in the scale factor. The catalog is face-on, so the
 spectrum applies the mean of `catalog.inclination` itself. Observed frequencies must lie inside
@@ -285,7 +285,7 @@ The window must start at or above `catalog.reference_redshift`. Sources below it
 integrated, so the spectrum and observer-frame merger rate omit the local volume. Build the catalog at
 the lower edge of the window to include it.
 """
-Base.@kwdef struct MonteCarlo{C <: ReferenceIntensityCatalog}
+Base.@kwdef struct MonteCarlo{C <: ReferenceIntensityCatalog} <: AbstractCBCAlgorithm
     catalog::C
     minimum_redshift::Float64
     maximum_redshift::Float64
@@ -307,12 +307,13 @@ MonteCarlo(catalog; kwargs...) = MonteCarlo(; catalog, kwargs...)
     ImportanceSampling(catalog; minimum_redshift, maximum_redshift, num_redshift_nodes)
 
 Reweight a [`ReferenceIntensityCatalog`](@ref) from its proposal to the target population
-`intrinsic(Λ)` of the problem, which must have the columns of `catalog.proposal`,
+`intrinsic(Λ)`, which must have the columns of `catalog.proposal`,
 in any order. Each draw has weight `exp(log_target - log_proposal) / n`. A draw outside the
 target's support has weight zero, while NaN or `+Inf` log ratios throw an `ArgumentError`.
 Redshift window and frequency coverage are as for [`MonteCarlo`](@ref).
 """
-Base.@kwdef struct ImportanceSampling{C <: ReferenceIntensityCatalog}
+Base.@kwdef struct ImportanceSampling{C <: ReferenceIntensityCatalog} <:
+    AbstractCBCAlgorithm
     catalog::C
     minimum_redshift::Float64
     maximum_redshift::Float64
@@ -376,24 +377,41 @@ end
 
 const _CatalogAlgorithm = Union{MonteCarlo, ImportanceSampling}
 
-inclination(algorithm::_CatalogAlgorithm) = algorithm.catalog.inclination
-
-CommonSolve.init(
-    problem::CBCBackgroundSpectrumProblem,
-    algorithm::_CatalogAlgorithm,
-) = _CatalogSpectrumSolver(_prepare_catalog(problem, algorithm))
-
-function CommonSolve.init(
-    problem::CBCBackgroundMomentsProblem,
-    algorithm::_CatalogAlgorithm,
-)
-    prepared = _prepare_catalog(problem, algorithm)
-    return _CatalogMomentsSolver(prepared, _prepare_gram(algorithm))
+function _check_intrinsic_factory(intrinsic, ::MonteCarlo)
+    isnothing(intrinsic) ||
+        throw(ArgumentError(
+            "MonteCarlo takes no `intrinsic` function: its intrinsic population is the catalog " *
+                "proposal. Use ImportanceSampling to change it.",
+        ))
+    return nothing
 end
 
-function _prepare_catalog(problem::PredictionProblem, algorithm::_CatalogAlgorithm)
+_check_intrinsic_factory(intrinsic, algorithm::ImportanceSampling) = _require_intrinsic(
+    intrinsic,
+    algorithm,
+)
+
+inclination(bg::CBCBackground{<:_CatalogAlgorithm}) = bg.algorithm.catalog.inclination
+
+function BackgroundSpectrum(
+    bg::CBCBackground{<:_CatalogAlgorithm},
+    frequencies::AbstractVector,
+)
+    return BackgroundSpectrum(_CatalogSpectrumSolver(_prepare_catalog(bg, frequencies)))
+end
+
+function BackgroundMoments(
+    bg::CBCBackground{<:_CatalogAlgorithm},
+    frequencies::AbstractVector,
+)
+    prepared = _prepare_catalog(bg, frequencies)
+    return BackgroundMoments(_CatalogMomentsSolver(prepared, _prepare_gram(bg.algorithm)))
+end
+
+function _prepare_catalog(bg::CBCBackground, frequencies)
+    algorithm = bg.algorithm
     catalog = algorithm.catalog
-    observed = Float64.(collect(problem.frequencies))
+    observed = Float64.(collect(frequencies))
     !isempty(observed) && all(>(0), observed) ||
         throw(ArgumentError("observed frequencies must be non-empty and positive"))
     minimum(observed) >= catalog.frequencies[1] ||
@@ -417,9 +435,9 @@ function _prepare_catalog(problem::PredictionProblem, algorithm::_CatalogAlgorit
         log.(catalog.frequencies),
     )
     return _PreparedIntensityCatalog(
-        problem.merger_rate,
-        problem.cosmology,
-        problem.distance_ratio,
+        bg.merger_rate,
+        bg.cosmology,
+        bg.distance_ratio,
         catalog,
         redshift,
         redshift_weights,
@@ -428,7 +446,7 @@ function _prepare_catalog(problem::PredictionProblem, algorithm::_CatalogAlgorit
         interp_fraction,
         _prepare_draws(
             algorithm,
-            problem.intrinsic,
+            bg.intrinsic,
             intensity_scale,
             interp_index,
             interp_fraction,
@@ -438,16 +456,11 @@ end
 
 function _prepare_draws(
     algorithm::MonteCarlo,
-    intrinsic,
+    _,
     intensity_scale,
     interp_index,
     interp_fraction,
 )
-    isnothing(intrinsic) ||
-        throw(ArgumentError(
-            "MonteCarlo takes no `intrinsic` function: its intrinsic population is the catalog " *
-                "proposal. Use ImportanceSampling to change it.",
-        ))
     intensity = algorithm.catalog.intensity
     mean_intensity = _matvec(intensity, _uniform_weights(intensity))
     return _EqualWeightDraws(_redshifted_mean_intensity(
@@ -459,7 +472,6 @@ function _prepare_draws(
 end
 
 function _prepare_draws(algorithm::ImportanceSampling, intrinsic, _, _, _)
-    _check_intrinsic_factory(intrinsic, algorithm)
     catalog = algorithm.catalog
     log_density = Float64.(logpdf(catalog.proposal, catalog.intrinsic))
     all(isfinite, log_density) ||
@@ -665,14 +677,14 @@ function _catalog_moments(solver::_CatalogMomentsSolver, Λ::NamedTuple; strict:
     sol = _distance_solution(prepared, state)
     log_ratios = _log_ratios(prepared, Λ; strict)
     weights = _draw_weights(log_ratios)
-    moments = BackgroundMoments(
-        _strain_psd(prepared, state.kernel, weights),
-        _second_moment(
+    moments = (;
+        strain_psd = _strain_psd(prepared, state.kernel, weights),
+        intensity_second_moment_rate = _second_moment(
             prepared,
             _gram(solver, weights),
             _second_moment_weights(prepared, state, sol),
         ),
-        _observer_merger_rate(prepared, state, sol),
+        observer_merger_rate = _observer_merger_rate(prepared, state, sol),
     )
     return moments, _relative_ess(log_ratios; strict)
 end
@@ -684,15 +696,15 @@ end
     strict = true,
 ))
 
-# Skip the second moment when a moments solver is asked only for the mean.
-_spectral_density(solver::_CatalogMomentsSolver, Λ::NamedTuple) = _catalog_spectrum(
-    solver.prepared,
-    Λ,
-)
+# Skip the second moment when moments are asked only for the mean.
+_spectral_density(
+    background::BackgroundMoments{<:_CatalogMomentsSolver},
+    Λ::NamedTuple,
+) = _catalog_spectrum(background.solver.prepared, Λ)
 
 # Likelihood evaluations reject bad importance ratios through a NaN ESS instead of throwing.
-function _evaluate(solver::_CatalogSpectrumSolver, Λ::NamedTuple)
-    prepared = solver.prepared
+function _evaluate(background::BackgroundSpectrum{<:_CatalogSpectrumSolver}, Λ::NamedTuple)
+    prepared = background.solver.prepared
     state = _redshift_integrand(prepared, Λ)
     log_ratios = _log_ratios(prepared, Λ; strict = false)
     return (;
@@ -707,9 +719,9 @@ function _evaluate(solver::_CatalogSpectrumSolver, Λ::NamedTuple)
     )
 end
 
-function _evaluate(solver::_CatalogMomentsSolver, Λ::NamedTuple)
-    moments, ess = _catalog_moments(solver, Λ; strict = false)
-    return merge(_evaluation(moments), (; importance_relative_ess = ess))
+function _evaluate(background::BackgroundMoments{<:_CatalogMomentsSolver}, Λ::NamedTuple)
+    moments, ess = _catalog_moments(background.solver, Λ; strict = false)
+    return merge(moments, (; importance_relative_ess = ess))
 end
 
 # Matrix-vector product. A ForwardDiff.Dual overload lives in

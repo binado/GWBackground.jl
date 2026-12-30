@@ -136,14 +136,14 @@ end
         alpha = ISCO_ALPHA)
 
 Closed-form Newtonian inspiral spectrum for a uniform ordered component-mass population, cut
-off at `alpha / (M_det t_⊙)`. It solves [`CBCBackgroundSpectrumProblem`](@ref) only. The redshift
+off at `alpha / (M_det t_⊙)`. It supports [`BackgroundSpectrum`](@ref) only. The redshift
 integral is Gauss–Legendre in redshift.
 
-The `intrinsic` function of the problem must return a population whose masses follow an
+The `intrinsic` function must return a population whose masses follow an
 `OrderedUniformSourceMassPair`. Its bounds are read at every `Λ`, so they can be inferred.
 Other laws, such as spins, do not enter this approximation.
 """
-Base.@kwdef struct InspiralApproximation
+Base.@kwdef struct InspiralApproximation <: AbstractCBCAlgorithm
     minimum_redshift::Float64
     maximum_redshift::Float64
     num_redshift_nodes::Int = 64
@@ -171,12 +171,14 @@ struct _InspiralSolver{R <: AbstractRateDensity, K, P, I}
     frequency_factor::Vector{Float64}
 end
 
-function CommonSolve.init(
-    problem::CBCBackgroundSpectrumProblem,
-    algorithm::InspiralApproximation,
+_check_intrinsic_factory(intrinsic, algorithm::InspiralApproximation) = _require_intrinsic(
+    intrinsic,
+    algorithm,
 )
-    intrinsic = _check_intrinsic_factory(problem.intrinsic, algorithm)
-    frequencies = Float64.(collect(problem.frequencies))
+
+function BackgroundSpectrum(bg::CBCBackground{<:InspiralApproximation}, f::AbstractVector)
+    algorithm = bg.algorithm
+    frequencies = Float64.(collect(f))
     !isempty(frequencies) && all(>(0), frequencies) ||
         throw(ArgumentError("frequencies must be non-empty and positive"))
     redshift, redshift_weights = _redshift_quadrature(
@@ -184,16 +186,16 @@ function CommonSolve.init(
         algorithm.maximum_redshift,
         algorithm.num_redshift_nodes,
     )
-    return _InspiralSolver(
-        problem.merger_rate,
-        problem.cosmology,
-        problem.distance_ratio,
-        intrinsic,
+    return BackgroundSpectrum(_InspiralSolver(
+        bg.merger_rate,
+        bg.cosmology,
+        bg.distance_ratio,
+        bg.intrinsic,
         redshift,
         redshift_weights,
         _cutoff_mass(frequencies, redshift, algorithm.alpha),
         frequencies.^(-7 / 3),
-    )
+    ))
 end
 
 function _uniform_mass_law(population)

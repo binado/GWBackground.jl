@@ -6,9 +6,8 @@ redshift grids, detector networks, spectral-density models, Gaussian likelihoods
 optional Turing inference.
 
 Production catalogs are [`ReferenceIntensityCatalog`](@ref)s built from a frequency-domain
-generator of `AbstractWaveforms` with an [`inclination`](@ref) model and evaluated by
-solving a [`CBCBackgroundSpectrumProblem`](@ref) or
-[`CBCBackgroundMomentsProblem`](@ref) with [`MonteCarlo`](@ref) or
+generator of `AbstractWaveforms` with an [`inclination`](@ref) model. [`BackgroundSpectrum`](@ref)
+and [`BackgroundMoments`](@ref) average them with [`MonteCarlo`](@ref) or
 [`ImportanceSampling`](@ref). A [`CrossCorrelationEstimator`](@ref)
 defines the observing setup shared by [`project_background`](@ref) (segmented compact-binary
 events) and [`distribution`](@ref).
@@ -46,7 +45,6 @@ using GWNoise: GaussianNoise, InterpolatedPSD
 using GWDistributions
 using GWSourceParameters: CBCParameters, Catalog
 using StructArrays: StructArray, StructArrays, StructVector
-using CommonSolve: CommonSolve, init, solve
 using Hubble
 
 include("redshift.jl")
@@ -56,7 +54,7 @@ include("frequency.jl")
 include("waveform.jl")
 include("inclination.jl")
 include("spectral_density.jl")
-include("moments.jl")
+include("background.jl")
 include("catalog/reference.jl")
 include("detector/network.jl")
 include("detector/overlap.jl")
@@ -93,18 +91,16 @@ vector from `family(Λ)` for a family from [`distribution`](@ref), or obtain a f
 Load `Turing` or `DynamicPPL` to activate this extension.
 """ function gwbackground_turing_model end
 
-# Catalogs, prediction problems and observations
+# Catalogs, background predictions and observations
 export ReferenceIntensityCatalog,
     QuadrupolarInclination,
     CrossCorrelationEstimator,
-    CBCBackgroundSpectrumProblem,
-    CBCBackgroundMomentsProblem,
+    CBCBackground,
+    BackgroundSpectrum,
     BackgroundMoments,
     MonteCarlo,
     ImportanceSampling,
     InspiralApproximation,
-    init,
-    solve,
     phinney_kernel,
     with_luminosity_distance,
     relative_ess,
@@ -163,6 +159,9 @@ export SPEED_OF_LIGHT,
     LinearSpacing,
     frequency_grid,
     bin_widths
+
+# Extension point for prediction algorithms
+public AbstractCBCAlgorithm
 
 # Isotropic averages: documented API that `using` does not bring into scope
 public ISOTROPIC_DETECTOR_RESPONSE, inclination, inclination_moments

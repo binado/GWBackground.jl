@@ -86,8 +86,8 @@ end
         Λ = (; H₀ = 67.66, Ωₘ = 0.3096, R₀ = 30.0)
         @test length(_strain_psd(cbc, grid, Λ)) == 5
         @test length(_strain_psd(inspiral, grid, Λ)) == 5
-        @test _spectrum_solver(cbc, grid)(Λ) ≈ _strain_psd(cbc, grid, Λ)
-        @test _spectrum_solver(inspiral, grid)(Λ) ≈ _strain_psd(inspiral, grid, Λ)
+        @test _spectrum(cbc, grid)(Λ) ≈ _strain_psd(cbc, grid, Λ)
+        @test _spectrum(inspiral, grid)(Λ) ≈ _strain_psd(inspiral, grid, Λ)
 
         # Round-trip a uniformly-spaced CrossCorrelationMeasurement through JLD2 for likelihood scoring.
         network = Network([:H1, :L1, :V1])

@@ -133,7 +133,7 @@ end
         )
         @test _strain_psd(reduced, _FREQS, (; h = _Λ.H₀ / 100, Ωₘ = _Λ.Ωₘ, R₀ = _Λ.R₀)) ≈
             spectrum
-        @inferred _spectrum_solver(matched, _FREQS)(_Λ)
+        @inferred _spectrum(matched, _FREQS)(_Λ)
         not_a_cosmology = _catalog_background(
             catalog;
             num_redshift_nodes = 4,
@@ -170,7 +170,7 @@ end
             reference_distance = luminosity_distance(_COSMOLOGY, 0.1),
         )
         shifted = _model(catalog; intrinsic = Λ -> mass_law(1.2, 1.7))
-        evaluation = GWBackground._evaluate(_spectrum_solver(shifted, _FREQS), _Λ)
+        evaluation = GWBackground._evaluate(_spectrum(shifted, _FREQS), _Λ)
         @test evaluation.importance_relative_ess ≈ 0.5
         @test _strain_psd(shifted, _FREQS, _Λ) ≉ _strain_psd(_model(catalog), _FREQS, _Λ)
     end
@@ -314,7 +314,7 @@ end
 
     @testset "catalog distances follow the cosmology solution" begin
         bg = _model(_catalog(fill(1.0e-46, 5), fill(2.0e-46, 5)))
-        prepared = _spectrum_solver(bg, _FREQS).prepared
+        prepared = _spectrum(bg, _FREQS).solver.prepared
         (; redshift, redshift_weights) = prepared
         c = FlatLCDM(_Λ.H₀, _Λ.Ωₘ)
         sol = GWBackground._distance_solution(prepared, (; cosmo = c))
