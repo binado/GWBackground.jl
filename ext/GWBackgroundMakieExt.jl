@@ -7,8 +7,8 @@ using GWBackground:
     detector_pairs,
     frequencies,
     orf,
-    Ωgw,
-    σ
+    pair_correlation_uncertainty,
+    Ωgw
 import GWBackground:
     measurementplot,
     measurementplot!,
@@ -51,7 +51,11 @@ function measurementplot!(
             "the estimator must have the bands and detector pairs of the measurement",
         ))
     f = frequencies(m)
-    return map(detector_pairs(m), eachrow(m.X), eachrow(σ(e))) do pair, X, error
+    return map(
+        detector_pairs(m),
+        eachrow(m.X),
+        eachrow(pair_correlation_uncertainty(e)),
+    ) do pair, X, error
         kept = isfinite.(error)
         scale = standardized ? error[kept] : one.(error[kept])
         y, Δy = X[kept] ./ scale, error[kept] ./ scale

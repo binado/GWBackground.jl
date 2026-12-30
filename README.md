@@ -25,13 +25,13 @@ just test
 ```julia
 using GWBackground
 using GWDistributions:
-    AbstractSourceFrameDensity,
+    AbstractRateDensity,
     GWDistributions,
     OrderedUniformSourceMassPair,
     Population
 
-struct ConstantRate <: AbstractSourceFrameDensity end
-GWDistributions.source_frame_density(::ConstantRate, z::Real, Λ) = Λ.R₀
+struct ConstantRate <: AbstractRateDensity end
+GWDistributions.rate_density(::ConstantRate, z::Real, Λ) = Λ.R₀
 
 frequencies = frequency_grid(20, 100, 5)
 masses = Population(OrderedUniformSourceMassPair(; low = 1.0, high = 2.5))
@@ -47,7 +47,7 @@ See the [documentation](https://binado.github.io/GWBackground.jl/dev/) for catal
 
 - Background spectrum and moment prediction (`CBCBackgroundSpectrumProblem`, `CBCBackgroundMomentsProblem`) with `MonteCarlo`, `ImportanceSampling`, or `InspiralApproximation`
 - Detector networks, overlap reduction functions (including Stokes overlaps), and effective network PSDs
-- Segmented compact-binary (`simulate` and cacheable stages) and fixed-spectrum (`simulation`) cross-correlation measurements
+- Segmented compact-binary (`simulate` and cacheable stages) cross-correlation measurements
 - Gaussian cross-correlation likelihoods with configurable shot-noise models (`ShotNoise.None`, `Fixed`, `Projected`, `Full`) and QR compression
 - Optional `ForwardDiff` and `DynamicPPL` package extensions for gradient-based MCMC inference with Turing
 

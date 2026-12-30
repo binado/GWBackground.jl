@@ -33,7 +33,7 @@ const _RATE_UNIT_IN_MPC3_HZ = ustrip(
 const ISCO_ALPHA = 1 / (π * 6^1.5)
 
 """Inclination average of the face-on quadrupole factor, `⟨g⟩ = 2/5`."""
-const INCLINATION_MEAN = 2 / 5
+const MEAN_QUADRUPOLE_INTENSITY = 2 / 5
 
 """Raw second moment of that factor, `⟨g²⟩ = 71/315`, used by the shot-noise spectrum."""
-const INCLINATION_RAW_SECOND_MOMENT = 71 / 315
+const MEAN_SQUARED_QUADRUPOLE_INTENSITY = 71 / 315

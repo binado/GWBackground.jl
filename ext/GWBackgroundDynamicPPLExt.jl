@@ -10,8 +10,8 @@ end
 @model function _gwbackground_turing_model(ℒ, prior_model)
     Λ ~ to_submodel(prior_model, false)
     result = _evaluate_likelihood(ℒ, Λ)
-    if result.total_merger_rate !== nothing
-        total_merger_rate := result.total_merger_rate
+    if result.observer_merger_rate !== nothing
+        observer_merger_rate := result.observer_merger_rate
     end
     if result.importance_relative_ess !== nothing
         importance_relative_ess := result.importance_relative_ess

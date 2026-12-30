@@ -93,7 +93,7 @@ end
 
 function _prepare_shot_noise(strategy::ShotNoise.Fixed, problem, algorithm, observation)
     (; network, frequencies, duration, index, variance) = observation
-    moment = solve(problem, algorithm; Λ = strategy.fiducials).intensity_second_moment
+    moment = solve(problem, algorithm; Λ = strategy.fiducials).intensity_second_moment_rate
     overlap = _connected_stokes_overlap(network, frequencies)
     shot_cov = _catalog_covariance(index, length(frequencies), duration, overlap, moment)
     shot_diagonal = diag(shot_cov)
@@ -124,7 +124,7 @@ function _prepare_shot_noise(
     whitening = inv.(std)
 
     (; prepared, gram) = init(problem, algorithm)
-    state = _kernel_state(prepared, strategy.fiducials)
+    state = _redshift_integrand(prepared, strategy.fiducials)
     weights = _second_moment_weights(prepared, state, _distance_solution(prepared, state))
     moment = _second_moment(prepared, gram, weights)
     scratch = _catalog_covariance(index, nfreq, duration, overlap, moment)
@@ -143,7 +143,7 @@ function _prepare_shot_noise(
             prepared,
             gram,
             node,
-            INCLINATION_RAW_SECOND_MOMENT,
+            MEAN_SQUARED_QUADRUPOLE_INTENSITY,
         )
         _catalog_covariance!(scratch, index, nfreq, duration, overlap, moment)
         scratch .*= whitening .* transpose(whitening)
@@ -201,8 +201,8 @@ function shot_noise_components(
         distance_ratio,
     )
     moments = solve(problem, algorithm; Λ)
-    rate = moments.total_merger_rate
-    moment = moments.intensity_second_moment
+    rate = moments.observer_merger_rate
+    moment = moments.intensity_second_moment_rate
     n = length(index)
     if iszero(rate)
         zeros_like() = Symmetric(zeros(n, n))
@@ -216,7 +216,7 @@ function shot_noise_components(
     nfreq = length(frequencies)
     stokes = orf(Stokes(), e.network, frequencies)
     weighted(term) = Symmetric(_catalog_covariance(index, nfreq, duration, term, moment))
-    μ = _mean_cross_power(index, overlap, moments.spectral_density)
+    μ = _mean_pair_correlation(index, overlap, moments.strain_psd)
     count = Symmetric(μ * transpose(μ) ./ (rate * duration))
     intensity = Symmetric(weighted(stokes.II) - count)
     linear = weighted(stokes.linear ./ 71)

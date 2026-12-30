@@ -20,7 +20,7 @@ using TestItems
         _moments_problem,
         _spectrum_solver,
         _moments_solver,
-        _spectrum,
+        _strain_psd,
         _moments,
         _second_moment,
         _total_rate,
@@ -42,7 +42,7 @@ using TestItems
         relative_ess,
         solve
     using GWDistributions:
-        AbstractSourceFrameDensity,
+        AbstractRateDensity,
         GWDistributions,
         MadauDickinson,
         OrderedUniformSourceMassPair,
@@ -50,14 +50,14 @@ using TestItems
         RedshiftDistribution,
         UniformCosine,
         extrinsic,
-        source_frame_density
+        rate_density
     using Hubble: FlatLCDM, luminosity_distance
 
     # Rate law from a function of redshift and hyperparameters.
-    struct _RateLaw{F} <: AbstractSourceFrameDensity
+    struct _RateLaw{F} <: AbstractRateDensity
         f::F
     end
-    GWDistributions.source_frame_density(law::_RateLaw, z::Real, Λ) = law.f(z, Λ)
+    GWDistributions.rate_density(law::_RateLaw, z::Real, Λ) = law.f(z, Λ)
 
     # Univariate law with a prescribed, possibly unnormalized or invalid, log density.
     struct _LogDensity{F} <: ContinuousUnivariateDistribution
@@ -174,7 +174,7 @@ using TestItems
         problem::CBCBackgroundSpectrumProblem,
         ::_PowerLawToy,
     ) = let f = problem.frequencies, rate = problem.merger_rate
-        Λ -> source_frame_density(rate, 0.0, Λ) .* (f ./ 30.0).^Λ.α
+        Λ -> rate_density(rate, 0.0, Λ) .* (f ./ 30.0).^Λ.α
     end
 
     const _POWER_LAW = _custom_background(_PowerLawToy())
@@ -195,14 +195,14 @@ using TestItems
     )
     _spectrum_solver(bg, f) = init(_spectrum_problem(bg, f), bg.algorithm)
     _moments_solver(bg, f) = init(_moments_problem(bg, f), bg.algorithm)
-    _spectrum(bg, f, Λ) = solve(_spectrum_problem(bg, f), bg.algorithm; Λ)
+    _strain_psd(bg, f, Λ) = solve(_spectrum_problem(bg, f), bg.algorithm; Λ)
     _moments(bg, f, Λ) = solve(_moments_problem(bg, f), bg.algorithm; Λ)
-    _second_moment(bg, f, Λ) = _moments(bg, f, Λ).intensity_second_moment
+    _second_moment(bg, f, Λ) = _moments(bg, f, Λ).intensity_second_moment_rate
     _total_rate(bg, Λ) = _moments(
         bg,
         bg.algorithm.catalog.frequencies[1:1],
         Λ,
-    ).total_merger_rate
+    ).observer_merger_rate
 
     # Relative ESS computed from the population laws, without a solver.
     function _expected_ess(bg, Λ)

@@ -208,7 +208,7 @@ function _projection_band(
     noise = detector_noise ?
         _detector_noise(e.network, grid, e.segment_duration, outside) :
         nothing
-    return (; grid, ratio = inv(sqrt(round(_band_modes(e, band)))), noise)
+    return (; grid, coherent_weight = inv(sqrt(round(_band_modes(e, band)))), noise)
 end
 
 function _projection_buffers(band, num_detectors::Integer, num_pairs::Integer)
@@ -275,6 +275,10 @@ function _project_chunk(segments, centers, indices, seeds, bands, pairs, generat
     end
     return collect(Tuple{Matrix{Float64}, Matrix{Float64}}, _pair_powers.(buffers))
 end
+
+_averaged_pair_correlation(incoherent, coherent, coherent_weight) = (1 - coherent_weight) *
+    incoherent +
+    coherent_weight * coherent
 
 _pair_powers(buffer) = (buffer.incoherent, buffer.coherent)
 
@@ -379,88 +383,17 @@ function project_background(
         hcat,
         [
             _PAIR_RESPONSE_SCALE .*
-                permutedims(@. (1 - band.ratio) * incoherent + band.ratio * coherent) ./
+                permutedims(
+                    @. _averaged_pair_correlation(
+                        incoherent,
+                        coherent,
+                        band.coherent_weight,
+                    )
+                ) ./
                 duration
             for (band, (incoherent, coherent)) in zip(bands, total)
         ],
     )
-    return CrossCorrelationMeasurement(e, spectrum, counts)
-end
-
-"""
-    FixedSpectrumInjection(spectrum)
-
-Injection of a fixed strain power spectral density `spectrum` ``S_h(f)`` in Hz⁻¹, given on
-the frequency grid of the [`CrossCorrelationEstimator`](@ref) it is bound to with
-[`simulation`](@ref). The spectrum is borrowed and read on every draw.
-"""
-struct FixedSpectrumInjection{V <: AbstractVector{<:Real}}
-    spectrum::V
-end
-
-struct _Simulation{E, I, S}
-    estimator::E
-    injection::I
-    detector_noise::Bool
-    settings::S
-end
-
-function _validate_fixed(
-    e::CrossCorrelationEstimator,
-    i::FixedSpectrumInjection,
-    expected_count::Real,
-)
-    length(i.spectrum) == length(frequencies(e)) ||
-        throw(DimensionMismatch("strain spectral density must match the frequency grid"))
-    expected_count >= 0 || throw(ArgumentError("expected_count must be nonnegative"))
-    return nothing
-end
-
-"""
-    simulation(estimator, injection::FixedSpectrumInjection; detector_noise=false, expected_count=1.0)
-
-Bind a fixed-spectrum injection to a [`CrossCorrelationEstimator`](@ref). Draw a full
-[`CrossCorrelationMeasurement`](@ref) with `rand([rng], experiment)`; every draw is an
-independent realization that owns its frequencies, estimator matrix and counts. Binding
-stores settings and input references only: it consumes no random numbers and evaluates no
-detector response or PSD. Compact-binary events are projected with
-[`project_background`](@ref) instead.
-
-Each measurement's `X` holds the unnormalized per-pair estimator
-``X_{ab}(f) = \\Gamma_{ab}(f)\\,\\bar{C}^{\\mathrm{draft}}_{ab}(f)`` with shape
-`(npair, nfreq)` in [`detector_pairs`](@ref) order and
-``\\mathbb{E}[X_{ab}(f)\\mid\\Lambda] = \\Gamma_{ab}(f) S_h(f\\mid\\Lambda)``, retaining
-unnormalized ``X_{ab}(f)`` at ``\\Gamma_{ab}(f) = 0``. `segment_counts` has one entry per
-estimator segment. Unlike a draw from a Gaussian family returned by
-[`distribution`](@ref), which is a counted pair-major vector, a simulation draw is a full
-measurement.
-
-The noise-free estimator is ``\\Gamma_{ab}(f) S_h(f)``. `segment_counts` is Poisson
-metadata with mean `expected_count` per estimator segment and never scales the power.
-With `detector_noise` set, each entry gains independent normal noise with the
-[`σ`](@ref) of the estimator, which is infinite outside
-PSD coverage.
-"""
-function simulation(
-    e::CrossCorrelationEstimator,
-    i::FixedSpectrumInjection;
-    detector_noise::Bool = false,
-    expected_count::Real = 1.0,
-)
-    _validate_fixed(e, i, expected_count)
-    return _Simulation(e, i, detector_noise, (; expected_count))
-end
-
-Random.rand(rng::AbstractRNG, s::_Simulation) = _draw(rng, s.injection, s)
-Random.rand(s::_Simulation) = rand(Random.default_rng(), s)
-
-function _draw(rng::AbstractRNG, i::FixedSpectrumInjection, s::_Simulation)
-    e = s.estimator
-    counts = rand(rng, Poisson(s.settings.expected_count), e.num_segments)
-    spectrum = _pair_overlap_matrix(e) .* permutedims(i.spectrum)
-    if s.detector_noise
-        spectrum .+= σ(e) .* randn(rng, size(spectrum))
-    end
     return CrossCorrelationMeasurement(e, spectrum, counts)
 end
 
@@ -568,7 +501,7 @@ function with_luminosity_distance(
         ))
     cosmology = Hubble.ustrip(Hubble.cosmology(redshifts.params))
     distance = Hubble.luminosity_distance.(Ref(cosmology), events.redshift) .*
-        _distance_ratios(distance_ratio, events.redshift, redshifts.params)
+        _gw_to_em_distance_ratios(distance_ratio, events.redshift, redshifts.params)
     return StructArray((;
         StructArrays.components(events)...,
         luminosity_distance = distance,
@@ -586,7 +519,7 @@ Simulate a compact-binary background measurement on `estimator` from the `GWDist
 frequency-domain waveform `generator`. It runs these stages:
 
 1. [`draw_num_events_per_segment`](@ref) with the estimator's `observation_time`, its
-   `segment_duration` `T` and the observer-frame rate `total_merger_rate(pop[:redshift])`;
+   `segment_duration` `T` and the observer-frame rate `observer_merger_rate(pop[:redshift])`;
 2. `rand(rng, timed, sum(counts))` with `timed = pop` when `pop` has an `arrival_time` entry
    and otherwise `pop` merged with `arrival_time = Uniform(-T / 2, T / 2)`;
 3. [`with_luminosity_distance`](@ref) with `pop[:redshift]` and `distance_ratio`, so `pop` must not have a
@@ -611,7 +544,7 @@ function simulate(
     counts = draw_num_events_per_segment(
         rng,
         estimator.observation_time,
-        total_merger_rate(redshifts),
+        observer_merger_rate(redshifts),
         T,
     )
     timed = :arrival_time in keys(pop) ?

@@ -155,7 +155,7 @@ end
                     DynamicPPL.InitFromParams(proposal),
                     tm,
                 ).params
-                @test recorded[@varname(total_merger_rate)] ≈ _total_rate(bg, proposal)
+                @test recorded[@varname(observer_merger_rate)] ≈ _total_rate(bg, proposal)
                 @test recorded[@varname(importance_relative_ess)] ≈
                     _expected_ess(bg, proposal)
 
@@ -219,7 +219,7 @@ end
             DynamicPPL.InitFromParams(_Λ),
             insp_tm,
         ).params
-        @test !haskey(insp_recorded, @varname(total_merger_rate))
+        @test !haskey(insp_recorded, @varname(observer_merger_rate))
         @test !haskey(insp_recorded, @varname(importance_relative_ess))
 
         toy = _POWER_LAW
@@ -237,7 +237,7 @@ end
             DynamicPPL.InitFromParams(toy_Λ),
             toy_tm,
         ).params
-        @test !haskey(toy_recorded, @varname(total_merger_rate))
+        @test !haskey(toy_recorded, @varname(observer_merger_rate))
         @test !haskey(toy_recorded, @varname(importance_relative_ess))
     end
 

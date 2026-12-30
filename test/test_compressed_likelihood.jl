@@ -193,8 +193,8 @@ end
                         @test ev_comp.loglikelihood ≈
                             logpdf(corr(Λ), x_vec) atol = 1.0e-10 rtol = 0
                         @test loglikelihood(ℒ_comp, Λ) == ev_comp.loglikelihood
-                        @test ev_comp.total_merger_rate ≈
-                            ev_dir.total_merger_rate atol = 1.0e-12 rtol = 0
+                        @test ev_comp.observer_merger_rate ≈
+                            ev_dir.observer_merger_rate atol = 1.0e-12 rtol = 0
                         @test ev_comp.importance_relative_ess == 1.0
                         @test ev_dir.importance_relative_ess == 1.0
 

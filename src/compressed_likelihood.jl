@@ -5,7 +5,11 @@ struct _CompressedMean{M <: AbstractMatrix, V <: AbstractVector, T <: Real}
 end
 
 # Prepared once per observation; `prepared` is the catalog the node responses came from.
-struct _CompressedLikelihood{C <: _PreparedCatalog, M <: _CompressedMean, T <: Real} <:
+struct _CompressedLikelihood{
+    C <: _PreparedIntensityCatalog,
+    M <: _CompressedMean,
+    T <: Real,
+} <:
     _AbstractLikelihood
     prepared::C
     mean::M
@@ -13,7 +17,7 @@ struct _CompressedLikelihood{C <: _PreparedCatalog, M <: _CompressedMean, T <: R
 end
 
 struct _CompressedProjectedLikelihood{
-    C <: _PreparedCatalog,
+    C <: _PreparedIntensityCatalog,
     M <: _CompressedMean,
     P,
     T <: Real,
@@ -28,7 +32,7 @@ end
 
 # Catalogs whose intensity average does not depend on the hyperparameters.
 const _UniformCatalogSolver = _CatalogSpectrumSolver{
-    <:_PreparedCatalog{<:Any, <:Any, <:Any, <:Any, _ProposalDraws},
+    <:_PreparedIntensityCatalog{<:Any, <:Any, <:Any, <:Any, _EqualWeightDraws},
 }
 # The mean can be compressed after whitening. For projected noise, compress the
 # complement of the fixed basis and keep the population-dependent modes separately.
@@ -53,7 +57,7 @@ See the "Noise models" page of the user guide for the derivation.
 end
 
 function _residual_norm2(mean::_CompressedMean, a)
-    residual = mean.data - _contract_intensity(mean.nodes, a)
+    residual = mean.data - _matvec(mean.nodes, a)
     return mean.residual_norm2 + sum(abs2, residual)
 end
 
@@ -69,7 +73,7 @@ function _build_likelihood(
     end
     F = Matrix{Float64}(undef, length(x), size(nodes, 2))
     for k in axes(nodes, 2)
-        F[:, k] = _mean_cross_power(family, view(nodes, :, k))
+        F[:, k] = _mean_pair_correlation(family, view(nodes, :, k))
     end
     return _prepare_compressed(prepared, family, F, x)
 end
@@ -125,12 +129,12 @@ const _Compressed = Union{_CompressedLikelihood, _CompressedProjectedLikelihood}
 
 function _evaluate_likelihood(ℒ::_Compressed, Λ::NamedTuple)
     prepared = ℒ.prepared
-    state = _kernel_state(prepared, Λ)
+    state = _redshift_integrand(prepared, Λ)
     sol = _distance_solution(prepared, state)
     score = all(isfinite, state.kernel) ? _compressed_logpdf(ℒ, state, sol) : -Inf
     return (;
         loglikelihood = isfinite(score) ? score : -Inf,
-        total_merger_rate = _total_merger_rate(prepared, state, sol),
+        observer_merger_rate = _observer_merger_rate(prepared, state, sol),
         importance_relative_ess = 1.0,
     )
 end
@@ -155,7 +159,7 @@ covariance along the retained modes, ``-2\ell = \lVert x_\perp\rVert^2 +
     factor = cholesky(B + I; check = false)
     issuccess(factor) || return -Inf
     projected = likelihood.projected
-    y = projected.data - _contract_intensity(projected.nodes, a)
+    y = projected.data - _matvec(projected.nodes, a)
     norm2 = _residual_norm2(likelihood.mean, a) + sum(abs2, factor.L \ y)
     return -0.5 * (norm2 + logdet(factor) + likelihood.normalization)
 end

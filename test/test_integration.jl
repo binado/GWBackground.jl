@@ -82,10 +82,10 @@ end
         )
 
         Λ = (; H₀ = 67.66, Ωₘ = 0.3096, R₀ = 30.0)
-        @test length(_spectrum(cbc, grid, Λ)) == 5
-        @test length(_spectrum(inspiral, grid, Λ)) == 5
-        @test _spectrum_solver(cbc, grid)(Λ) ≈ _spectrum(cbc, grid, Λ)
-        @test _spectrum_solver(inspiral, grid)(Λ) ≈ _spectrum(inspiral, grid, Λ)
+        @test length(_strain_psd(cbc, grid, Λ)) == 5
+        @test length(_strain_psd(inspiral, grid, Λ)) == 5
+        @test _spectrum_solver(cbc, grid)(Λ) ≈ _strain_psd(cbc, grid, Λ)
+        @test _spectrum_solver(inspiral, grid)(Λ) ≈ _strain_psd(inspiral, grid, Λ)
 
         # Round-trip a uniformly-spaced CrossCorrelationMeasurement through JLD2 for likelihood scoring.
         network = Network([:H1, :L1, :V1])
@@ -175,7 +175,7 @@ end
                 DynamicPPL.InitFromParams((; H₀ = proposal_H₀)),
                 tm,
             ).params
-            @test recorded[@varname(total_merger_rate)] ≈ _total_rate(cbc, full_proposal)
+            @test recorded[@varname(observer_merger_rate)] ≈ _total_rate(cbc, full_proposal)
             @test recorded[@varname(importance_relative_ess)] ≈
                 _expected_ess(cbc, full_proposal)
         finally

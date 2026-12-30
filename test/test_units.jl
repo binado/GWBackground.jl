@@ -24,9 +24,10 @@ end
             @test snr(S, noise, T, 20.0) ≈ snr(S, noise, year, 20.0)
             @test snr²_per_bin(S, noise, T, 20.0) ≈ snr²_per_bin(S, noise, year, 20.0)
             @test characteristic_noise(noise, f, T) ≈ characteristic_noise(noise, f, year)
-            @test σ(network, f; observation_time = T) ≈
-                σ(network, f; observation_time = year)
-            @test σ(noise, f; observation_time = T) ≈ σ(noise, f; observation_time = year)
+            @test pair_correlation_uncertainty(network, f; observation_time = T) ≈
+                pair_correlation_uncertainty(network, f; observation_time = year)
+            @test spectrum_uncertainty(noise, f; observation_time = T) ≈
+                spectrum_uncertainty(noise, f; observation_time = year)
             e = CrossCorrelationEstimator(
                 network,
                 f;

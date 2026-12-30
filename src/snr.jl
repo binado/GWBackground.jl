@@ -2,7 +2,7 @@
     inner_product(a, b, Sₑ, T, Δf) -> Real
 
 Discrete frequency-domain inner product ``\\langle a, b \\rangle`` for the diagonal Gaussian
-noise model shared by [`snr²`](@ref) and [`σ`](@ref):
+noise model shared by [`snr²`](@ref) and [`pair_correlation_uncertainty`](@ref):
 
 ``\\langle a, b \\rangle = 2 T \\Delta f \\sum_i a_i b_i / S_{\\mathrm{eff}, i}^2 = \\sum_i a_i b_i / \\sigma_i^2``,
 

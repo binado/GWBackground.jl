@@ -20,7 +20,7 @@ time `num_segments * segment_duration` in seconds.
 
 The returned family is callable: `family(Λ)` is the multivariate Gaussian law of the
 length-`N` pair-major counted vector at hyperparameters `Λ`, so `rand(rng, family(Λ))`
-draws a counted vector. A [`simulation`](@ref) bound to the same estimator instead draws a
+draws a counted vector. [`simulate`](@ref) draws a
 full-grid [`CrossCorrelationMeasurement`](@ref). Bind data with
 [`likelihood`](@ref)`(family, measurement)` or `likelihood(family, X)`. The family always
 models detector variance, including when fitting a noise-free injection.
@@ -115,7 +115,7 @@ function _prepare_observation(e::CrossCorrelationEstimator; mask)
     freq_vec = frequencies(e)
     overlap = _pair_overlap_matrix(e)
     npair, nfreq = size(overlap)
-    sigma = σ(e)
+    sigma = pair_correlation_uncertainty(e)
     any(isnan, sigma) &&
         throw(ArgumentError(
             "pair noise standard deviations must not be NaN; check the detector PSDs over " *
@@ -186,15 +186,15 @@ function _check_spectrum_length(
     return nothing
 end
 
-function _mean_cross_power(
+function _mean_pair_correlation(
     family::_CrossCorrelationFamily,
     spectrum::AbstractVector{<:Real},
 )
     _check_spectrum_length(family, spectrum)
-    return _mean_cross_power(family.index, family.overlap, spectrum)
+    return _mean_pair_correlation(family.index, family.overlap, spectrum)
 end
 
-function _mean_cross_power(index, overlap, spectrum)
+function _mean_pair_correlation(index, overlap, spectrum)
     nfreq = size(overlap, 2)
     return map(index) do entry
         pair, bin = fldmod1(entry, nfreq)
@@ -236,7 +236,7 @@ covariance(family::_CrossCorrelationFamily{<:Any, _NoShotNoise}, ::NamedTuple) =
 )
 
 function covariance(family::_CrossCorrelationFamily{<:Any, _FullShotNoise}, Λ::NamedTuple)
-    moment = family.solver(Λ).intensity_second_moment
+    moment = family.solver(Λ).intensity_second_moment_rate
     return _full_covariance(family, moment)
 end
 
@@ -270,7 +270,7 @@ function _shot_component(
     family::_CrossCorrelationFamily{<:Any, _FullShotNoise},
     Λ::NamedTuple,
 )
-    moment = family.solver(Λ).intensity_second_moment
+    moment = family.solver(Λ).intensity_second_moment_rate
     return Symmetric(_full_shot_covariance(family, moment))
 end
 
@@ -294,18 +294,18 @@ end
 # Gaussian law of the counted vector at `Λ`; `family(Λ)` forwards here. Projected shot noise
 # keeps the reduced representation instead of a dense `N × N` covariance.
 function _gaussian(family::_CrossCorrelationFamily{<:Any, _NoShotNoise}, Λ::NamedTuple)
-    μ = _mean_cross_power(family, family.solver(Λ))
+    μ = _mean_pair_correlation(family, family.solver(Λ))
     return MvNormal(μ, copy(family.variance))
 end
 
 function _gaussian(family::_CrossCorrelationFamily{<:Any, _FullShotNoise}, Λ::NamedTuple)
     m = family.solver(Λ)
-    μ = _mean_cross_power(family, m.spectral_density)
-    return MvNormal(μ, _full_covariance(family, m.intensity_second_moment))
+    μ = _mean_pair_correlation(family, m.strain_psd)
+    return MvNormal(μ, _full_covariance(family, m.intensity_second_moment_rate))
 end
 
 function _gaussian(family::_CrossCorrelationFamily{<:Any, <:_FixedShotNoise}, Λ::NamedTuple)
-    μ = _mean_cross_power(family, family.solver(Λ))
+    μ = _mean_pair_correlation(family, family.solver(Λ))
     Σ = family.shot.covariance
     T = promote_type(eltype(μ), eltype(Σ))
     owned = PDMat(copy(Σ.mat), copy(Σ.chol))
@@ -317,8 +317,8 @@ function _gaussian(
     Λ::NamedTuple,
 )
     shot = family.shot
-    (; spectral_density, reduced) = _projected_prediction(family, Λ)
-    μ = _mean_cross_power(family, spectral_density)
+    (; strain_psd, reduced) = _projected_prediction(family, Λ)
+    μ = _mean_pair_correlation(family, strain_psd)
     factor = cholesky(reduced + I)
     return _ProjectedNormal(
         μ,

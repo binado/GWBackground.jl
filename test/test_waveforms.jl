@@ -7,7 +7,12 @@ using TestItems
         polarizations,
         supports_tides
     using GWSourceParameters: CBCParameters, Catalog
-    using PhenomWaveforms: IMRPhenomD, IMRPhenomXAS, IMRPhenomXAS_NRTidalv3, TaylorF2
+    using PhenomWaveforms:
+        IMRPhenomXP,
+        IMRPhenomD,
+        IMRPhenomXAS,
+        IMRPhenomXAS_NRTidalv3,
+        TaylorF2
     using Hubble: FlatLCDM, luminosity_distance
     using GWBackground: ReferenceIntensityCatalog, intensity
     using GWDistributions:
@@ -179,6 +184,14 @@ end
             lambda_1 = tide,
             lambda_2 = tide,
             inclination = UniformCosine(),
+        )
+        @test_throws MethodError ReferenceIntensityCatalog(
+            _FREQUENCIES,
+            IMRPhenomXP(),
+            samples;
+            proposal,
+            reference_redshift,
+            cosmology = FlatLCDM(67.66, 0.3),
         )
         catalog = ReferenceIntensityCatalog(
             _FREQUENCIES,

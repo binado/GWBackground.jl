@@ -62,9 +62,9 @@ Distributions.loglikelihood(ℒ::_AbstractLikelihood, Λ::NamedTuple) = _evaluat
 function _evaluate_correlation(family::_CrossCorrelationFamily, Λ::NamedTuple)
     prediction = _evaluate(family.solver, Λ)
     return (;
-        spectrum = prediction.spectral_density,
-        shot = prediction.intensity_second_moment,
-        prediction.total_merger_rate,
+        spectrum = prediction.strain_psd,
+        shot = prediction.intensity_second_moment_rate,
+        prediction.observer_merger_rate,
         prediction.importance_relative_ess,
     )
 end
@@ -75,9 +75,9 @@ function _evaluate_correlation(
 )
     prediction = _projected_prediction(family, Λ)
     return (;
-        spectrum = prediction.spectral_density,
+        spectrum = prediction.strain_psd,
         shot = prediction.reduced,
-        prediction.total_merger_rate,
+        prediction.observer_merger_rate,
         importance_relative_ess = 1.0,
     )
 end
@@ -126,8 +126,8 @@ function _direct_loglikelihood(
     issuccess(factor) || return -Inf
     shot = family.shot
     x = residual ./ shot.detector_std
-    y = _contract_intensity(transpose(shot.basis), x)
-    complement = x - _contract_intensity(shot.basis, y)
+    y = _matvec(transpose(shot.basis), x)
+    complement = x - _matvec(shot.basis, y)
     sqmahal = sum(abs2, complement) + sum(abs2, factor.L \ y)
     logdetcov = shot.detector_logdet + logdet(factor)
     return -(length(residual) * log(2π) + logdetcov + sqmahal) / 2
@@ -136,7 +136,7 @@ end
 function _evaluate_likelihood(ℒ::_DirectLikelihood, Λ::NamedTuple)
     family = ℒ.family
     eval = _evaluate_correlation(family, Λ)
-    μ = _mean_cross_power(family, eval.spectrum)
+    μ = _mean_pair_correlation(family, eval.spectrum)
     ess = eval.importance_relative_ess
     score = if all(isfinite, μ) && (ess === nothing || isfinite(ess))
         _direct_loglikelihood(family, ℒ.data .- μ, eval.shot)
@@ -145,7 +145,7 @@ function _evaluate_likelihood(ℒ::_DirectLikelihood, Λ::NamedTuple)
     end
     return (;
         loglikelihood = isfinite(score) ? score : -Inf,
-        total_merger_rate = eval.total_merger_rate,
+        observer_merger_rate = eval.observer_merger_rate,
         importance_relative_ess = ess,
     )
 end
@@ -172,7 +172,7 @@ function amplitude_weights(
     family::_CrossCorrelationFamily{<:Any, <:_FixedShotNoise},
     Λ::NamedTuple,
 )
-    μ = _mean_cross_power(family, family.solver(Λ))
+    μ = _mean_pair_correlation(family, family.solver(Λ))
     return _normalized_weights(μ, family.shot.covariance \ μ)
 end
 
@@ -190,8 +190,8 @@ _amplitude_weights(d::MvNormal) = _normalized_weights(mean(d), d.Σ \ mean(d))
 # m = D⁻¹μ and y = Bᵀm.
 function _amplitude_weights(d::_ProjectedNormal)
     m = d.μ ./ d.detector_std
-    y = _contract_intensity(transpose(d.basis), m)
-    solved = m - _contract_intensity(d.basis, y - d.factor \ y)
+    y = _matvec(transpose(d.basis), m)
+    solved = m - _matvec(d.basis, y - d.factor \ y)
     return _normalized_weights(d.μ, solved ./ d.detector_std)
 end
 

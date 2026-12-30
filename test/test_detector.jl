@@ -10,9 +10,9 @@ using TestItems
         network_spectral_density_estimator,
         orf,
         select_network,
-        simulation,
-        σ
-    using GWBackground: CrossCorrelationEstimator, FixedSpectrumInjection
+        spectrum_uncertainty,
+        pair_correlation_uncertainty
+    using GWBackground: CrossCorrelationEstimator
     using GWDistributions: JULIAN_YEAR_SEC
     using NPZ
     using Random: Xoshiro
@@ -178,7 +178,7 @@ end
     end
 end
 
-@testitem "networks and noise" setup = [DetectorsSetup] begin
+@testitem "networks and noise" setup = [SyntheticMeasurements, DetectorsSetup] begin
     @testset "out-of-band bins carry no weight in the effective PSD" begin
         eff = effective_psd(Network([:H1, :L1]), [100.0, 1.0e6])
         @test isfinite(eff[1])
@@ -205,7 +205,7 @@ end
         @test length(eff) == length(f)
         @test all(isfinite, eff) && all(eff .> 0)
         @test_throws ArgumentError effective_psd(Network([:H1]), f)
-        scale = σ(eff, f; observation_time = JULIAN_YEAR_SEC)
+        scale = spectrum_uncertainty(eff, f; observation_time = JULIAN_YEAR_SEC)
         @test length(scale) == length(f)
         @test all(isfinite, scale) && all(scale .> 0)
     end
@@ -221,34 +221,51 @@ end
         f = [20.0, 40.0, 60.0]
         h1, l1 = pair[:H1], pair[:L1]
         γ = orf(h1.detector, l1.detector, f)
-        σ_pair = σ(
+        σ_pair = pair_correlation_uncertainty(
             h1.psd.(f; outside = :inf),
             l1.psd.(f; outside = :inf),
             f;
             observation_time = JULIAN_YEAR_SEC,
         )
-        σ_network = σ(effective_psd(pair, f), f; observation_time = JULIAN_YEAR_SEC)
+        σ_network = spectrum_uncertainty(
+            effective_psd(pair, f),
+            f;
+            observation_time = JULIAN_YEAR_SEC,
+        )
         @test σ_network ≈ σ_pair ./ abs.(γ) rtol = 1.0e-10
-        @test σ_network ≈ σ(effective_psd(pair, f), f; observation_time = JULIAN_YEAR_SEC)
+        @test σ_network ≈
+            spectrum_uncertainty(
+                effective_psd(pair, f),
+                f;
+                observation_time = JULIAN_YEAR_SEC,
+            )
 
-        sigma_matrix = σ(network, f; observation_time = JULIAN_YEAR_SEC)
+        sigma_matrix = pair_correlation_uncertainty(
+            network,
+            f;
+            observation_time = JULIAN_YEAR_SEC,
+        )
         @test size(sigma_matrix) == (3, length(f))
         for (idx, (first, second)) in enumerate(detector_pairs(network))
             @test sigma_matrix[idx, :] ≈
-                σ(
+                pair_correlation_uncertainty(
                     network[first].psd.(f; outside = :inf),
                     network[second].psd.(f; outside = :inf),
                     f;
                     observation_time = JULIAN_YEAR_SEC,
                 )
         end
-        @test_throws ArgumentError σ(Network([:H1]), f; observation_time = JULIAN_YEAR_SEC)
+        @test_throws ArgumentError pair_correlation_uncertainty(
+            Network([:H1]),
+            f;
+            observation_time = JULIAN_YEAR_SEC,
+        )
 
         spectrum = [1.0e-48, 4.0e-49, 1.0e-49]
         one_year = (; num_segments = 1, segment_duration = JULIAN_YEAR_SEC)
-        measurement = rand(simulation(
+        measurement = rand(SyntheticMeasurement(
             CrossCorrelationEstimator(network, f; one_year...),
-            FixedSpectrumInjection(spectrum),
+            spectrum,
         ))
         @test network_spectral_density_estimator(measurement.X, network, f) ≈
             spectrum rtol = 1.0e-8
@@ -282,9 +299,9 @@ end
             [psd_curve, psd_curve, psd_curve],
         )
         @test orf(d1, d2, f) ≈ zeros(length(f)) atol = 1.0e-12
-        orth_measurement = rand(simulation(
+        orth_measurement = rand(SyntheticMeasurement(
             CrossCorrelationEstimator(three_det, f; one_year...),
-            FixedSpectrumInjection(spectrum),
+            spectrum,
         ))
         @test orth_measurement.X[1, :] ≈ zeros(length(f)) atol = 1.0e-60
         @test network_spectral_density_estimator(orth_measurement.X, three_det, f) ≈
@@ -300,10 +317,10 @@ end
             num_segments = 1,
             segment_duration = JULIAN_YEAR_SEC,
         )
-        injection = FixedSpectrumInjection(fill(1.0e-48, length(frequencies)))
+        injection = fill(1.0e-48, length(frequencies))
         measurement = rand(
             Xoshiro(43),
-            simulation(estimator, injection; detector_noise = true),
+            SyntheticMeasurement(estimator, injection; detector_noise = true),
         )
         X = measurement.X
         @test all(isinf, X[:, 1])
@@ -337,8 +354,8 @@ end
         @test foldl(vcat, (low, high)) == e
         @test reduce(vcat, [low, high, third]) == vcat(low, high, third)
         @test e.observation_time == low.observation_time
-        sigma = σ(e)
-        @test sigma[:, 1:length(low.bands[1])] ≈ σ(low)
+        sigma = pair_correlation_uncertainty(e)
+        @test sigma[:, 1:length(low.bands[1])] ≈ pair_correlation_uncertainty(low)
 
         # touching bands are valid, overlapping or reversed bands are not
         touching = CrossCorrelationEstimator(network, 200.5 .+ (0.5:1.0:10.5); kwargs...)
