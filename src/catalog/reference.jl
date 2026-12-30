@@ -285,7 +285,7 @@ The window must start at or above `catalog.reference_redshift`. Sources below it
 integrated, so the spectrum and observer-frame merger rate omit the local volume. Build the catalog at
 the lower edge of the window to include it.
 """
-Base.@kwdef struct MonteCarlo{C <: ReferenceIntensityCatalog}
+Base.@kwdef struct MonteCarlo{C <: ReferenceIntensityCatalog} <: AbstractCBCAlgorithm
     catalog::C
     minimum_redshift::Float64
     maximum_redshift::Float64
@@ -312,7 +312,8 @@ in any order. Each draw has weight `exp(log_target - log_proposal) / n`. A draw 
 target's support has weight zero, while NaN or `+Inf` log ratios throw an `ArgumentError`.
 Redshift window and frequency coverage are as for [`MonteCarlo`](@ref).
 """
-Base.@kwdef struct ImportanceSampling{C <: ReferenceIntensityCatalog}
+Base.@kwdef struct ImportanceSampling{C <: ReferenceIntensityCatalog} <:
+    AbstractCBCAlgorithm
     catalog::C
     minimum_redshift::Float64
     maximum_redshift::Float64
@@ -384,6 +385,11 @@ function _check_intrinsic_factory(intrinsic, ::MonteCarlo)
         ))
     return nothing
 end
+
+_check_intrinsic_factory(intrinsic, algorithm::ImportanceSampling) = _require_intrinsic(
+    intrinsic,
+    algorithm,
+)
 
 inclination(bg::CBCBackground{<:_CatalogAlgorithm}) = bg.algorithm.catalog.inclination
 

@@ -109,7 +109,7 @@ function _prepare_shot_noise(strategy::ShotNoise.Fixed, background, observation)
 end
 
 _prepare_shot_noise(::ShotNoise.Projected, background, observation) = throw(ArgumentError(
-    "ShotNoise.Projected requires a CBCBackground with MonteCarlo, got $(nameof(typeof(background)))",
+    "ShotNoise.Projected requires a CBCBackground with MonteCarlo, got $(_background_name(background))",
 ))
 
 function _prepare_shot_noise(

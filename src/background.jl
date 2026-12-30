@@ -1,6 +1,20 @@
 # Callable background predictions and the setup that the built-in algorithms share.
 
 """
+    AbstractCBCAlgorithm
+
+Supertype of the ways to predict a [`CBCBackground`](@ref): [`MonteCarlo`](@ref),
+[`ImportanceSampling`](@ref) and [`InspiralApproximation`](@ref).
+
+To add one, define `struct MyAlgorithm <: GWBackground.AbstractCBCAlgorithm` and a method
+`GWBackground.BackgroundSpectrum(bg::CBCBackground{<:MyAlgorithm}, frequencies)`. Read the rate and
+the population and propagation options from the fields of `bg`; `bg.cosmology` is always a
+function of `Λ`. Shot noise also requires [`BackgroundMoments`](@ref) and [`inclination`](@ref)
+methods for `CBCBackground{<:MyAlgorithm}`.
+"""
+abstract type AbstractCBCAlgorithm end
+
+"""
     CBCBackground(merger_rate, algorithm; intrinsic = nothing,
         cosmology = FlatLCDM, distance_ratio = Returns(1.0))
 
@@ -10,7 +24,7 @@ Compact-binary background independent of the observing grid. Use the same model 
 - `merger_rate` is a `GWDistributions.AbstractRateDensity`, such as
   `MadauDickinson()`: the source-frame rate density in Gpc⁻³ yr⁻¹.
 - `algorithm` is [`MonteCarlo`](@ref), [`ImportanceSampling`](@ref),
-  [`InspiralApproximation`](@ref) or your own.
+  [`InspiralApproximation`](@ref) or your own [`AbstractCBCAlgorithm`](@ref).
 - `intrinsic` maps `Λ` to the target `GWDistributions.Population` of intrinsic parameters,
   without a redshift column. [`ImportanceSampling`](@ref) and
   [`InspiralApproximation`](@ref) require it. [`MonteCarlo`](@ref) rejects it, because its
@@ -22,7 +36,7 @@ Compact-binary background independent of the observing grid. Use the same model 
   luminosity distance at redshift `z`, one by default as in general relativity. For
   example, `(z, Λ) -> Λ.Ξ₀ + (1 - Λ.Ξ₀) / (1 + z)^Λ.n`.
 """
-struct CBCBackground{A, R <: AbstractRateDensity, I, C, D}
+struct CBCBackground{A <: AbstractCBCAlgorithm, R <: AbstractRateDensity, I, C, D}
     merger_rate::R
     algorithm::A
     intrinsic::I
@@ -35,7 +49,7 @@ struct CBCBackground{A, R <: AbstractRateDensity, I, C, D}
         intrinsic = nothing,
         cosmology = FlatLCDM,
         distance_ratio = Returns(1.0),
-    ) where {R <: AbstractRateDensity, A}
+    ) where {R <: AbstractRateDensity, A <: AbstractCBCAlgorithm}
         _check_intrinsic_factory(intrinsic, algorithm)
         c = _cosmology_map(cosmology)
         return new{A, R, typeof(intrinsic), typeof(c), typeof(distance_ratio)}(
@@ -93,9 +107,20 @@ function (background::BackgroundMoments)(Λ::NamedTuple)
     return (; strain_psd, intensity_second_moment_rate, observer_merger_rate)
 end
 
-BackgroundMoments(background, frequencies) = throw(ArgumentError(
-    "No BackgroundMoments implementation for $(typeof(background))",
-))
+# What error messages call a background: for a CBC background, the algorithm decides what works.
+_background_name(background) = nameof(typeof(background))
+_background_name(bg::CBCBackground) = nameof(typeof(bg.algorithm))
+
+# Untyped `frequencies`, because a type here would make this ambiguous with a method
+# `BackgroundMoments(bg::MyBackground, frequencies)`.
+function BackgroundMoments(background, frequencies)
+    frequencies isa AbstractVector ||
+        throw(ArgumentError("frequencies must be a vector, got $(typeof(frequencies))"))
+    throw(ArgumentError(
+        "$(_background_name(background)) predicts only the mean spectrum, not the intensity " *
+            "second moment that shot noise needs",
+    ))
+end
 
 # `cosmology` maps `Λ` to an `AbstractCosmology`. A cosmology type is shorthand for
 # building that type from `Λ`; `Fix1` keeps the type in the callable's type parameters, so
@@ -113,7 +138,17 @@ _gw_to_em_distance_ratios(distance_ratio, redshift, Λ::NamedTuple) = [
     for z in redshift
 ]
 
+# Whether an algorithm takes `intrinsic`. Custom algorithms may leave it unchecked.
 _check_intrinsic_factory(intrinsic, algorithm) = nothing
+
+function _require_intrinsic(intrinsic, algorithm)
+    isnothing(intrinsic) &&
+        throw(ArgumentError(
+            "$(nameof(typeof(algorithm))) needs an `intrinsic` function returning the target " *
+                "Population at Λ",
+        ))
+    return nothing
+end
 
 function _check_intrinsic_population(population)
     population isa Population ||

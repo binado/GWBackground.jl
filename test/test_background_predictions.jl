@@ -95,6 +95,15 @@ using TestItems
         ),
     )
 
+    # Custom CBC algorithm that reads the rate and cosmology from the background.
+    struct _AlgorithmToy <: GWBackground.AbstractCBCAlgorithm end
+    GWBackground.BackgroundSpectrum(
+        bg::CBCBackground{<:_AlgorithmToy},
+        frequencies,
+    ) = BackgroundSpectrum(
+        Λ -> rate_density(bg.merger_rate, 0.0, Λ) ./ bg.cosmology(Λ).H₀ ./ frequencies,
+    )
+
     # Counts vectorized rate evaluations. A table over redshift would add a call.
     struct _CountedRate <: AbstractRateDensity
         calls::Base.RefValue{Int}
@@ -440,6 +449,14 @@ end
             )
     end
 
+    @testset "custom algorithms predict a CBC background" begin
+        bg = CBCBackground(_RateLaw((z, Λ) -> Λ.R₀), _AlgorithmToy())
+        (; R₀, H₀) = _PREDICTION_Λ
+        @test BackgroundSpectrum(bg, _PREDICTION_FREQS)(_PREDICTION_Λ) ≈
+            R₀ ./ H₀ ./ _PREDICTION_FREQS
+        @test_throws "_AlgorithmToy predicts only" BackgroundMoments(bg, _PREDICTION_FREQS)
+    end
+
     @testset "custom backgrounds with moments support shot noise" begin
         toy = _MomentsToy()
         Λ = (; A = 1.0e-46)
@@ -567,6 +584,28 @@ end
         )
         @test_throws MethodError CBCBackground((z, Λ) -> Λ.R₀, mc)
         @test_throws MethodError CBCBackground(nothing, mc)
+        @test_throws MethodError CBCBackground(rate, "MonteCarlo")
+        # Errors name what is wrong: the algorithm, or the frequencies.
+        no_moments = CBCBackground(rate, inspiral; intrinsic = _prediction_target)
+        @test_throws "InspiralApproximation predicts only" BackgroundMoments(
+            no_moments,
+            _PREDICTION_FREQS,
+        )
+        @test_throws "frequencies must be a vector" BackgroundMoments(
+            CBCBackground(rate, mc),
+            20.0,
+        )
+        estimator = CrossCorrelationEstimator(
+            Network([:H1, :L1]),
+            [20.0, 40.0];
+            num_segments = 1,
+            segment_duration = JULIAN_YEAR_SEC,
+        )
+        @test_throws "got ImportanceSampling" _family(
+            estimator,
+            CBCBackground(rate, is; intrinsic = _prediction_target);
+            shot_noise = ShotNoise.Projected(_PREDICTION_Λ; rank = 1),
+        )
 
         # Populations returned at Λ.
         masses = OrderedUniformSourceMassPair(; low = 1.0, high = 2.0)

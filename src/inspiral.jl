@@ -143,7 +143,7 @@ The `intrinsic` function must return a population whose masses follow an
 `OrderedUniformSourceMassPair`. Its bounds are read at every `Λ`, so they can be inferred.
 Other laws, such as spins, do not enter this approximation.
 """
-Base.@kwdef struct InspiralApproximation
+Base.@kwdef struct InspiralApproximation <: AbstractCBCAlgorithm
     minimum_redshift::Float64
     maximum_redshift::Float64
     num_redshift_nodes::Int = 64
@@ -171,16 +171,10 @@ struct _InspiralSolver{R <: AbstractRateDensity, K, P, I}
     frequency_factor::Vector{Float64}
 end
 
-function _check_intrinsic_factory(
+_check_intrinsic_factory(intrinsic, algorithm::InspiralApproximation) = _require_intrinsic(
     intrinsic,
-    algorithm::Union{ImportanceSampling, InspiralApproximation},
+    algorithm,
 )
-    isnothing(intrinsic) &&
-        throw(ArgumentError(
-            "$(nameof(typeof(algorithm))) needs an `intrinsic` function returning the target Population at Λ",
-        ))
-    return nothing
-end
 
 function BackgroundSpectrum(bg::CBCBackground{<:InspiralApproximation}, f::AbstractVector)
     algorithm = bg.algorithm

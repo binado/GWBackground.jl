@@ -178,6 +178,8 @@ struct ConstantRate <: GWDistributions.AbstractRateDensity end
 GWDistributions.rate_density(::ConstantRate, z::Real, Λ) = Λ.R₀
 ```
 
+To compute a CBC background another way, subtype [`AbstractCBCAlgorithm`](@ref) and add a [`BackgroundSpectrum`](@ref) method for `CBCBackground{<:MyAlgorithm}`.
+
 For a background without a merger rate, define a type and one [`BackgroundSpectrum`](@ref) method. The estimator supplies the frequency grid during inference.
 
 ```julia

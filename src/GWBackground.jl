@@ -160,6 +160,9 @@ export SPEED_OF_LIGHT,
     frequency_grid,
     bin_widths
 
+# Extension point for prediction algorithms
+public AbstractCBCAlgorithm
+
 # Isotropic averages: documented API that `using` does not bring into scope
 public ISOTROPIC_DETECTOR_RESPONSE, inclination, inclination_moments
 
