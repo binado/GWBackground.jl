@@ -25,7 +25,7 @@ TestItems = "1c621080-faea-4a02-84b6-bbd5e436b8fe"
 Turing = "fce5fe82-541a-59a6-adf8-730c64b5f9a0"
 
 [sources]
-PhenomWaveforms = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/PhenomWaveforms", rev = "ead4f40ee4779a7457b9f305fc835b92aa80b53c"}
+PhenomWaveforms = {url = "https://github.com/binado/GravitationalWaves.jl", subdir = "packages/PhenomWaveforms", rev = "90c7c8b2c4997072995970663040a7e34f01f5c7"}
 
 [compat]
 Aqua = "0.8"

@@ -27,7 +27,7 @@ where $S_h(f \mid \Lambda)$ is the one-sided strain spectral density that [`Back
 
 At an overlap zero, $X_{ab}(f)$ is still defined and can fluctuate around its zero mean. Dividing by $\Gamma_{ab}(f)$ would be undefined there. The likelihood works directly with $X$ and its covariance, so these bins remain eligible for analysis.
 
-## One estimator for simulation and inference
+## One background and estimator for simulation and inference
 
 The same [`CrossCorrelationEstimator`](@ref) drives the simulation ([`simulate`](@ref)) and binds a predicted background with [`distribution`](@ref), so simulated data and the fitted model share one observing configuration:
 
@@ -37,16 +37,23 @@ estimator = CrossCorrelationEstimator(
     num_segments = 100, segment_duration = 4.0,
 )
 
-# Simulation: draw a full measurement.
-pop = merge(intrinsic, extrinsic(redshifts))
-measurement = simulate(rng, estimator, pop, generator; detector_noise = true)
-
-# Inference: a callable Gaussian family of the counted vector.
-background = CBCBackground(merger_rate, algorithm)
+background = CBCBackground(merger_rate, algorithm; cosmology, distance_ratio)
+measurement = simulate(rng, estimator, background, generator, Λ; detector_noise = true)
 family = distribution(estimator, background; shot_noise = ShotNoise.Full())
 ℒ = likelihood(family, measurement)
 loglikelihood(ℒ, Λ)
 ```
+
+For a `MonteCarlo` algorithm, simulation draws fresh sources from the catalog proposal.
+For `ImportanceSampling` and `InspiralApproximation`, also pass `intrinsic` to
+`CBCBackground` to draw from `intrinsic(Λ)`. The algorithm supplies the redshift bounds.
+A custom cosmology such as `Λ -> FlatLCDM(100 * Λ.h, Λ.Ωₘ)` applies to event counts,
+redshifts, delayed rates and luminosity distances. The rate and distance ratio still receive
+the original `Λ`.
+
+Use the same waveform generator that built the catalog. Only the inclination model can
+be checked. For bias studies, pass different backgrounds to `simulate` and `distribution`,
+or supply a custom population with `simulate(rng, estimator, pop, generator; distance_ratio)`.
 
 A draw from a simulation and a draw from a family are different objects:
 
@@ -65,7 +72,7 @@ A single uniform grid, given as a range or a uniform vector, is one band, and ev
 low  = CrossCorrelationEstimator(network, 5.0:1.0:200.0; num_segments, segment_duration)
 high = CrossCorrelationEstimator(network, 203.0:5.0:1023.0; num_segments, segment_duration)
 e = vcat(low, high)
-m = simulate(rng, e, pop, generator; detector_noise = true)
+m = simulate(rng, e, background, generator, Λ; detector_noise = true)
 family = distribution(e, background; shot_noise = ShotNoise.Full())
 ℒ = likelihood(family, m)
 ```
@@ -84,7 +91,7 @@ A [`CrossCorrelationMeasurement`](@ref) stores `bands` (a tuple of ranges), `pai
 ```julia
 network = Network([:E1, :E2, :E3, :C1, :C2])
 e = CrossCorrelationEstimator(network, grid; num_segments, segment_duration)
-m = simulate(rng, e, pop, generator; detector_noise = true)
+m = simulate(rng, e, background, generator, Λ; detector_noise = true)
 et = network[[:E1, :E2, :E3]]
 et_data = select_network(m, et)        # the ET rows of the same draw
 ```
@@ -95,11 +102,14 @@ With a Makie backend loaded, [`measurementplot`](@ref)`(measurement, estimator)`
 
 ## Simulating CBC observations
 
-[`simulate`](@ref)`(rng, estimator, pop, generator; detector_noise, outside)` is the direct call. It takes a `GWDistributions.Population` with a `redshift` law, sky angles and the waveform parameters, for example `pop = merge(intrinsic, extrinsic(redshifts))`, and adds the gravitational-wave luminosity distance of each drawn redshift. Its `intrinsic` part is a `Population(; ...)` of the source laws the waveform needs. Its staged form passes only plain data between stages, so each stage can be cached:
+[`simulate`](@ref)`(rng, estimator, pop, generator; distance_ratio, detector_noise, outside)` is the population overload. It takes a `GWDistributions.Population` with a `redshift` law, sky angles and the waveform parameters and adds the gravitational-wave luminosity distance of each drawn redshift. Its `intrinsic` part is a `Population(; ...)` of the source laws the waveform needs. Its staged form passes only plain data between stages, so each stage can be cached:
 
 ```julia
 using Distributions: Uniform
-using GWDistributions: Population, observer_merger_rate
+using GWDistributions: Population, UniformCosine, extrinsic, observer_merger_rate
+
+orientations = Population(; inclination = UniformCosine())
+pop = merge(merge(intrinsic, orientations), extrinsic(redshifts))
 
 T = 2048.0                                     # seconds
 estimator = CrossCorrelationEstimator(network, 2.0:1.0:200.0;
@@ -110,7 +120,7 @@ rate = observer_merger_rate(pop[:redshift])       # observer-frame Hz
 counts = draw_num_events_per_segment(rng, estimator.observation_time, rate, T)
 timed = :arrival_time in keys(pop) ? pop :
     merge(pop, Population(; arrival_time = Uniform(-T / 2, T / 2)))
-events = with_luminosity_distance(rand(rng, timed, sum(counts)), pop[:redshift])
+events = with_luminosity_distance(rand(rng, timed, sum(counts)), pop[:redshift]; distance_ratio)
 segments = split_events_into_segments(events, counts)
 measurement = project_background(rng, estimator, segments, generator;
     detector_noise = true, outside = :zero)

@@ -1109,3 +1109,86 @@ end
         @test large < 1.5 * small
     end
 end
+
+@testitem "shared CBC simulation and prediction" setup = [
+    BackgroundModels,
+    SimulationsSetup,
+] begin
+    using GWBackground:
+        CBCBackground,
+        MonteCarlo,
+        ImportanceSampling,
+        InspiralApproximation,
+        ReferenceIntensityCatalog,
+        distribution,
+        expected_cross_correlation
+    using GWDistributions: DelayConvolvedRate, PowerLawDelay
+
+    @testset "simulation replays the explicit population" begin
+        generator = TaylorF2()
+        estimator = CrossCorrelationEstimator(
+            Network([:H1, :L1]),
+            _FREQUENCIES;
+            num_segments = 64,
+            segment_duration = 4.0,
+        )
+        params = _cbc_population()[:redshift].params
+        Λ = merge(Base.structdiff(params, (; H₀ = nothing)), (; h = params.H₀ / 100))
+        factory(p) = FlatLCDM(100 * p.h, p.Ωₘ)
+        window = (; minimum_redshift = 0.05, maximum_redshift = 0.1)
+        proposal = Population(OrderedUniformSourceMassPair(; low = 20.0, high = 20.1))
+        target = Population(OrderedUniformSourceMassPair(; low = 20.0, high = 20.05))
+        catalog = ReferenceIntensityCatalog(
+            25.0:0.5:75.0,
+            generator,
+            rand(Xoshiro(7), proposal, 64);
+            proposal,
+            reference_redshift = window.minimum_redshift,
+            cosmology = factory(Λ),
+        )
+        mc = MonteCarlo(catalog; window..., num_redshift_nodes = 16)
+        importance = ImportanceSampling(catalog; window..., num_redshift_nodes = 16)
+        inspiral = InspiralApproximation(; window...)
+        distance_ratio = _modified_propagation
+        for algorithm in (mc, importance, inspiral)
+            intrinsic = algorithm === mc ? nothing : Returns(target)
+            rate = DelayConvolvedRate(
+                MadauDickinson(),
+                PowerLawDelay(-1, 0.02, 13);
+                n_delay_nodes = 8,
+            )
+            bg = CBCBackground(
+                rate,
+                algorithm;
+                intrinsic,
+                cosmology = factory,
+                distance_ratio,
+            )
+            standard = CBCBackground(rate, algorithm; intrinsic, distance_ratio)
+            redshifts = RedshiftDistribution(rate; params, window...)
+            masses = algorithm === mc ? proposal : target
+            oriented = merge(masses, Population(; inclination = UniformCosine()))
+            pop = merge(oriented, extrinsic(redshifts))
+            rng, replay = Xoshiro(42), Xoshiro(42)
+            draw = simulate(rng, estimator, bg, generator, Λ)
+            ref = simulate(replay, estimator, pop, generator; distance_ratio)
+            @test sum(draw.segment_counts) > 0
+            @test draw.segment_counts == ref.segment_counts
+            @test draw.X ≈ ref.X
+            @test rand(rng) == rand(replay)
+            @test expected_cross_correlation(distribution(estimator, bg), Λ) ≈
+                expected_cross_correlation(distribution(estimator, standard), params)
+        end
+
+        mismatch = _projection_catalog(; inclination = _DistinctInclination())
+        @test_throws ArgumentError simulate(Xoshiro(1), estimator, mismatch, generator, Λ)
+
+        # Narrow masses keep finite-catalog error small compared with realization scatter.
+        bg = CBCBackground(MadauDickinson(), mc; cosmology = factory, distance_ratio)
+        injection = merge(Λ, (; Ξ₀ = 4.0))
+        expected = expected_cross_correlation(distribution(estimator, bg), injection)
+        rng = Xoshiro(123)
+        draws = [simulate(rng, estimator, bg, generator, injection).X for _ in 1:128]
+        @test all(abs.(mean(draws) .- expected) .< 5 .* std(draws) ./ sqrt(length(draws)))
+    end
+end

@@ -217,7 +217,7 @@ function (solver::_InspiralSolver)(Λ::NamedTuple)
     (; redshift, redshift_weights) = solver
     masses = _uniform_mass_law(solver.intrinsic(Λ))
     cosmo = _cosmology(solver.cosmology, Λ)
-    rate = rate_density(solver.merger_rate, redshift, Λ)
+    rate = rate_density(solver.merger_rate, redshift, Λ; cosmology = Returns(cosmo))
     ratio = _gw_to_em_distance_ratios(solver.distance_ratio, redshift, Λ)
     integrand = @. redshift_weights *
         rate /
