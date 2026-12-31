@@ -1,11 +1,40 @@
 """Preparation strategies for catalog shot noise in a Gaussian family from [`distribution`](@ref GWBackground.distribution)."""
 module ShotNoise
 
+using ..GWBackground: pn_time_to_coalescence
+
 """Ignore catalog shot noise; include detector noise only."""
     struct None end
 
 """Evaluate the full population-dependent shot covariance at every proposal."""
     struct Full end
+
+"""
+        Segmented(; lags = :all, time_to_coalescence = pn_time_to_coalescence)
+
+    Shot covariance for contiguous rectangular segments. `lags = :all` includes correlations
+    across segments and accounts for the finite observation. `lags = :zero` treats segments
+    as independent. Intermediate cutoffs can make the covariance indefinite.
+
+    `time_to_coalescence(f, m₁, m₂)` returns the seconds left before coalescence at frequency
+    `f` in Hz for detector-frame masses in solar masses. It can be called concurrently and defaults to
+    [`pn_time_to_coalescence`](@ref GWBackground.pn_time_to_coalescence).
+
+    Each source contributes at the instant it crosses a frequency, and crossings are uniform in
+    time within a frequency bin. Requires the `MonteCarlo` background.
+    """
+    struct Segmented{T}
+    lags::Symbol
+    time_to_coalescence::T
+
+    function Segmented(;
+        lags::Symbol = :all,
+        time_to_coalescence::T = pn_time_to_coalescence,
+    ) where {T}
+        lags in (:all, :zero) || throw(ArgumentError("lags must be :all or :zero"))
+        return new{T}(lags, time_to_coalescence)
+    end
+end
 
 """
         Fixed(Λ₀::NamedTuple)
@@ -84,6 +113,17 @@ function _catalog_covariance(index, nfreq, duration, overlap, moment::AbstractMa
     cov = Matrix{T}(undef, n, n)
     return _catalog_covariance!(cov, index, nfreq, duration, overlap, moment)
 end
+
+# Fixed and projected strategies prepare their own covariance separately.
+_prepare_prediction(
+    ::Union{ShotNoise.None, ShotNoise.Fixed, ShotNoise.Projected},
+    background,
+    observation,
+) = BackgroundSpectrum(background, observation.frequencies)
+_prepare_prediction(::ShotNoise.Full, background, observation) = BackgroundMoments(
+    background,
+    observation.frequencies,
+)
 
 _prepare_shot_noise(::ShotNoise.None, background, observation) = _NoShotNoise()
 

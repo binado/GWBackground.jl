@@ -50,6 +50,7 @@ using Hubble
 include("redshift.jl")
 include("units.jl")
 include("constants.jl")
+include("chirp_time.jl")
 include("waveform.jl")
 include("inclination.jl")
 include("spectral_density.jl")
@@ -66,6 +67,7 @@ include("simulation.jl")
 include("plotting.jl")
 include("snr.jl")
 include("shot_noise.jl")
+include("segmented_shot_noise.jl")
 include("projected_shot_noise.jl")
 include("cross_correlation.jl")
 include("likelihood.jl")
@@ -144,6 +146,7 @@ public SPEED_OF_LIGHT,
     MEGAPARSEC,
     ISCO_ALPHA,
     phinney_kernel,
+    pn_time_to_coalescence,
     uniform_cumulative_mass_moment,
     uniform_prior_mass_moments
 

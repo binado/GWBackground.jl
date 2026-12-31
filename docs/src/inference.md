@@ -244,7 +244,7 @@ A family from [`distribution`](@ref) is also a function of `Λ`. `family(Λ)` is
 
 ## Shot-noise variants and likelihoods
 
-The default `ShotNoise.None()` uses detector noise alone. `ShotNoise.Full()` is the reference for proposal-dependent shot covariance. `ShotNoise.Fixed(Λ₀)` and `ShotNoise.Projected(Λ₀; rank = 40)` approximate it. All three require a background with [`BackgroundMoments`](@ref) and [`inclination`](@ref). The projected variant requires [`MonteCarlo`](@ref).
+The default `ShotNoise.None()` uses detector noise alone. `ShotNoise.Full()` is the reference for proposal-dependent shot covariance. `ShotNoise.Fixed(Λ₀)` and `ShotNoise.Projected(Λ₀; rank = 40)` approximate it. `ShotNoise.Segmented()` accounts for finite observation edges, while `ShotNoise.Segmented(lags = :zero)` keeps only same-segment crossings. All four require a background with [`BackgroundMoments`](@ref) and [`inclination`](@ref). The projected and segmented variants require [`MonteCarlo`](@ref).
 
 Bind a measurement or a `(P, F)` cross-correlation matrix `X` to `family` with [`likelihood`](@ref)`(family, measurement)` or `likelihood(family, X)`, and score proposals with `loglikelihood(ℒ, Λ)`. See [Noise models and shot-noise variants](noise-models.md) for the mathematical details and automatic QR compression.
 
