@@ -545,8 +545,8 @@ end
         @test analysis_mask(band) == Bool[1 0; 1 0; 1 0]
         @test analysis_mask(full_none) == trues(3, 2)
 
-        # Out-of-band (infinite PSD) bins are dropped automatically
-        oob_freqs = [1.0, 2.0, 3.0, 4.0, 5.0]
+        # Bins that the noise curves do not cover are dropped automatically
+        oob_freqs = [4.0, 5.0, 6.0, 7.0, 8.0]
         sigma = pair_correlation_uncertainty(
             _DETECTORS,
             oob_freqs;
@@ -1378,11 +1378,13 @@ end
         components = covariance_components(family, Λ)
         widths = [10.0, 10.0, 20.0, 20.0]
         for (p, (first, second)) in enumerate(detector_pairs(_DETECTORS)), i in 1:4
-            Sa = _DETECTORS[first].psd(freqs[i]; outside = :inf)
-            Sb = _DETECTORS[second].psd(freqs[i]; outside = :inf)
-            expected = NORMALIZED_ORF_SCALE^2 * Sa * Sb / (2 * T * widths[i])
+            # Mean of the noise product over the bin, from a fine midpoint grid.
+            grid = freqs[i] .+ widths[i] .* (((1:20_000) .- 0.5) ./ 20_000 .- 0.5)
+            SaSb = sum(_DETECTORS[first].psd.(grid) .* _DETECTORS[second].psd.(grid)) /
+                length(grid)
+            expected = NORMALIZED_ORF_SCALE^2 * SaSb / (2 * T * widths[i])
             @test components.detector[(p - 1) * 4 + i, (p - 1) * 4 + i] ≈
-                expected rtol = 1.0e-10
+                expected rtol = 1.0e-6
         end
         stokes = gl_stokes(_DETECTORS, freqs, 64)
         K = connected_stokes(stokes)

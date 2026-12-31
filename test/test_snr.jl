@@ -21,15 +21,19 @@ using TestItems
         high = CrossCorrelationEstimator(network, 65.0:5.0:200.0; segments...)
         spectrum(e) = 1.0e-48 .* (frequencies(e) ./ 25.0).^(-7 / 3)
 
-        # SNR² = 2 T Δf Σ S_h² / S_eff²
+        # SNR² = Σ (Γ S_h / σ)² over pairs and bins
         f = frequencies(low)
-        @test snr(spectrum(low), low) ≈
-            sqrt(
-                2 *
-                    JULIAN_YEAR_SEC *
-                    2.0 *
-                    sum((spectrum(low) ./ effective_psd(network, f)).^2),
-            )
+        σ = pair_correlation_uncertainty(low)
+        amplitudes = map(enumerate(detector_pairs(network))) do (p, (a, b))
+            orf(network[a].detector, network[b].detector, f) .* spectrum(low) ./ σ[p, :]
+        end
+        @test snr(spectrum(low), low) ≈ sqrt(sum(sum(abs2, x) for x in amplitudes))
+        # Where the noise is smooth over a bin, it is also 2 T Δf Σ S_h² / S_eff².
+        flat = GWBackground.InterpolatedPSD([1.0, 1000.0], [1.0e-46, 1.0e-46])
+        smooth = Network(network.names, network.detectors, fill(flat, 3))
+        e = CrossCorrelationEstimator(smooth, f; segments...)
+        @test snr(spectrum(e), e) ≈
+            sqrt(4 * JULIAN_YEAR_SEC * sum((spectrum(e) ./ effective_psd(smooth, f)).^2))
         # Each band keeps its own bin width, so the SNRs add in quadrature.
         both = vcat(low, high)
         @test spectrum_uncertainty(both) ≈

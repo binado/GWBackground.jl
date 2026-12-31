@@ -45,7 +45,7 @@ using AbstractWaveforms:
     polarizations!
 using GWDetectors: Detector, antenna_pattern, detector_tensor, project!
 import GWDetectors
-using GWNoise: GaussianNoise, InterpolatedPSD
+using GWNoise: InterpolatedPSD
 using GWDistributions
 using GWSourceParameters: AlignedSpins, CBCParameters, Catalog
 using PhenomWaveforms: IMRPhenomD, IMRPhenomDCoefficients, chirp_time, fmin, fref

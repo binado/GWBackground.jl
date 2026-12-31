@@ -156,7 +156,7 @@ end
             ),
             (;
                 label = "out-of-band",
-                frequencies = [1.0, 2.0, 3.0, 4.0, 5.0],
+                frequencies = [4.0, 5.0, 6.0, 7.0, 8.0],
                 mask = nothing,
                 rank = 1,
             ),
@@ -222,7 +222,7 @@ end
 
     @testset "Full-rank ShotNoise.Projected matches ShotNoise.Full" begin
         bg = _compressed_test_catalog()
-        frequencies = [20.0, 45.0, 70.0]
+        frequencies = [25.0, 45.0, 65.0]
         mask = Bool[1 0 1; 1 1 0; 0 1 1]
         n_counted = count(mask)
         Λ₀ = merge(_COMP_Λ₀, (; R₀ = 200.0))

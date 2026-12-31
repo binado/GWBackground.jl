@@ -156,16 +156,43 @@ function _projection_frequencies(frequencies::AbstractRange{<:Real})
     )
 end
 
-# Noise of one segment. Coefficients are those of the segment's own Fourier modes, so the
-# spacing is `1 / segment_duration` whatever the bin width.
-function _detector_noise(network, frequencies, segment_duration, outside)
-    S = [curve(f; outside) for f in frequencies, curve in network.psds]
-    return GaussianNoise(S, inv(segment_duration))
+# Detector noise of the segments on the bins of `grid`. One coefficient stands for all the modes
+# of a bin. Each segment evaluates the noise curves at a random frequency of the bin, common to
+# the detectors, so the variance of every pair averages to the mean noise product over the bin,
+# as in `pair_correlation_uncertainty`.
+struct _BinNoise{G <: AbstractRange}
+    curves::Vector{InterpolatedPSD}
+    grid::G
+    covered::Matrix{Bool}
+    segment_duration::Float64
 end
 
-# Start a segment from its detector noise, or from zero for quiet projection.
+function _detector_noise(network, grid, segment_duration, outside)
+    covered = [_covers(curve, f, step(grid)) for f in grid, curve in network.psds]
+    if outside === :error && !all(covered)
+        bin = findfirst(!, vec(all(covered; dims = 2)))
+        throw(DomainError(grid[bin], "frequency bin outside PSD coverage"))
+    end
+    return _BinNoise(network.psds, grid, covered, segment_duration)
+end
+
+# Start a segment from its detector noise, or from zero for quiet projection. Coefficients are
+# those of the segment's own Fourier modes, with `E|n|² = S segment_duration / 2`.
 _start_segment!(strain, rng, ::Nothing) = fill!(strain, 0)
-_start_segment!(strain, rng, noise::GaussianNoise) = rand!(rng, noise, strain)
+function _start_segment!(strain, rng, noise::_BinNoise)
+    (; curves, grid, covered, segment_duration) = noise
+    for i in axes(strain, 1)
+        f = grid[i] + (rand(rng) - 0.5) * step(grid)
+        for d in axes(strain, 2)
+            curve = curves[d]
+            S = covered[i, d] ?
+                curve(clamp(f, first(curve.frequencies), last(curve.frequencies))) :
+                0.0
+            strain[i, d] = sqrt(S * segment_duration / 2) * randn(rng, ComplexF64)
+        end
+    end
+    return strain
+end
 
 # Noise stream of segment `s`: none for quiet projection, else a local Xoshiro seeded from
 # the per-segment seed drawn before threading.
@@ -321,10 +348,10 @@ per pair, rows in [`detector_pairs`](@ref) order and columns in band order, so t
 
 Quiet projection consumes no random numbers. With `detector_noise`, one `UInt64` seed per
 segment is drawn from `rng` in segment order and each segment, empty or not, uses its own
-local `Xoshiro`; replaying from the same `rng` state reproduces the noise. `outside` is
-passed to each PSD curve and applies at frequencies its table does not cover: `:error`
-throws a `DomainError` before any projection and `:zero` leaves that detector noiseless
-there.
+local `Xoshiro`; replaying from the same `rng` state reproduces the noise. Its variance is the
+[`pair_correlation_uncertainty`](@ref) of the estimator squared, averaged over each bin.
+`outside` applies to bins that a noise curve does not fully cover: `:error` throws a
+`DomainError` before any projection and `:zero` leaves that detector noiseless there.
 
 Segments run in at most `Threads.nthreads()` contiguous chunks, so memory grows with the
 thread count, not the number of segments. Results differ across thread counts only by

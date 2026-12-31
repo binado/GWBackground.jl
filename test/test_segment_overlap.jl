@@ -112,7 +112,7 @@ end
         kwargs...,
     ) = CrossCorrelationEstimator(
         Network([:H1, :L1, :V1]),
-        6.0:4.0:46.0;
+        7.0:4.0:47.0;
         num_segments,
         segment_duration,
         kwargs...,

@@ -12,7 +12,7 @@ using TestItems
         select_network,
         spectrum_uncertainty,
         pair_correlation_uncertainty
-    using GWBackground: CrossCorrelationEstimator
+    using GWBackground: CrossCorrelationEstimator, InterpolatedPSD
     using GWDistributions: JULIAN_YEAR_SEC
     using NPZ
     using Random: Xoshiro
@@ -246,14 +246,20 @@ end
             observation_time = JULIAN_YEAR_SEC,
         )
         @test size(sigma_matrix) == (3, length(f))
+        step_f = f[2] - f[1]
         for (idx, (first, second)) in enumerate(detector_pairs(network))
+            # Mean of the noise product over each bin, from a fine midpoint grid.
+            product = map(f) do center
+                grid = center .+ step_f .* (((1:20_000) .- 0.5) ./ 20_000 .- 0.5)
+                sum(network[first].psd.(grid) .* network[second].psd.(grid)) / length(grid)
+            end
             @test sigma_matrix[idx, :] ≈
                 pair_correlation_uncertainty(
-                    network[first].psd.(f; outside = :inf),
-                    network[second].psd.(f; outside = :inf),
+                    sqrt.(product),
+                    sqrt.(product),
                     f;
                     observation_time = JULIAN_YEAR_SEC,
-                )
+                ) rtol = 1.0e-5
         end
         @test_throws ArgumentError pair_correlation_uncertainty(
             Network([:H1]),
@@ -308,9 +314,31 @@ end
             spectrum rtol = 1.0e-8
     end
 
+    @testset "noise lines are averaged over their bin" begin
+        # A triangular line of half-width 0.01 Hz and height 1000 between the bin centers.
+        line = InterpolatedPSD(
+            [1.0, 10.29, 10.3, 10.31, 50.0],
+            [1.0, 1.0, 1000.0, 1.0, 1.0],
+        )
+        flat = InterpolatedPSD([1.0, 50.0], [2.0, 2.0])
+        pair = Network([:H1, :L1])
+        average(psds) = GWBackground._mean_noise_products(
+            Network(pair.names, pair.detectors, psds),
+            9.0:1.0:12.0,
+        )
+        height = 999.0
+        @test average([line, flat]) ≈ [2.0 2 * (1 + 0.01 * height) 2.0 2.0] rtol = 1.0e-10
+        # A line common to both detectors adds the mean of its square.
+        @test average([line, line]) ≈
+            [1.0 (1 + 0.02 * height + 0.02 / 3 * height^2) 1.0 1.0] rtol = 1.0e-10
+        # A bin that a table covers only in part is not analyzed.
+        partial = InterpolatedPSD([9.0, 50.0], [1.0, 1.0])
+        @test average([partial, flat]) ≈ [Inf 2.0 2.0 2.0]
+    end
+
     @testset "network spectrum with partial detector noise coverage" begin
         network = Network([:H1, :L1, :V1])
-        frequencies = [2.0, 6.0, 10.0]
+        frequencies = [2.5, 7.5, 12.5]
         estimator = CrossCorrelationEstimator(
             network,
             frequencies;

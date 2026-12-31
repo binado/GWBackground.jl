@@ -7,6 +7,7 @@ using TestItems
     using GWSourceParameters: CBCParameters, Catalog
     using PhenomWaveforms: FrequencyDomain, IMRPhenomXAS_NRTidalv3, TaylorF2
     using GWBackground:
+        InterpolatedPSD,
         CrossCorrelationEstimator,
         CrossCorrelationMeasurement,
         Detector,
@@ -704,6 +705,39 @@ end
         @test std(trials; dims = 1) ≈ expected rtol = 0.1 atol = 0
     end
 
+    @testset "noise lines raise the scatter of their bin" begin
+        # The line lies between the bin centers and is common to both detectors.
+        line = InterpolatedPSD(
+            [1.0, 11.2, 11.3, 11.4, 50.0],
+            [1.0, 1.0, 20.0, 1.0, 1.0] .* 1.0e-46,
+        )
+        pair = Network([:H1, :L1])
+        estimator = CrossCorrelationEstimator(
+            Network(pair.names, pair.detectors, [line, line]),
+            10.0:1.0:12.0;
+            num_segments = 200,
+            segment_duration = 4.0,
+        )
+        segments = [_segment() for _ in 1:200]
+        rng = Xoshiro(5)
+        trials = reduce(
+            vcat,
+            [
+                project_background(
+                    rng,
+                    estimator,
+                    segments,
+                    TaylorF2();
+                    detector_noise = true,
+                ).X
+                for _ in 1:2000
+            ],
+        )
+        expected = pair_correlation_uncertainty(estimator)
+        @test expected[2] > 3 * expected[1]
+        @test vec(std(trials; dims = 1)) ≈ vec(expected) rtol = 0.06
+    end
+
     @testset "detector noise outside PSD coverage" begin
         network = Network([:H1, :L1])
         grid = range(1.0; step = 1.0, length = 12)
@@ -734,8 +768,13 @@ end
             detector_noise = true,
             outside = :zero,
         ).X
+        # A bin must be covered up to its edges.
         covered = [
-            all(curve -> isfinite(curve(f; outside = :inf)), network.psds)
+            all(
+                curve -> isfinite(curve(f - 0.5; outside = :inf)) &&
+                    isfinite(curve(f + 0.5; outside = :inf)),
+                network.psds,
+            )
             for f in grid
         ]
         @test any(covered) && !all(covered)

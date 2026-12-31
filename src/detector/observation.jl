@@ -44,11 +44,64 @@ function pair_correlation_uncertainty(
     return @. sqrt(S₁ * S₂) / scale
 end
 
+const _GAUSS_LEGENDRE = gausslegendre(3)
+
+# Whether the table of `curve` covers a bin, up to roundoff in the bin edges.
+function _covers(curve::InterpolatedPSD, center, width)
+    tolerance = 1.0e-9 * width
+    return first(curve.frequencies) <= center - width / 2 + tolerance &&
+        center + width / 2 - tolerance <= last(curve.frequencies)
+end
+
+# Mean of `curve₁(f) curve₂(f)` over a bin, `Inf` if a table does not cover it. The curves are
+# smooth between the points of their tables, so the quadrature runs over each interval between
+# consecutive points and resolves lines much narrower than the bin.
+function _mean_noise_product(
+    curve₁::InterpolatedPSD,
+    curve₂::InterpolatedPSD,
+    center,
+    width,
+)
+    _covers(curve₁, center, width) && _covers(curve₂, center, width) || return Inf
+    x₁, x₂ = curve₁.frequencies, curve₂.frequencies
+    low = max(center - width / 2, first(x₁), first(x₂))
+    high = min(center + width / 2, last(x₁), last(x₂))
+    inside(x) = view(x, (searchsortedlast(x, low) + 1):(searchsortedfirst(x, high) - 1))
+    edges = sort!([low; inside(x₁); inside(x₂); high])
+    nodes, weights = _GAUSS_LEGENDRE
+    total = 0.0
+    for i in 2:length(edges)
+        middle, half = (edges[i] + edges[i - 1]) / 2, (edges[i] - edges[i - 1]) / 2
+        for (x, w) in zip(nodes, weights)
+            f = middle + half * x
+            total += half * w * curve₁(f) * curve₂(f)
+        end
+    end
+    return total / (high - low)
+end
+
+# Mean noise products of every detector pair in the bins of the uniform grid `f`, `(npair, nfreq)`.
+function _mean_noise_products(network::Network, f::AbstractVector{<:Real})
+    width = frequency_bin_width(f)
+    return [
+        _mean_noise_product(network[a].psd, network[b].psd, center, width)
+        for (a, b) in detector_pairs(network), center in f
+    ]
+end
+
 """
     pair_correlation_uncertainty(network, f; observation_time) -> Matrix{Float64}
 
 Detector-only per-pair cross-correlation noise standard deviations with shape
-`(npair, nfreq)` in [`detector_pairs`](@ref) order.
+`(npair, nfreq)` in [`detector_pairs`](@ref) order, for data averaged over the bins centered on
+the uniform grid `f`. The variance of such an average is the mean of the variances of its modes,
+
+```math
+\\sigma_{ab}^2 = \\left(\\frac{5}{2}\\right)^2 \\frac{\\langle S_a S_b \\rangle_{\\mathrm{bin}}}{2 T \\Delta f},
+```
+
+so a noise line raises the uncertainty of its bin wherever in the bin it lies. Bins that a
+noise curve does not fully cover have infinite uncertainty.
 """
 function pair_correlation_uncertainty(
     network::Network,
@@ -58,13 +111,8 @@ function pair_correlation_uncertainty(
     pairs = detector_pairs(network)
     isempty(pairs) &&
         throw(ArgumentError("pair_correlation_uncertainty requires at least two detectors"))
-    out = Matrix{Float64}(undef, length(pairs), length(f))
-    for (p, (a, b)) in enumerate(pairs)
-        S₁ = network[a].psd.(f; outside = :inf)
-        S₂ = network[b].psd.(f; outside = :inf)
-        out[p, :] = pair_correlation_uncertainty(S₁, S₂, f; observation_time)
-    end
-    return out
+    scale = ISOTROPIC_DETECTOR_RESPONSE * _bin_scale(f, observation_time)
+    return sqrt.(_mean_noise_products(network, f)) ./ scale
 end
 
 """
@@ -73,8 +121,9 @@ end
 Inverse-variance combination of per-pair cross-correlation estimators
 ``X_{ab}(f) = \\Gamma_{ab}(f)\\,\\bar{C}^{\\mathrm{draft}}_{ab}(f)``. Its mean is
 ``S_h(f\\mid\\Lambda)`` when ``\\mathbb{E}[X_{ab}(f)\\mid\\Lambda] = \\Gamma_{ab}(f) S_h(f\\mid\\Lambda)``.
-Only pairs with finite noise PSDs and nonzero overlap contribute. Bins with
-no contributing pairs return `0.0`.
+The variances are those of averages over the bins of the uniform grid `f`, as in
+[`pair_correlation_uncertainty`](@ref). Only pairs with finite noise and nonzero overlap
+contribute. Bins with no contributing pairs return `0.0`.
 """
 function network_spectral_density_estimator(
     X::AbstractMatrix{<:Real},
@@ -88,14 +137,13 @@ function network_spectral_density_estimator(
         ))
     size(X) == (length(pairs), length(f)) ||
         throw(DimensionMismatch("X must have shape (npair, nfreq)"))
+    noise = _mean_noise_products(network, f)
     numerator = zeros(length(f))
     denominator = zeros(length(f))
     for (p, (a, b)) in enumerate(pairs)
-        first, second = network[a], network[b]
-        γ = orf(first.detector, second.detector, f)
-        S₁S₂ = first.psd.(f; outside = :inf) .* second.psd.(f; outside = :inf)
+        γ = orf(network[a].detector, network[b].detector, f)
         for i in eachindex(f)
-            w = γ[i] / S₁S₂[i]
+            w = γ[i] / noise[p, i]
             iszero(w) && continue
             numerator[i] += w * X[p, i]
             denominator[i] += w * γ[i]

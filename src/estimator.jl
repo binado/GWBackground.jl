@@ -244,7 +244,7 @@ _contiguous(window, overlap) = window isa TophatWindow && iszero(overlap)
 
 Detector-only per-pair noise standard deviations over the estimator's bands, with shape
 `(npair, nfreq)` in [`detector_pairs`](@ref) order, for the estimator's `observation_time`,
-window and overlap.
+window and overlap. The noise is averaged over each bin.
 """
 pair_correlation_uncertainty(e::CrossCorrelationEstimator) = _pair_uncertainty(
     e,
@@ -266,21 +266,13 @@ end
 
 Noise standard deviation of the network estimate of ``S_h`` in every bin of
 [`frequencies`](@ref)`(estimator)`, for the estimator's `observation_time`, window and overlap.
-Each band uses its own bin width.
+It combines the pairs with their [`pair_correlation_uncertainty`](@ref), so the noise is averaged
+over each bin.
 """
 function spectrum_uncertainty(e::CrossCorrelationEstimator)
-    observation_time = _noise_time(e, _overlap_weight(e))
-    return reduce(
-        vcat,
-        map(
-            band -> spectrum_uncertainty(
-                effective_psd(e.network, band),
-                band;
-                observation_time,
-            ),
-            e.bands,
-        ),
-    )
+    overlap = _pair_overlap_matrix(e.network, frequencies(e))
+    weights = abs2.(overlap ./ pair_correlation_uncertainty(e))
+    return inv.(sqrt.(vec(sum(weights; dims = 1))))
 end
 
 # Isotropic overlap reduction functions Γₐᵦ(f) as an `(npair, nfreq)` matrix, rows in

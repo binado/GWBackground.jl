@@ -127,7 +127,7 @@ measurement = project_background(rng, estimator, segments, generator;
     detector_noise = true, outside = :zero)
 ```
 
-- The 2–200 Hz grid extends below the noise tables for C1 and C2. With `outside = :zero`, those detectors contribute signal but no noise in uncovered bins. The default `outside = :error` rejects uncovered frequencies.
+- The 2–200 Hz grid extends below the noise tables for C1 and C2. With `outside = :zero`, those detectors contribute signal but no noise in uncovered bins. A bin counts as covered only if the table reaches both of its edges. The default `outside = :error` rejects uncovered bins.
 - The observation time must be a whole number of segments: one Julian year (`1u"yr"`) is not a multiple of 2048 s, so use `15_409 * 2048` or set `num_segments` directly.
 - Segments are contiguous from the estimator's `start_time`, a GPS time that defaults to zero. It sets the detector orientation at each arrival. With uniformly distributed right ascensions the choice does not change the statistics, but it matters for sources at fixed sky positions. The rotation of the Earth during one signal is neglected.
 - Counts are drawn once over the whole exposure and exactly `sum(counts)` events are sampled, so no pool size is guessed. A population with its own `arrival_time` law (seconds from the segment center) is used unchanged; otherwise the direct call adds the uniform law above.
@@ -245,6 +245,16 @@ e = CrossCorrelationEstimator(network, 5.0:1.0:200.0;
 ```
 
 Positive overlap requires at least two segments. The long-run exposure is `num_segments * segment_duration * (1 - overlap)`. The elapsed span is longer by `overlap * segment_duration`. The model neglects the ends of the run, so use many segments when they overlap. The detector-noise variance and the shot covariance account for the window and overlap; see [Windowed segments](noise-models.md#Windowed-segments). [`simulate`](@ref) and [`project_background`](@ref) place whole signals in independent segments, so they accept only the default.
+
+## Detector noise in a bin
+
+The data in a bin are the average over its Fourier modes, so the detector-noise variance is an average too:
+
+```math
+\sigma_{ab}^2 = \left(\frac{5}{2}\right)^2 \frac{\langle S_a S_b \rangle_{\mathrm{bin}}}{2 T \Delta f}.
+```
+
+[`pair_correlation_uncertainty`](@ref), [`spectrum_uncertainty`](@ref)`(estimator)`, [`snr`](@ref), [`distribution`](@ref) and the simulator all use this average, integrated between the points of the noise curves. A line much narrower than the bin therefore raises the uncertainty of its bin by the power it holds, wherever in the bin it lies, and needs no mask. A bin that a noise curve does not fully cover has infinite uncertainty and is not counted. The average is unweighted: if your own data weight the modes of a bin by ``w``, the exact variance has ``\langle w^2 S_a S_b \rangle``. [`effective_psd`](@ref)`(network, f)` is still the noise at the frequencies `f` themselves.
 
 ## Pair-major counted mask ordering
 

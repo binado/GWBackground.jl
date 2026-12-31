@@ -45,8 +45,8 @@ Both terms depend on the covariance ``\Sigma(\Lambda)``, which has two parts.
 ```
 
 **Detector noise** contributes ``N``. We build this diagonal matrix once
-from the detector power spectral densities. It stays the same for every
-population.
+from the detector power spectral densities, averaged over each frequency
+bin. It stays the same for every population.
 
 **Shot noise** contributes ``S(\Lambda)``. A single merger can contribute
 to several frequency bins and detector pairs, so their fluctuations can be
