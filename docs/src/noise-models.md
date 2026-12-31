@@ -145,11 +145,14 @@ indefinite covariances and are unavailable in the public API.
 We approximate each crossing time as uniform between the two bin-edge times. The two
 draws are independent even within the same bin, so the diagonal can also decrease.
 Wide bins where the chirp rate varies appreciably can violate this approximation.
-By default we subtract the [`pn_time_to_coalescence`](@ref) value at Schwarzschild ISCO
-from the 2PN time below ISCO. All higher frequencies are assigned zero remaining time.
-This treats merger and ringdown as instantaneous. Only differences of crossing times enter
-the covariance, so the subtraction cancels for bins entirely below ISCO. For a waveform-specific
-model pass `time_to_coalescence(f, m₁, m₂)` as a keyword to `ShotNoise.Segmented`.
+By default `IMRPhenomD()` uses the component masses and aligned spins of each draw.
+We prepare the PhenomD coefficients at the reference redshift once and evaluate
+`chirp_time` relative to the merger-ringdown amplitude peak. Crossings at and above
+the peak have zero remaining time. For a mass rescaling ``s=(1+z)/(1+z_{\rm ref})``,
+the remaining time is ``s\,u_{\rm ref}(sf)``. This timing approximation also applies
+to catalogs generated with other waveforms. To choose another model, pass a callback
+`time_to_coalescence(f, m₁, m₂)` to `ShotNoise.Segmented`, for example
+[`pn_time_to_coalescence`](@ref) for an inspiral-only band.
 Preparation evaluates each source at each
 redshift node and weights every frequency pair once.
 
@@ -190,7 +193,7 @@ from the samples. The shot covariance retains up to 200 Fourier harmonics for
 nonrectangular windows, which can miss rapid variations in custom windows.
 
 For uneven time weighting, pass the same `time_to_coalescence` keyword to
-[`distribution`](@ref) and [`shot_noise_components`](@ref) to override the ISCO
+[`distribution`](@ref) and [`shot_noise_components`](@ref) to override the PhenomD
 approximation. The callback takes frequency in Hz and detector-frame masses in
 solar masses and returns seconds. A taper alone can require timing even at zero overlap.
 

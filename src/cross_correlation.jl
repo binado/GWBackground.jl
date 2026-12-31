@@ -4,7 +4,7 @@
         background;
         mask = nothing,
         shot_noise = ShotNoise.None(),
-        time_to_coalescence = _isco_time,
+        time_to_coalescence = IMRPhenomD(),
     )
 
 Prepare the Gaussian family of the counted cross-correlation vector for `background`
@@ -14,9 +14,10 @@ grid and exposure come from the estimator; shot-noise covariances use its total 
 time `observation_time` in seconds, and its window and overlap.
 
 For uneven time weighting, `Full`, `Fixed` and `Projected` require `MonteCarlo`.
-Their `time_to_coalescence(f, m₁, m₂)` callback returns seconds for Hz and detector-frame
-solar masses. The default uses 2PN up to Schwarzschild ISCO and assigns later power to
-that instant. For `Segmented`, set the callback on the strategy itself.
+By default `IMRPhenomD()` uses catalog masses and aligned spins to compute time to the
+merger-ringdown amplitude peak, zero thereafter. Alternatively supply a thread-safe
+`time_to_coalescence(f, m₁, m₂)` returning seconds for Hz and detector-frame solar masses.
+For `Segmented`, set the timing model on the strategy itself.
 
 The returned family is callable: `family(Λ)` is the multivariate Gaussian law of the
 length-`N` pair-major counted vector at hyperparameters `Λ`, so `rand(rng, family(Λ))`
@@ -44,7 +45,7 @@ function distribution(
     background;
     mask = nothing,
     shot_noise = ShotNoise.None(),
-    time_to_coalescence = _isco_time,
+    time_to_coalescence = IMRPhenomD(),
 )
     observation = _prepare_observation(e; mask, time_to_coalescence)
     (; frequencies, overlap, counted, index, variance) = observation
@@ -94,7 +95,7 @@ end
 function _prepare_observation(
     e::CrossCorrelationEstimator;
     mask,
-    time_to_coalescence = _isco_time,
+    time_to_coalescence = IMRPhenomD(),
 )
     network = e.network
     freq_vec = frequencies(e)

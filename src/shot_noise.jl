@@ -1,7 +1,7 @@
 """Preparation strategies for catalog shot noise in a Gaussian family from [`distribution`](@ref GWBackground.distribution)."""
 module ShotNoise
 
-using ..GWBackground: _isco_time
+using PhenomWaveforms: IMRPhenomD
 
 """Ignore catalog shot noise; include detector noise only."""
     struct None end
@@ -14,15 +14,16 @@ using ..GWBackground: _isco_time
     struct Full end
 
 """
-        Segmented(; lags = :all, time_to_coalescence = _isco_time)
+        Segmented(; lags = :all, time_to_coalescence = IMRPhenomD())
 
     Shot covariance for contiguous rectangular segments. `lags = :all` includes correlations
     across segments and accounts for the finite observation. `lags = :zero` treats segments
     as independent. Intermediate cutoffs can make the covariance indefinite.
 
-    `time_to_coalescence(f, m₁, m₂)` returns the seconds left before coalescence at frequency
-    `f` in Hz for detector-frame masses in solar masses. It can be called concurrently and defaults to
-    2PN time remaining to Schwarzschild ISCO, zero above it.
+    By default `IMRPhenomD()` uses the catalog masses and aligned spins to compute seconds
+    to the merger-ringdown amplitude peak, with zero time thereafter. Alternatively pass a
+    thread-safe `time_to_coalescence(f, m₁, m₂)` returning seconds for frequency in Hz and
+    detector-frame masses in solar masses.
 
     Each source contributes at the instant it crosses a frequency, and crossings are uniform in
     time within a frequency bin. Requires the `MonteCarlo` background and an estimator with
@@ -32,7 +33,10 @@ using ..GWBackground: _isco_time
     lags::Symbol
     time_to_coalescence::T
 
-    function Segmented(; lags::Symbol = :all, time_to_coalescence::T = _isco_time) where {T}
+    function Segmented(;
+        lags::Symbol = :all,
+        time_to_coalescence::T = IMRPhenomD(),
+    ) where {T}
         lags in (:all, :zero) || throw(ArgumentError("lags must be :all or :zero"))
         return new{T}(lags, time_to_coalescence)
     end
@@ -201,7 +205,7 @@ function _prepare_shot_noise(
 end
 
 """
-    shot_noise_components(estimator, background, Λ::NamedTuple; mask = nothing, time_to_coalescence = _isco_time)
+    shot_noise_components(estimator, background, Λ::NamedTuple; mask = nothing, time_to_coalescence = IMRPhenomD())
         -> (; count, intensity, linear, circular)
 
 Physical split of the `ShotNoise.Full()` shot covariance of `distribution(estimator,
@@ -230,7 +234,7 @@ function shot_noise_components(
     background,
     Λ::NamedTuple;
     mask = nothing,
-    time_to_coalescence = _isco_time,
+    time_to_coalescence = IMRPhenomD(),
 )
     observation = _prepare_observation(e; mask, time_to_coalescence)
     (; index, duration, frequencies, overlap) = observation

@@ -47,7 +47,8 @@ using GWDetectors: Detector, antenna_pattern, detector_tensor, project!
 import GWDetectors
 using GWNoise: GaussianNoise, InterpolatedPSD
 using GWDistributions
-using GWSourceParameters: CBCParameters, Catalog
+using GWSourceParameters: AlignedSpins, CBCParameters, Catalog
+using PhenomWaveforms: IMRPhenomD, IMRPhenomDCoefficients, chirp_time, fmin, fref
 using StructArrays: StructArray, StructArrays, StructVector
 using Hubble
 

@@ -213,14 +213,14 @@ end
 
 @testitem "windowed BBH through merger" setup = [SegmentedSetup, BackgroundModels] begin
     using AbstractWaveforms: HannWindow
-    using PhenomWaveforms: IMRPhenomD
+    using PhenomWaveforms: IMRPhenomD, chirp_time
     using GWBackground: shot_noise_components
     @testset "IMRPhenomD beyond ISCO" begin
         catalog = ReferenceIntensityCatalog(
             15.0:1.0:600.0,
             IMRPhenomD(),
-            (; mass_1 = [36.8], mass_2 = [29.7]);
-            proposal = _flat_proposal(:mass_1, :mass_2),
+            (; mass_1 = [36.8], mass_2 = [29.7], spin_1z = [0.35], spin_2z = [-0.2]);
+            proposal = _flat_proposal(:mass_1, :mass_2, :spin_1z, :spin_2z),
             reference_redshift = 0.05,
             cosmology = FlatLCDM(67.66, 0.3),
         )
@@ -241,6 +241,36 @@ end
         )
         full = _shot(e, background, ShotNoise.Full())
         @test full[178, 178] > 0
+        # Independent checked evaluation with detector-frame masses at each node.
+        function direct(f, mass_1, mass_2)
+            params = (;
+                mass_1,
+                mass_2,
+                chi_1 = 0.35,
+                chi_2 = -0.2,
+                luminosity_distance = 1.0,
+                theta_jn = 0.0,
+                phase = 0.0,
+            )
+            return chirp_time(f, params, IMRPhenomD(); reference = :peak)
+        end
+        checked = _family(
+            e,
+            background;
+            shot_noise = ShotNoise.Full(),
+            time_to_coalescence = direct,
+        )
+        @test full ≈ covariance_components(checked, _SEGMENT_Λ).shot rtol = 1.0e-12
+        contiguous = CrossCorrelationEstimator(
+            e.network,
+            20.0:10.0:300.0;
+            num_segments = 5,
+            segment_duration = 1.0,
+        )
+        default = _shot(contiguous, background, ShotNoise.Segmented(; lags = :zero))
+        explicit = ShotNoise.Segmented(; lags = :zero, time_to_coalescence = direct)
+        @test default ≈ _shot(contiguous, background, explicit) rtol = 1.0e-11
+
         @test _shot(e, background, ShotNoise.Fixed(_SEGMENT_Λ)) ≈ full
         @test all(isfinite, _shot(e, background, ShotNoise.Projected(_SEGMENT_Λ; rank = 3)))
         @test sum(shot_noise_components(e, background, _SEGMENT_Λ)) ≈ full
