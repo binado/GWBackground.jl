@@ -44,16 +44,27 @@ function (g::_LagWeight)(x, a, b)
     return total / 2
 end
 
-# Detector-frame component masses at the catalog's reference redshift, read as they were for
-# the stored intensities.
-function _reference_masses(catalog::ReferenceIntensityCatalog)
+# Prepare intrinsic timing data once per draw, before the threaded redshift loop.
+_timing_data(callback, p) = (p.mass_1, p.mass_2)
+function _timing_data(g::IMRPhenomD, p)
+    (; chi_1, chi_2) = AlignedSpins(p.spins)
+    reference = iszero(fref(g)) ? fmin(g) : fref(g)
+    return IMRPhenomDCoefficients(p.mass_1, p.mass_2, chi_1, chi_2, reference, p.phase)
+end
+
+function _reference_timing(catalog::ReferenceIntensityCatalog, timing)
     (; intrinsic, reference_redshift, reference_distance) = catalog
     sources = _reference_sources(intrinsic, reference_redshift, reference_distance)
     return map(sources) do source
-        params = CBCParameters(Catalog(), source)
-        (params.mass_1, params.mass_2)
+        _timing_data(timing, CBCParameters(Catalog(), source))
     end
 end
+
+# Only PhenomD uses mass-frequency scaling. Its dimensionless phase depends on
+# Mf, mass ratio and spins, so t(f; sM) = s t(sf; M) for peak-relative times.
+_crossing_time(::IMRPhenomD, coeffs, s, f) = s *
+    chirp_time(s * f, coeffs; reference = :peak)
+_crossing_time(callback, masses, s, f) = callback(f, s * masses[1], s * masses[2])
 
 # Interpolated intensity of one source at one node, and the center and half width of the
 # interval of crossing times of each bin in units of the segment duration. Redshift
@@ -66,14 +77,14 @@ function _source_at_node!(
     prepared::_PreparedIntensityCatalog,
     grid,
     time_to_coalescence,
-    masses,
+    timing_data,
     source,
     node,
 )
     (; catalog, interp_index, interp_fraction) = prepared
     (; frequencies, bin_widths, segment_duration) = grid
     s = (1 + prepared.redshift[node]) / (1 + catalog.reference_redshift)
-    m₁, m₂ = s .* masses[source]
+    data = timing_data[source]
     for bin in eachindex(frequencies)
         i = interp_index[bin, node]
         w = interp_fraction[bin, node]
@@ -85,15 +96,15 @@ function _source_at_node!(
             continue
         end
         f, δ = frequencies[bin], bin_widths[bin] / 2
-        enter = time_to_coalescence(f - δ, m₁, m₂) / segment_duration
-        leave = time_to_coalescence(f + δ, m₁, m₂) / segment_duration
+        enter = _crossing_time(time_to_coalescence, data, s, f - δ) / segment_duration
+        leave = _crossing_time(time_to_coalescence, data, s, f + δ) / segment_duration
         isfinite(enter) && isfinite(leave) ||
             throw(ArgumentError(
-                "non-finite crossing time at bin $f Hz for masses $m₁, $m₂",
+                "non-finite crossing time at bin $f Hz for source $source at node $node",
             ))
         enter >= leave ||
             throw(ArgumentError(
-                "crossing time to coalescence increases across bin $f Hz for masses $m₁, $m₂",
+                "crossing time to coalescence increases across bin $f Hz for source $source at node $node",
             ))
         center[bin] = (enter + leave) / 2
         halfwidth[bin] = (enter - leave) / 2
@@ -101,20 +112,21 @@ function _source_at_node!(
     return nothing
 end
 
-# Lag-weighted second moments of the equally weighted catalog, one matrix per redshift node.
+# Second moments of the equally weighted catalog, weighted by the time between crossings, one
+# matrix per redshift node.
 function _segmented_node_moments(
     prepared::_PreparedIntensityCatalog,
     grid,
     time_to_coalescence,
-    weight::_LagWeight,
+    weight,
 )
     nfreq, nnode = size(prepared.interp_index)
-    masses = _reference_masses(prepared.catalog)
+    timing_data = _reference_timing(prepared.catalog, time_to_coalescence)
     moments = zeros(nfreq, nfreq, nnode)
     Threads.@threads :dynamic for node in 1:nnode
         power, center, halfwidth = zeros(nfreq), zeros(nfreq), zeros(nfreq)
         moment = view(moments, :, :, node)
-        for source in eachindex(masses)
+        for source in eachindex(timing_data)
             _source_at_node!(
                 power,
                 center,
@@ -122,7 +134,7 @@ function _segmented_node_moments(
                 prepared,
                 grid,
                 time_to_coalescence,
-                masses,
+                timing_data,
                 source,
                 node,
             )
@@ -137,15 +149,26 @@ function _segmented_node_moments(
                 end
             end
         end
-        moment .*= prepared.intensity_scale[node]^2 / length(masses)
+        moment .*= prepared.intensity_scale[node]^2 / length(timing_data)
         LinearAlgebra.copytri!(moment, 'U')
     end
-    return _SegmentedNodeMoments(moments)
+    return _WeightedNodeMoments(moments)
+end
+
+function _add_node_second_moment!(
+    moment,
+    ::_PreparedIntensityCatalog,
+    nodes::_WeightedNodeMoments,
+    node,
+    weight,
+)
+    moment .+= weight .* view(nodes.values, :, :, node)
+    return moment
 end
 
 function _second_moment(
     prepared::_PreparedIntensityCatalog,
-    nodes::_SegmentedNodeMoments,
+    nodes::_WeightedNodeMoments,
     second_moment_weights,
 )
     nfreq, _, nnode = size(nodes.values)
@@ -153,27 +176,38 @@ function _second_moment(
     return _inclination_moments(prepared).mean_square .* reshape(moment, nfreq, nfreq)
 end
 
-function _prepare_prediction(
-    strategy::ShotNoise.Segmented,
+# Moments with every source weighted by `weight(x, a, b)`, for crossings `x` segments apart in
+# bins that last `2a` and `2b` segments.
+function _weighted_moments(
     background::CBCBackground{<:MonteCarlo},
     observation,
+    time_to_coalescence,
+    weight,
 )
-    (; frequencies, bin_widths, num_segments) = observation
+    (; frequencies, bin_widths) = observation
     all(bin_widths .< 2 .* frequencies) ||
         throw(ArgumentError("every frequency bin must lie at positive frequencies"))
     prepared = _prepare_catalog(background, frequencies)
-    nodes = _segmented_node_moments(
-        prepared,
-        observation,
-        strategy.time_to_coalescence,
-        _LagWeight(num_segments, strategy.lags === :all ? num_segments - 1 : 0),
-    )
+    nodes = _segmented_node_moments(prepared, observation, time_to_coalescence, weight)
     return BackgroundMoments(_CatalogMomentsSolver(prepared, nodes))
 end
 
-_prepare_prediction(::ShotNoise.Segmented, background, observation) = throw(ArgumentError(
-    "ShotNoise.Segmented requires a CBCBackground with MonteCarlo, got $(_background_name(background))",
-))
+_weighted_moments(background, observation, time_to_coalescence, weight) = throw(
+    ArgumentError(
+        "weighting sources by their crossing times requires a CBCBackground with MonteCarlo, " *
+            "got $(_background_name(background))",
+    ),
+)
+
+function _prepare_prediction(strategy::ShotNoise.Segmented, background, observation)
+    (; num_segments, window, segment_overlap) = observation
+    _contiguous(window, segment_overlap) ||
+        throw(ArgumentError(
+            "ShotNoise.Segmented requires contiguous segments with TophatWindow()",
+        ))
+    weight = _LagWeight(num_segments, strategy.lags === :all ? num_segments - 1 : 0)
+    return _weighted_moments(background, observation, strategy.time_to_coalescence, weight)
+end
 
 # The moments already carry the lag weights, so the covariance is assembled as for `Full`.
 _prepare_shot_noise(::ShotNoise.Segmented, background, observation) = _prepare_shot_noise(

@@ -35,15 +35,20 @@ using PDMats: PDMat
 using Random
 using AbstractWaveforms:
     AbstractWaveformGenerator,
+    AbstractWindow,
     AlignedSpinQuadrupolarWaveformGenerator,
     FrequencyDomain,
+    HannWindow,
+    SineWindow,
+    TophatWindow,
     polarizations,
     polarizations!
 using GWDetectors: Detector, antenna_pattern, detector_tensor, project!
 import GWDetectors
 using GWNoise: GaussianNoise, InterpolatedPSD
 using GWDistributions
-using GWSourceParameters: CBCParameters, Catalog
+using GWSourceParameters: AlignedSpins, CBCParameters, Catalog
+using PhenomWaveforms: IMRPhenomD, IMRPhenomDCoefficients, chirp_time, fmin, fref
 using StructArrays: StructArray, StructArrays, StructVector
 using Hubble
 
@@ -62,6 +67,7 @@ include("detector/stokes.jl")
 include("detector/effective_psd.jl")
 include("detector/observation.jl")
 include("inspiral.jl")
+include("segment_overlap.jl")
 include("estimator.jl")
 include("simulation.jl")
 include("plotting.jl")

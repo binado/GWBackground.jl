@@ -1,27 +1,33 @@
 """Preparation strategies for catalog shot noise in a Gaussian family from [`distribution`](@ref GWBackground.distribution)."""
 module ShotNoise
 
-using ..GWBackground: pn_time_to_coalescence
+using PhenomWaveforms: IMRPhenomD
 
 """Ignore catalog shot noise; include detector noise only."""
     struct None end
 
-"""Evaluate the full population-dependent shot covariance at every proposal."""
+"""
+    Evaluate the full population-dependent shot covariance at every proposal.
+
+    Uneven time weighting requires `MonteCarlo` for `Full`, `Fixed` and `Projected`.
+    """
     struct Full end
 
 """
-        Segmented(; lags = :all, time_to_coalescence = pn_time_to_coalescence)
+        Segmented(; lags = :all, time_to_coalescence = IMRPhenomD())
 
     Shot covariance for contiguous rectangular segments. `lags = :all` includes correlations
     across segments and accounts for the finite observation. `lags = :zero` treats segments
     as independent. Intermediate cutoffs can make the covariance indefinite.
 
-    `time_to_coalescence(f, m₁, m₂)` returns the seconds left before coalescence at frequency
-    `f` in Hz for detector-frame masses in solar masses. It can be called concurrently and defaults to
-    [`pn_time_to_coalescence`](@ref GWBackground.pn_time_to_coalescence).
+    By default `IMRPhenomD()` uses the catalog masses and aligned spins to compute seconds
+    to the merger-ringdown amplitude peak, with zero time thereafter. Alternatively pass a
+    thread-safe `time_to_coalescence(f, m₁, m₂)` returning seconds for frequency in Hz and
+    detector-frame masses in solar masses.
 
     Each source contributes at the instant it crosses a frequency, and crossings are uniform in
-    time within a frequency bin. Requires the `MonteCarlo` background.
+    time within a frequency bin. Requires the `MonteCarlo` background and an estimator with
+    `TophatWindow()` and no overlap.
     """
     struct Segmented{T}
     lags::Symbol
@@ -29,7 +35,7 @@ using ..GWBackground: pn_time_to_coalescence
 
     function Segmented(;
         lags::Symbol = :all,
-        time_to_coalescence::T = pn_time_to_coalescence,
+        time_to_coalescence::T = IMRPhenomD(),
     ) where {T}
         lags in (:all, :zero) || throw(ArgumentError("lags must be :all or :zero"))
         return new{T}(lags, time_to_coalescence)
@@ -120,9 +126,9 @@ _prepare_prediction(
     background,
     observation,
 ) = BackgroundSpectrum(background, observation.frequencies)
-_prepare_prediction(::ShotNoise.Full, background, observation) = BackgroundMoments(
+_prepare_prediction(::ShotNoise.Full, background, observation) = _observed_moments(
     background,
-    observation.frequencies,
+    observation,
 )
 
 _prepare_shot_noise(::ShotNoise.None, background, observation) = _NoShotNoise()
@@ -137,7 +143,7 @@ end
 
 function _prepare_shot_noise(strategy::ShotNoise.Fixed, background, observation)
     (; network, frequencies, duration, index, variance) = observation
-    moment = BackgroundMoments(background, frequencies)(
+    moment = _observed_moments(background, observation)(
         strategy.fiducials,
     ).intensity_second_moment_rate
     overlap = _connected_stokes_overlap(network, frequencies, inclination(background))
@@ -166,7 +172,7 @@ function _prepare_shot_noise(
     std = sqrt.(variance.diag)
     whitening = inv.(std)
 
-    (; prepared, gram) = BackgroundMoments(background, frequencies).solver
+    (; prepared, gram) = _observed_moments(background, observation).solver
     state = _redshift_integrand(prepared, strategy.fiducials)
     weights = _second_moment_weights(prepared, state, _distance_solution(prepared, state))
     moment = _second_moment(prepared, gram, weights)
@@ -199,7 +205,7 @@ function _prepare_shot_noise(
 end
 
 """
-    shot_noise_components(estimator, background, Λ::NamedTuple; mask = nothing)
+    shot_noise_components(estimator, background, Λ::NamedTuple; mask = nothing, time_to_coalescence = IMRPhenomD())
         -> (; count, intensity, linear, circular)
 
 Physical split of the `ShotNoise.Full()` shot covariance of `distribution(estimator,
@@ -216,6 +222,9 @@ shot component of [`covariance_components`](@ref):
 The weights are the [`inclination_moments`](@ref) of `inclination(background)`, ``1/71`` and
 ``69/71`` for [`QuadrupolarInclination`](@ref).
 
+Window timing follows [`distribution`](@ref). The count term uses the mean time weight of one.
+Variation with crossing time contributes to `intensity`.
+
 Every matrix is zero when the merger rate is zero. The diagnostic is computed on demand
 and does not add work to regular families or likelihood evaluations. `background` must
 support [`BackgroundMoments`](@ref) and have an [`inclination`](@ref) method.
@@ -225,9 +234,11 @@ function shot_noise_components(
     background,
     Λ::NamedTuple;
     mask = nothing,
+    time_to_coalescence = IMRPhenomD(),
 )
-    (; index, duration, frequencies, overlap) = _prepare_observation(e; mask)
-    moments = BackgroundMoments(background, frequencies)(Λ)
+    observation = _prepare_observation(e; mask, time_to_coalescence)
+    (; index, duration, frequencies, overlap) = observation
+    moments = _observed_moments(background, observation)(Λ)
     rate = moments.observer_merger_rate
     moment = moments.intensity_second_moment_rate
     n = length(index)

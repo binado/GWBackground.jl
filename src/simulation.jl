@@ -183,7 +183,18 @@ _segment_centers(e::CrossCorrelationEstimator) = range(
     length = e.num_segments,
 )
 
+# Whole waveforms in independent segments cannot represent windows or overlaps.
+function _check_contiguous(e::CrossCorrelationEstimator)
+    _contiguous(e.window, e.overlap) ||
+        throw(ArgumentError(
+            "simulation requires contiguous segments with TophatWindow(); got $(e.window) " *
+                "with overlap $(e.overlap)",
+        ))
+    return nothing
+end
+
 function _validate_projection(e::CrossCorrelationEstimator, outside::Symbol)
+    _check_contiguous(e)
     outside in (:error, :zero) || throw(ArgumentError("outside must be :error or :zero"))
     for band in e.bands
         modes = _band_modes(e, band)
@@ -320,8 +331,9 @@ thread count, not the number of segments. Results differ across thread counts on
 summation roundoff.
 
 Throws a `DimensionMismatch` when the number of segments differs from
-`estimator.num_segments`, and an `ArgumentError` for an invalid `outside` or bins that do
-not hold a positive whole number of segment Fourier modes. Worker failures propagate.
+`estimator.num_segments`, and an `ArgumentError` for windowed or overlapping segments, an
+invalid `outside` or bins that do not hold a positive whole number of segment Fourier modes.
+Worker failures propagate.
 """
 function project_background(
     rng::AbstractRNG,
@@ -526,6 +538,7 @@ frequency-domain waveform `generator`. It runs these stages:
 4. [`split_events_into_segments`](@ref) and [`project_background`](@ref) with the same `rng`
    and remaining keywords.
 
+Windowed or overlapping segments raise an `ArgumentError`.
 Every random stage draws from `rng` in that order, so the measurement replays from an equal
 RNG state.
 """
@@ -538,6 +551,7 @@ function simulate(
     detector_noise::Bool = false,
     outside::Symbol = :error,
 )::CrossCorrelationMeasurement
+    _check_contiguous(estimator)
     T = estimator.segment_duration
     redshifts = pop[:redshift]
     counts = draw_num_events_per_segment(
