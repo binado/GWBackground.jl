@@ -102,9 +102,9 @@ changes the shot covariance. For `HannWindow()` with `overlap = 0.5` the noise v
 between bins are neglected, so bins must be much wider than `1 / segment_duration`.
 
 The estimator borrows `network` and does no PSD or waveform work at construction. Its
-derived field `observation_time` is the total exposure
-`num_segments * segment_duration * (1 - overlap)` in seconds; there is no independent time
-override. Rows of every pair-indexed quantity follow [`detector_pairs`](@ref)`(network)`.
+derived field `observation_time` is the long-run exposure
+`num_segments * segment_duration * (1 - overlap)` in seconds. The elapsed span also includes the final
+`overlap * segment_duration` seconds. Rows of every pair-indexed quantity follow [`detector_pairs`](@ref)`(network)`.
 """
 struct CrossCorrelationEstimator{B <: Tuple, W <: AbstractWindow}
     network::Network
@@ -132,6 +132,7 @@ struct CrossCorrelationEstimator{B <: Tuple, W <: AbstractWindow}
         start = Float64(_seconds(start_time))
         isfinite(start) && start >= 0 ||
             throw(ArgumentError("start_time must be a finite, nonnegative GPS time"))
+        overlap = Float64(overlap)
         0 <= overlap < 1 || throw(ArgumentError("overlap must be in [0, 1)"))
         checked = _normalize_bands(bands)
         return new{typeof(checked), typeof(window)}(
@@ -233,8 +234,8 @@ _overlap_harmonics(e::CrossCorrelationEstimator) = _overlap_harmonics(
 )
 
 # Observing time of evenly weighted data with the same detector-noise variance, in seconds.
-_noise_time(e::CrossCorrelationEstimator) = e.observation_time /
-    (1 + sum(_overlap_harmonics(e)))
+_noise_time(e::CrossCorrelationEstimator, powers) = e.observation_time /
+    _noise_factor(e.window, 1 - e.overlap, powers)
 
 """
     pair_correlation_uncertainty(estimator::CrossCorrelationEstimator) -> Matrix{Float64}
@@ -243,15 +244,16 @@ Detector-only per-pair noise standard deviations over the estimator's bands, wit
 `(npair, nfreq)` in [`detector_pairs`](@ref) order, for the estimator's `observation_time`,
 window and overlap.
 """
-function pair_correlation_uncertainty(e::CrossCorrelationEstimator)
+pair_correlation_uncertainty(e::CrossCorrelationEstimator) = _pair_uncertainty(
+    e,
+    _noise_time(e, _overlap_harmonics(e)),
+)
+
+function _pair_uncertainty(e, observation_time)
     return reduce(
         hcat,
         map(
-            band -> pair_correlation_uncertainty(
-                e.network,
-                band;
-                observation_time = _noise_time(e),
-            ),
+            band -> pair_correlation_uncertainty(e.network, band; observation_time),
             e.bands,
         ),
     )
@@ -265,13 +267,14 @@ Noise standard deviation of the network estimate of ``S_h`` in every bin of
 Each band uses its own bin width.
 """
 function spectrum_uncertainty(e::CrossCorrelationEstimator)
+    observation_time = _noise_time(e, _overlap_harmonics(e))
     return reduce(
         vcat,
         map(
             band -> spectrum_uncertainty(
                 effective_psd(e.network, band),
                 band;
-                observation_time = _noise_time(e),
+                observation_time,
             ),
             e.bands,
         ),

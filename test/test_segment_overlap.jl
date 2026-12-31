@@ -4,6 +4,12 @@ using TestItems
     using AbstractWaveforms: HannWindow, PlanckWindow, SineWindow, TophatWindow
     using GWBackground: _OverlapWeight, _overlap_harmonics
     using Statistics: mean
+    import AbstractWaveforms
+    struct ZeroWindow <: AbstractWaveforms.AbstractWindow end
+    AbstractWaveforms.window_weight(::ZeroWindow, x) = zero(x)
+    @testset "window normalization" begin
+        @test_throws ArgumentError _overlap_harmonics(ZeroWindow(), 0.5)
+    end
 
     # Summed squared windows at the time `t`, in units of the segment duration.
     time_weight(window, stride, t) = sum(
@@ -17,6 +23,7 @@ using TestItems
                 (TophatWindow(), 0.5),
                 (SineWindow(), 0.5),
                 (HannWindow(), 0.25),
+                (HannWindow(), 1 / 32),
             )
             @test isempty(_overlap_harmonics(window, stride))
         end
@@ -66,6 +73,8 @@ end
         @test contiguous.window === TophatWindow() && iszero(contiguous.overlap)
         @test hann.observation_time == sine.observation_time == contiguous.observation_time
         reference = pair_correlation_uncertainty(contiguous)
+        rectangular = build(20.0:1.0:30.0; overlap = 0.25)
+        @test pair_correlation_uncertainty(rectangular) ≈ sqrt(1.125 * 50 / 75) .* reference
         @test pair_correlation_uncertainty(sine) ≈ reference
         @test pair_correlation_uncertainty(hann) ≈ sqrt(19 / 18) .* reference
         @test spectrum_uncertainty(hann) ≈ sqrt(19 / 18) .* spectrum_uncertainty(contiguous)

@@ -6,21 +6,44 @@
 const _HARMONIC_NODES = 4096
 const _MAX_HARMONICS = 200
 
-# Powers `2 |c_k|^2` for `k = 1, 2, ...`, up to the last one that matters. Empty when the
-# segments weight time evenly.
-function _overlap_harmonics(window::AbstractWindow, stride)
+# Normalized transforms of the squared windows centered at 1/2. The common phase
+# from shifting the origin disappears in the squared modulus.
+_window_transform(::TophatWindow, ν) = sinc(ν)
+_window_transform(::SineWindow, ν) = sinc(ν) + (sinc(ν - 1) + sinc(ν + 1)) / 2
+_window_transform(::HannWindow, ν) = sinc(ν) +
+    2 * (sinc(ν - 1) + sinc(ν + 1)) / 3 +
+    (sinc(ν - 2) + sinc(ν + 2)) / 6
+
+function _harmonic_powers(window::Union{TophatWindow, SineWindow, HannWindow}, stride)
+    return [2abs2(_window_transform(window, k / stride)) for k in 1:_MAX_HARMONICS]
+end
+
+# Fold onto one stride so the highest sampled frequency is independent of overlap.
+function _harmonic_powers(window::AbstractWindow, stride)
     x = ((1:_HARMONIC_NODES) .- 0.5) ./ _HARMONIC_NODES
-    power = abs2.(window.(x))
-    powers = map(1:_MAX_HARMONICS) do k
-        2 * abs2(sum(power .* cispi.(-2 * k .* x ./ stride)) / sum(power))
+    power = [
+        sum(abs2(window((t + j) * stride)) for j in 0:(ceil(Int, inv(stride)) - 1))
+        for t in x
+    ]
+    normalization = sum(power)
+    isfinite(normalization) && normalization > 0 ||
+        throw(ArgumentError("window must have finite positive power"))
+    return map(1:_MAX_HARMONICS) do k
+        2 * abs2(sum(power .* cispi.(-2 * k .* x)) / normalization)
     end
+end
+
+function _overlap_harmonics(window::AbstractWindow, stride)
+    powers = _harmonic_powers(window, stride)
     return powers[1:something(findlast(>(1.0e-7), powers), 0)]
 end
 
-# Rectangular windows weight time evenly when a whole number of them overlaps everywhere.
-function _overlap_harmonics(window::TophatWindow, stride)
-    isinteger(inv(stride)) && return Float64[]
-    return invoke(_overlap_harmonics, Tuple{AbstractWindow, Any}, window, stride)
+# A rectangular window covers each instant either floor(1/h) or ceil(1/h) times.
+# Use the exact variance here because its Fourier series converges slowly.
+_noise_factor(::AbstractWindow, stride, powers) = 1 + sum(powers)
+function _noise_factor(::TophatWindow, stride, powers)
+    r = mod(inv(stride), 1)
+    return 1 + stride^2 * r * (1 - r)
 end
 
 # Average of `G(t) G(t + x)` over time and over the crossing times inside two bins, for bins

@@ -169,7 +169,13 @@ where ``c_k`` is the Fourier transform of ``w^2`` at ``k / h``, relative to ``k 
 
 averaged over the crossing times inside each frequency bin. The detector-noise variance is multiplied by the value at ``\Delta t = 0``. The mean does not change.
 
-Every ``c_k`` vanishes when the squared windows add up to a constant, as for contiguous rectangular segments, or `SineWindow` with an overlap of one half. `Full` is then unchanged. `HannWindow` with an overlap of one half has one harmonic, ``2|c_1|^2 = 1/18``.
+Every ``c_k`` with ``k \ne 0`` vanishes when the squared windows add up to a constant, as for contiguous rectangular segments, or `SineWindow` with an overlap of one half. `Full` is then unchanged. `HannWindow` with an overlap of one half has one harmonic, ``2|c_1|^2 = 1/18``.
+
+For rectangular, sine and Hann windows we compute the coefficients analytically from the
+Fourier transforms of their squared windows. For other windows we integrate the summed
+squared windows over one stride. The series keeps up to 200 harmonics, so discontinuous
+windows can have small truncation errors. For rectangular windows the detector variance
+uses the exact variance of the number of overlapping segments.
 
 `Full`, `Fixed` and `Projected` apply this factor. When it differs from one they need [`MonteCarlo`](@ref), which tracks the crossing times of each source. The ends of the observation and the leakage between frequency bins are neglected. `Segmented` supports only contiguous rectangular segments.
 

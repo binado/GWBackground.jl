@@ -38,6 +38,8 @@ using AbstractWaveforms:
     AbstractWindow,
     AlignedSpinQuadrupolarWaveformGenerator,
     FrequencyDomain,
+    HannWindow,
+    SineWindow,
     TophatWindow,
     polarizations,
     polarizations!

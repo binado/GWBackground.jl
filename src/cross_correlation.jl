@@ -89,7 +89,8 @@ function _prepare_observation(e::CrossCorrelationEstimator; mask)
     freq_vec = frequencies(e)
     overlap = _pair_overlap_matrix(e)
     npair, nfreq = size(overlap)
-    sigma = pair_correlation_uncertainty(e)
+    overlap_harmonics = _overlap_harmonics(e)
+    sigma = _pair_uncertainty(e, _noise_time(e, overlap_harmonics))
     any(isnan, sigma) &&
         throw(ArgumentError(
             "pair noise standard deviations must not be NaN; check the detector PSDs over " *
@@ -113,7 +114,7 @@ function _prepare_observation(e::CrossCorrelationEstimator; mask)
         duration = e.observation_time,
         e.window,
         stride = 1 - e.overlap,
-        overlap_harmonics = _overlap_harmonics(e),
+        overlap_harmonics,
         index,
         variance,
         overlap,

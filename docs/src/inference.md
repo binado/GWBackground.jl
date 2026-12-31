@@ -7,7 +7,7 @@ CurrentModule = GWBackground
 ## Physical units and normalization
 
 - `frequencies` are in Hz. Each frequency band is uniformly spaced; [`frequencies`](@ref)`(x)` returns the flat `Vector{Float64}` of bin centers in band order for an estimator or a measurement.
-- A [`CrossCorrelationEstimator`](@ref) fixes the [`Network`](@ref), one or more uniform frequency bands (stored in `bands`) and the segmentation: `num_segments` segments of `segment_duration` seconds. Its derived field `observation_time` is the total exposure `num_segments * segment_duration` in seconds; there is no independent time override.
+- A [`CrossCorrelationEstimator`](@ref) fixes the [`Network`](@ref), one or more uniform frequency bands (stored in `bands`) and the segmentation: `num_segments` segments of `segment_duration` seconds. Its derived field `observation_time` is the long-run exposure `num_segments * segment_duration * (1 - overlap)` in seconds; there is no independent time override.
 - Observation times, segment durations and Hubble constants may be plain numbers in seconds and km/s/Mpc, or [DynamicQuantities](https://github.com/JuliaPhysics/DynamicQuantities.jl) quantities such as `1u"yr"`. Quantities are converted where they enter and wrong dimensions throw a `DimensionError`; results are always plain numbers. For quantities in `Λ`, only `H₀` is converted.
 - `observer_merger_rate` from [`BackgroundMoments`](@ref) is the observer-frame merger rate in Hz ($\mathrm{s}^{-1}$), integrated over the redshift window of the algorithm.
 
@@ -244,7 +244,7 @@ e = CrossCorrelationEstimator(network, 5.0:1.0:200.0;
     num_segments = 328_725, segment_duration = 192.0, window = HannWindow(), overlap = 0.5)
 ```
 
-The total exposure is `num_segments * segment_duration * (1 - overlap)`. The detector-noise variance and the shot covariance account for the window and overlap; see [Windowed segments](noise-models.md#Windowed-segments). [`simulate`](@ref) and [`project_background`](@ref) place whole signals in independent segments, so they accept only the default.
+The long-run exposure is `num_segments * segment_duration * (1 - overlap)`. The elapsed span is longer by `overlap * segment_duration`. The model neglects the ends of the run, so use many segments when they overlap. The detector-noise variance and the shot covariance account for the window and overlap; see [Windowed segments](noise-models.md#Windowed-segments). [`simulate`](@ref) and [`project_background`](@ref) place whole signals in independent segments, so they accept only the default.
 
 ## Pair-major counted mask ordering
 
