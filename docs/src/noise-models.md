@@ -145,8 +145,12 @@ indefinite covariances and are unavailable in the public API.
 We approximate each crossing time as uniform between the two bin-edge times. The two
 draws are independent even within the same bin, so the diagonal can also decrease.
 Wide bins where the chirp rate varies appreciably can violate this approximation.
-The default [`pn_time_to_coalescence`](@ref) describes inspiral only. Supply
-`time_to_coalescence` for other timing models. Preparation evaluates each source at each
+By default we subtract the [`pn_time_to_coalescence`](@ref) value at Schwarzschild ISCO
+from the 2PN time below ISCO. All higher frequencies are assigned zero remaining time.
+This treats merger and ringdown as instantaneous. Only differences of crossing times enter
+the covariance, so the subtraction cancels for bins entirely below ISCO. For a waveform-specific
+model pass `time_to_coalescence(f, m₁, m₂)` as a keyword to `ShotNoise.Segmented`.
+Preparation evaluates each source at each
 redshift node and weights every frequency pair once.
 
 [`simulate`](@ref) and [`project_background`](@ref) place each whole waveform into one
@@ -171,11 +175,24 @@ averaged over the crossing times inside each frequency bin. The detector-noise v
 
 Every ``c_k`` with ``k \ne 0`` vanishes when the squared windows add up to a constant, as for contiguous rectangular segments, or `SineWindow` with an overlap of one half. `Full` is then unchanged. `HannWindow` with an overlap of one half has one harmonic, ``2|c_1|^2 = 1/18``.
 
-For rectangular, sine and Hann windows we compute the coefficients analytically from the
-Fourier transforms of their squared windows. For other windows we integrate the summed
-squared windows over one stride. The series keeps up to 200 harmonics, so discontinuous
-windows can have small truncation errors. For rectangular windows the detector variance
-uses the exact variance of the number of overlapping segments.
+For rectangular segments let ``s=h/\tau`` be the stride in segment units, ``r`` the
+fractional part of ``1/s``, and ``d`` the fractional part of ``\Delta t/h``. Coverage
+alternates between two adjacent integers. Its normalized autocorrelation is
+
+```math
+1+s^2\left[\max(0,r-d)+\max(0,r+d-1)-r^2\right].
+```
+
+We integrate this periodic triangle exactly over both crossing intervals. For sine and
+Hann windows we use analytic Fourier coefficients. For other windows we sample the
+summed squared windows over one stride and compute the detector variance directly
+from the samples. The shot covariance retains up to 200 Fourier harmonics for
+nonrectangular windows, which can miss rapid variations in custom windows.
+
+For uneven time weighting, pass the same `time_to_coalescence` keyword to
+[`distribution`](@ref) and [`shot_noise_components`](@ref) to override the ISCO
+approximation. The callback takes frequency in Hz and detector-frame masses in
+solar masses and returns seconds. A taper alone can require timing even at zero overlap.
 
 `Full`, `Fixed` and `Projected` apply this factor. When it differs from one they need [`MonteCarlo`](@ref), which tracks the crossing times of each source. The ends of the observation and the leakage between frequency bins are neglected. `Segmented` supports only contiguous rectangular segments.
 
@@ -432,7 +449,7 @@ and use them to compute ``y`` at each proposal.
 
 When compression is unavailable, the sampler evaluates the likelihood
 directly. If you infer intrinsic population parameters with importance
-weights and want to include shot noise, use `Full` or `Fixed`.
+weights and want to include shot noise, use `Full` or `Fixed` with even time weighting.
 `ShotNoise.Projected` and `ShotNoise.Segmented` raise an `ArgumentError` with `ImportanceSampling`.
 
 ## Physical shot-noise budget
@@ -453,9 +470,11 @@ where ``M`` is the raw intensity second moment per unit time, ``QQ+UU`` is retur
 
 ## Optimal amplitude weights
 
-`amplitude_weights(family, Λ)` returns weights ``w = \Sigma^{-1}\mu / (\mu^T\Sigma^{-1}\mu)`` with unit response ``w^T\mu = 1``, for every strategy. `None` divides by the diagonal, `Full` solves densely, `Fixed` reuses the cached factor and `Projected` solves in the whitened reduced basis without rebuilding the dense covariance. `amplitude_weights(μ, Σ)` reuses a mean and covariance you already computed, and a zero response throws an `ArgumentError`. The amplitude estimate from a data vector `x` is `dot(w, x)`, with variance `dot(w, Σ, w)`.
+`amplitude_weights(family, Λ)` returns weights ``w = \Sigma^{-1}\mu / (\mu^T\Sigma^{-1}\mu)`` with unit response ``w^T\mu = 1``, for every strategy. `None` divides by the diagonal, `Full` and `Segmented` solve densely, `Fixed` reuses the cached factor and `Projected` solves in the whitened reduced basis without rebuilding the dense covariance. `amplitude_weights(μ, Σ)` reuses a mean and covariance you already computed, and a zero response throws an `ArgumentError`. The amplitude estimate from a data vector `x` is `dot(w, x)`, with variance `dot(w, Σ, w)`.
 
 ## Choosing a variant
+
+Uneven time weighting requires `MonteCarlo` for `Full`, `Fixed` and `Projected`.
 
 | Variant | Covariance | QR compression | When to use it |
 |:--|:--|:--|:--|

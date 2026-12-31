@@ -38,3 +38,10 @@ This is ``-\Psi'(f)/2\pi`` for the TaylorF2 phase ``\Psi`` at the same order.
     )
     return 5 * M / (256 * η * v^8) * series
 end
+
+# Approximate all post-inspiral power as arriving at Schwarzschild ISCO.
+function _isco_time(f, m₁, m₂)
+    cutoff = ISCO_ALPHA / ((m₁ + m₂) * SOLAR_MASS_IN_SECONDS)
+    f >= cutoff && return 0.0
+    return pn_time_to_coalescence(f, m₁, m₂) - pn_time_to_coalescence(cutoff, m₁, m₂)
+end

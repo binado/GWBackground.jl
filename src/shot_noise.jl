@@ -1,7 +1,7 @@
 """Preparation strategies for catalog shot noise in a Gaussian family from [`distribution`](@ref GWBackground.distribution)."""
 module ShotNoise
 
-using ..GWBackground: pn_time_to_coalescence
+using ..GWBackground: _isco_time
 
 """Ignore catalog shot noise; include detector noise only."""
     struct None end
@@ -9,13 +9,12 @@ using ..GWBackground: pn_time_to_coalescence
 """
     Evaluate the full population-dependent shot covariance at every proposal.
 
-    An estimator whose overlapping windows weight time unevenly requires the `MonteCarlo`
-    background, for this and every strategy but `None`.
+    Uneven time weighting requires `MonteCarlo` for `Full`, `Fixed` and `Projected`.
     """
     struct Full end
 
 """
-        Segmented(; lags = :all, time_to_coalescence = pn_time_to_coalescence)
+        Segmented(; lags = :all, time_to_coalescence = _isco_time)
 
     Shot covariance for contiguous rectangular segments. `lags = :all` includes correlations
     across segments and accounts for the finite observation. `lags = :zero` treats segments
@@ -23,7 +22,7 @@ using ..GWBackground: pn_time_to_coalescence
 
     `time_to_coalescence(f, m₁, m₂)` returns the seconds left before coalescence at frequency
     `f` in Hz for detector-frame masses in solar masses. It can be called concurrently and defaults to
-    [`pn_time_to_coalescence`](@ref GWBackground.pn_time_to_coalescence).
+    2PN time remaining to Schwarzschild ISCO, zero above it.
 
     Each source contributes at the instant it crosses a frequency, and crossings are uniform in
     time within a frequency bin. Requires the `MonteCarlo` background and an estimator with
@@ -33,10 +32,7 @@ using ..GWBackground: pn_time_to_coalescence
     lags::Symbol
     time_to_coalescence::T
 
-    function Segmented(;
-        lags::Symbol = :all,
-        time_to_coalescence::T = pn_time_to_coalescence,
-    ) where {T}
+    function Segmented(; lags::Symbol = :all, time_to_coalescence::T = _isco_time) where {T}
         lags in (:all, :zero) || throw(ArgumentError("lags must be :all or :zero"))
         return new{T}(lags, time_to_coalescence)
     end
@@ -205,7 +201,7 @@ function _prepare_shot_noise(
 end
 
 """
-    shot_noise_components(estimator, background, Λ::NamedTuple; mask = nothing)
+    shot_noise_components(estimator, background, Λ::NamedTuple; mask = nothing, time_to_coalescence = _isco_time)
         -> (; count, intensity, linear, circular)
 
 Physical split of the `ShotNoise.Full()` shot covariance of `distribution(estimator,
@@ -222,6 +218,9 @@ shot component of [`covariance_components`](@ref):
 The weights are the [`inclination_moments`](@ref) of `inclination(background)`, ``1/71`` and
 ``69/71`` for [`QuadrupolarInclination`](@ref).
 
+Window timing follows [`distribution`](@ref). The count term uses the mean time weight of one.
+Variation with crossing time contributes to `intensity`.
+
 Every matrix is zero when the merger rate is zero. The diagnostic is computed on demand
 and does not add work to regular families or likelihood evaluations. `background` must
 support [`BackgroundMoments`](@ref) and have an [`inclination`](@ref) method.
@@ -231,8 +230,9 @@ function shot_noise_components(
     background,
     Λ::NamedTuple;
     mask = nothing,
+    time_to_coalescence = _isco_time,
 )
-    observation = _prepare_observation(e; mask)
+    observation = _prepare_observation(e; mask, time_to_coalescence)
     (; index, duration, frequencies, overlap) = observation
     moments = _observed_moments(background, observation)(Λ)
     rate = moments.observer_merger_rate

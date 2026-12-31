@@ -185,7 +185,7 @@ _segment_centers(e::CrossCorrelationEstimator) = range(
 
 # Whole waveforms in independent segments cannot represent windows or overlaps.
 function _check_contiguous(e::CrossCorrelationEstimator)
-    e.window isa TophatWindow && iszero(e.overlap) ||
+    _contiguous(e.window, e.overlap) ||
         throw(ArgumentError(
             "simulation requires contiguous segments with TophatWindow(); got $(e.window) " *
                 "with overlap $(e.overlap)",
@@ -538,6 +538,7 @@ frequency-domain waveform `generator`. It runs these stages:
 4. [`split_events_into_segments`](@ref) and [`project_background`](@ref) with the same `rng`
    and remaining keywords.
 
+Windowed or overlapping segments raise an `ArgumentError`.
 Every random stage draws from `rng` in that order, so the measurement replays from an equal
 RNG state.
 """

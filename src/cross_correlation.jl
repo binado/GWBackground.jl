@@ -4,6 +4,7 @@
         background;
         mask = nothing,
         shot_noise = ShotNoise.None(),
+        time_to_coalescence = _isco_time,
     )
 
 Prepare the Gaussian family of the counted cross-correlation vector for `background`
@@ -11,6 +12,11 @@ observed with `estimator`. The estimator sets the frequencies for [`BackgroundSp
 or [`BackgroundMoments`](@ref). The network, frequency
 grid and exposure come from the estimator; shot-noise covariances use its total observing
 time `observation_time` in seconds, and its window and overlap.
+
+For uneven time weighting, `Full`, `Fixed` and `Projected` require `MonteCarlo`.
+Their `time_to_coalescence(f, m₁, m₂)` callback returns seconds for Hz and detector-frame
+solar masses. The default uses 2PN up to Schwarzschild ISCO and assigns later power to
+that instant. For `Segmented`, set the callback on the strategy itself.
 
 The returned family is callable: `family(Λ)` is the multivariate Gaussian law of the
 length-`N` pair-major counted vector at hyperparameters `Λ`, so `rand(rng, family(Λ))`
@@ -38,8 +44,9 @@ function distribution(
     background;
     mask = nothing,
     shot_noise = ShotNoise.None(),
+    time_to_coalescence = _isco_time,
 )
-    observation = _prepare_observation(e; mask)
+    observation = _prepare_observation(e; mask, time_to_coalescence)
     (; frequencies, overlap, counted, index, variance) = observation
     prediction = _prepare_prediction(shot_noise, background, observation)
     shot = _prepare_shot_noise(shot_noise, background, observation)
@@ -84,13 +91,17 @@ function _pair_mask(mask::AbstractMatrix{Bool}, npair, nfreq)
     return BitMatrix(mask)
 end
 
-function _prepare_observation(e::CrossCorrelationEstimator; mask)
+function _prepare_observation(
+    e::CrossCorrelationEstimator;
+    mask,
+    time_to_coalescence = _isco_time,
+)
     network = e.network
     freq_vec = frequencies(e)
     overlap = _pair_overlap_matrix(e)
     npair, nfreq = size(overlap)
-    overlap_harmonics = _overlap_harmonics(e)
-    sigma = _pair_uncertainty(e, _noise_time(e, overlap_harmonics))
+    weight = _overlap_weight(e)
+    sigma = _pair_uncertainty(e, _noise_time(e, weight))
     any(isnan, sigma) &&
         throw(ArgumentError(
             "pair noise standard deviations must not be NaN; check the detector PSDs over " *
@@ -113,8 +124,9 @@ function _prepare_observation(e::CrossCorrelationEstimator; mask)
         e.segment_duration,
         duration = e.observation_time,
         e.window,
-        stride = 1 - e.overlap,
-        overlap_harmonics,
+        segment_overlap = e.overlap,
+        time_to_coalescence,
+        weight,
         index,
         variance,
         overlap,

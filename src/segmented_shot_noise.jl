@@ -141,13 +141,13 @@ function _segmented_node_moments(
         moment .*= prepared.intensity_scale[node]^2 / length(masses)
         LinearAlgebra.copytri!(moment, 'U')
     end
-    return _SegmentedNodeMoments(moments)
+    return _WeightedNodeMoments(moments)
 end
 
 function _add_node_second_moment!(
     moment,
     ::_PreparedIntensityCatalog,
-    nodes::_SegmentedNodeMoments,
+    nodes::_WeightedNodeMoments,
     node,
     weight,
 )
@@ -157,7 +157,7 @@ end
 
 function _second_moment(
     prepared::_PreparedIntensityCatalog,
-    nodes::_SegmentedNodeMoments,
+    nodes::_WeightedNodeMoments,
     second_moment_weights,
 )
     nfreq, _, nnode = size(nodes.values)
@@ -189,8 +189,8 @@ _weighted_moments(background, observation, time_to_coalescence, weight) = throw(
 )
 
 function _prepare_prediction(strategy::ShotNoise.Segmented, background, observation)
-    (; num_segments, window, stride) = observation
-    window isa TophatWindow && isone(stride) ||
+    (; num_segments, window, segment_overlap) = observation
+    _contiguous(window, segment_overlap) ||
         throw(ArgumentError(
             "ShotNoise.Segmented requires contiguous segments with TophatWindow()",
         ))

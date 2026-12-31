@@ -134,6 +134,9 @@ struct CrossCorrelationEstimator{B <: Tuple, W <: AbstractWindow}
             throw(ArgumentError("start_time must be a finite, nonnegative GPS time"))
         overlap = Float64(overlap)
         0 <= overlap < 1 || throw(ArgumentError("overlap must be in [0, 1)"))
+        num_segments == 1 &&
+            !iszero(overlap) &&
+            throw(ArgumentError("overlap requires at least two segments"))
         checked = _normalize_bands(bands)
         return new{typeof(checked), typeof(window)}(
             network,
@@ -228,14 +231,13 @@ Flat `Vector{Float64}` of bin centers in Hz, in band order.
 """
 frequencies(e::CrossCorrelationEstimator) = _flatten_bands(e.bands)
 
-_overlap_harmonics(e::CrossCorrelationEstimator) = _overlap_harmonics(
-    e.window,
-    1 - e.overlap,
-)
+_overlap_weight(e::CrossCorrelationEstimator) = _overlap_weight(e.window, 1 - e.overlap)
 
 # Observing time of evenly weighted data with the same detector-noise variance, in seconds.
-_noise_time(e::CrossCorrelationEstimator, powers) = e.observation_time /
-    _noise_factor(e.window, 1 - e.overlap, powers)
+_noise_time(e::CrossCorrelationEstimator, weight) = isnothing(weight) ?
+    e.observation_time :
+    e.observation_time / weight.noise_factor
+_contiguous(window, overlap) = window isa TophatWindow && iszero(overlap)
 
 """
     pair_correlation_uncertainty(estimator::CrossCorrelationEstimator) -> Matrix{Float64}
@@ -246,7 +248,7 @@ window and overlap.
 """
 pair_correlation_uncertainty(e::CrossCorrelationEstimator) = _pair_uncertainty(
     e,
-    _noise_time(e, _overlap_harmonics(e)),
+    _noise_time(e, _overlap_weight(e)),
 )
 
 function _pair_uncertainty(e, observation_time)
@@ -267,7 +269,7 @@ Noise standard deviation of the network estimate of ``S_h`` in every bin of
 Each band uses its own bin width.
 """
 function spectrum_uncertainty(e::CrossCorrelationEstimator)
-    observation_time = _noise_time(e, _overlap_harmonics(e))
+    observation_time = _noise_time(e, _overlap_weight(e))
     return reduce(
         vcat,
         map(

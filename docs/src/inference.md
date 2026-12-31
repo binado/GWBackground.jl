@@ -244,7 +244,7 @@ e = CrossCorrelationEstimator(network, 5.0:1.0:200.0;
     num_segments = 328_725, segment_duration = 192.0, window = HannWindow(), overlap = 0.5)
 ```
 
-The long-run exposure is `num_segments * segment_duration * (1 - overlap)`. The elapsed span is longer by `overlap * segment_duration`. The model neglects the ends of the run, so use many segments when they overlap. The detector-noise variance and the shot covariance account for the window and overlap; see [Windowed segments](noise-models.md#Windowed-segments). [`simulate`](@ref) and [`project_background`](@ref) place whole signals in independent segments, so they accept only the default.
+Positive overlap requires at least two segments. The long-run exposure is `num_segments * segment_duration * (1 - overlap)`. The elapsed span is longer by `overlap * segment_duration`. The model neglects the ends of the run, so use many segments when they overlap. The detector-noise variance and the shot covariance account for the window and overlap; see [Windowed segments](noise-models.md#Windowed-segments). [`simulate`](@ref) and [`project_background`](@ref) place whole signals in independent segments, so they accept only the default.
 
 ## Pair-major counted mask ordering
 
@@ -257,7 +257,7 @@ The long-run exposure is `num_segments * segment_duration * (1 - overlap)`. The 
 
 ## Shot-noise variants and likelihoods
 
-The default `ShotNoise.None()` uses detector noise alone. `ShotNoise.Full()` is the reference for proposal-dependent shot covariance. `ShotNoise.Fixed(Λ₀)` and `ShotNoise.Projected(Λ₀; rank = 40)` approximate it. `ShotNoise.Segmented()` accounts for finite observation edges, while `ShotNoise.Segmented(lags = :zero)` keeps only same-segment crossings. All four require a background with [`BackgroundMoments`](@ref) and [`inclination`](@ref). The projected and segmented variants require [`MonteCarlo`](@ref).
+The default `ShotNoise.None()` uses detector noise alone. `ShotNoise.Full()` is the reference for proposal-dependent shot covariance. `ShotNoise.Fixed(Λ₀)` and `ShotNoise.Projected(Λ₀; rank = 40)` approximate it. `ShotNoise.Segmented()` accounts for finite observation edges, while `ShotNoise.Segmented(lags = :zero)` keeps only same-segment crossings. All four require a background with [`BackgroundMoments`](@ref) and [`inclination`](@ref). The projected and segmented variants require [`MonteCarlo`](@ref). Uneven time weighting also requires `MonteCarlo` for `Full` and `Fixed`, even for a Hann taper with zero overlap. `Segmented` accepts only contiguous rectangular segments.
 
 Bind a measurement or a `(P, F)` cross-correlation matrix `X` to `family` with [`likelihood`](@ref)`(family, measurement)` or `likelihood(family, X)`, and score proposals with `loglikelihood(ℒ, Λ)`. See [Noise models and shot-noise variants](noise-models.md) for the mathematical details and automatic QR compression.
 

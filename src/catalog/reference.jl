@@ -360,7 +360,7 @@ end
 
 # Second moments on the observed grid at each redshift node, `(nfreq, nfreq, nnode)`, already
 # weighted by the time between the crossings of two bins.
-struct _SegmentedNodeMoments
+struct _WeightedNodeMoments
     values::Array{Float64, 3}
 end
 
@@ -368,7 +368,7 @@ end
 # `nothing` when the weights depend on `Λ`.
 struct _CatalogMomentsSolver{
     P <: _PreparedIntensityCatalog,
-    G <: Union{Nothing, Matrix{Float64}, _SegmentedNodeMoments},
+    G <: Union{Nothing, Matrix{Float64}, _WeightedNodeMoments},
 }
     prepared::P
     gram::G
