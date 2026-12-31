@@ -35,8 +35,10 @@ using PDMats: PDMat
 using Random
 using AbstractWaveforms:
     AbstractWaveformGenerator,
+    AbstractWindow,
     AlignedSpinQuadrupolarWaveformGenerator,
     FrequencyDomain,
+    TophatWindow,
     polarizations,
     polarizations!
 using GWDetectors: Detector, antenna_pattern, detector_tensor, project!
@@ -62,6 +64,7 @@ include("detector/stokes.jl")
 include("detector/effective_psd.jl")
 include("detector/observation.jl")
 include("inspiral.jl")
+include("segment_overlap.jl")
 include("estimator.jl")
 include("simulation.jl")
 include("plotting.jl")

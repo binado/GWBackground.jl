@@ -233,6 +233,19 @@ The default is one, as in general relativity, whatever parameters `Λ` holds. Th
 
 A family from [`distribution`](@ref) is also a function of `Λ`. `family(Λ)` is a multivariate normal, so `mean`, `cov`, `var`, `logpdf` and `rand` from Distributions.jl apply to it, in pair-major counted order. [`expected_cross_correlation`](@ref)`(family, Λ)` gives the mean as a `P × F` matrix instead, including the entries that are not counted. The matrix type of `cov` depends on the shot-noise strategy; use `Matrix(cov(family(Λ)))` for a plain one.
 
+## Windows and overlapping segments
+
+Segments are rectangular and contiguous by default. Pass an `AbstractWaveforms` window and the fraction of a segment shared with the next one to change that:
+
+```julia
+using AbstractWaveforms: HannWindow
+
+e = CrossCorrelationEstimator(network, 5.0:1.0:200.0;
+    num_segments = 328_725, segment_duration = 192.0, window = HannWindow(), overlap = 0.5)
+```
+
+The total exposure is `num_segments * segment_duration * (1 - overlap)`. The detector-noise variance and the shot covariance account for the window and overlap; see [Windowed segments](noise-models.md#Windowed-segments). [`simulate`](@ref) and [`project_background`](@ref) place whole signals in independent segments, so they accept only the default.
+
 ## Pair-major counted mask ordering
 
 [`distribution`](@ref)`(estimator, background; mask = nothing, shot_noise = ShotNoise.None())` prepares the family once from the estimator's network, grid and exposure, an optional `mask` and a `shot_noise` strategy:

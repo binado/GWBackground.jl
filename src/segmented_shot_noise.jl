@@ -101,12 +101,13 @@ function _source_at_node!(
     return nothing
 end
 
-# Lag-weighted second moments of the equally weighted catalog, one matrix per redshift node.
+# Second moments of the equally weighted catalog, weighted by the time between crossings, one
+# matrix per redshift node.
 function _segmented_node_moments(
     prepared::_PreparedIntensityCatalog,
     grid,
     time_to_coalescence,
-    weight::_LagWeight,
+    weight,
 )
     nfreq, nnode = size(prepared.interp_index)
     masses = _reference_masses(prepared.catalog)
@@ -143,6 +144,17 @@ function _segmented_node_moments(
     return _SegmentedNodeMoments(moments)
 end
 
+function _add_node_second_moment!(
+    moment,
+    ::_PreparedIntensityCatalog,
+    nodes::_SegmentedNodeMoments,
+    node,
+    weight,
+)
+    moment .+= weight .* view(nodes.values, :, :, node)
+    return moment
+end
+
 function _second_moment(
     prepared::_PreparedIntensityCatalog,
     nodes::_SegmentedNodeMoments,
@@ -153,27 +165,38 @@ function _second_moment(
     return _inclination_moments(prepared).mean_square .* reshape(moment, nfreq, nfreq)
 end
 
-function _prepare_prediction(
-    strategy::ShotNoise.Segmented,
+# Moments with every source weighted by `weight(x, a, b)`, for crossings `x` segments apart in
+# bins that last `2a` and `2b` segments.
+function _weighted_moments(
     background::CBCBackground{<:MonteCarlo},
     observation,
+    time_to_coalescence,
+    weight,
 )
-    (; frequencies, bin_widths, num_segments) = observation
+    (; frequencies, bin_widths) = observation
     all(bin_widths .< 2 .* frequencies) ||
         throw(ArgumentError("every frequency bin must lie at positive frequencies"))
     prepared = _prepare_catalog(background, frequencies)
-    nodes = _segmented_node_moments(
-        prepared,
-        observation,
-        strategy.time_to_coalescence,
-        _LagWeight(num_segments, strategy.lags === :all ? num_segments - 1 : 0),
-    )
+    nodes = _segmented_node_moments(prepared, observation, time_to_coalescence, weight)
     return BackgroundMoments(_CatalogMomentsSolver(prepared, nodes))
 end
 
-_prepare_prediction(::ShotNoise.Segmented, background, observation) = throw(ArgumentError(
-    "ShotNoise.Segmented requires a CBCBackground with MonteCarlo, got $(_background_name(background))",
-))
+_weighted_moments(background, observation, time_to_coalescence, weight) = throw(
+    ArgumentError(
+        "weighting sources by their crossing times requires a CBCBackground with MonteCarlo, " *
+            "got $(_background_name(background))",
+    ),
+)
+
+function _prepare_prediction(strategy::ShotNoise.Segmented, background, observation)
+    (; num_segments, window, stride) = observation
+    window isa TophatWindow && isone(stride) ||
+        throw(ArgumentError(
+            "ShotNoise.Segmented requires contiguous segments with TophatWindow()",
+        ))
+    weight = _LagWeight(num_segments, strategy.lags === :all ? num_segments - 1 : 0)
+    return _weighted_moments(background, observation, strategy.time_to_coalescence, weight)
+end
 
 # The moments already carry the lag weights, so the covariance is assembled as for `Full`.
 _prepare_shot_noise(::ShotNoise.Segmented, background, observation) = _prepare_shot_noise(

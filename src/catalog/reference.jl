@@ -359,12 +359,12 @@ struct _CatalogSpectrumSolver{P <: _PreparedIntensityCatalog}
 end
 
 # Second moments on the observed grid at each redshift node, `(nfreq, nfreq, nnode)`, already
-# weighted by the segment lags of `ShotNoise.Segmented`.
+# weighted by the time between the crossings of two bins.
 struct _SegmentedNodeMoments
     values::Array{Float64, 3}
 end
 
-# `gram` is the equal-weight Gram matrix, its lag-weighted counterpart on the observed grid, or
+# `gram` is the equal-weight Gram matrix, its time-weighted counterpart on the observed grid, or
 # `nothing` when the weights depend on `Λ`.
 struct _CatalogMomentsSolver{
     P <: _PreparedIntensityCatalog,

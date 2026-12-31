@@ -6,7 +6,12 @@ using ..GWBackground: pn_time_to_coalescence
 """Ignore catalog shot noise; include detector noise only."""
     struct None end
 
-"""Evaluate the full population-dependent shot covariance at every proposal."""
+"""
+    Evaluate the full population-dependent shot covariance at every proposal.
+
+    An estimator whose overlapping windows weight time unevenly requires the `MonteCarlo`
+    background, for this and every strategy but `None`.
+    """
     struct Full end
 
 """
@@ -21,7 +26,8 @@ using ..GWBackground: pn_time_to_coalescence
     [`pn_time_to_coalescence`](@ref GWBackground.pn_time_to_coalescence).
 
     Each source contributes at the instant it crosses a frequency, and crossings are uniform in
-    time within a frequency bin. Requires the `MonteCarlo` background.
+    time within a frequency bin. Requires the `MonteCarlo` background and an estimator with
+    `TophatWindow()` and no overlap.
     """
     struct Segmented{T}
     lags::Symbol
@@ -120,9 +126,9 @@ _prepare_prediction(
     background,
     observation,
 ) = BackgroundSpectrum(background, observation.frequencies)
-_prepare_prediction(::ShotNoise.Full, background, observation) = BackgroundMoments(
+_prepare_prediction(::ShotNoise.Full, background, observation) = _observed_moments(
     background,
-    observation.frequencies,
+    observation,
 )
 
 _prepare_shot_noise(::ShotNoise.None, background, observation) = _NoShotNoise()
@@ -137,7 +143,7 @@ end
 
 function _prepare_shot_noise(strategy::ShotNoise.Fixed, background, observation)
     (; network, frequencies, duration, index, variance) = observation
-    moment = BackgroundMoments(background, frequencies)(
+    moment = _observed_moments(background, observation)(
         strategy.fiducials,
     ).intensity_second_moment_rate
     overlap = _connected_stokes_overlap(network, frequencies, inclination(background))
@@ -166,7 +172,7 @@ function _prepare_shot_noise(
     std = sqrt.(variance.diag)
     whitening = inv.(std)
 
-    (; prepared, gram) = BackgroundMoments(background, frequencies).solver
+    (; prepared, gram) = _observed_moments(background, observation).solver
     state = _redshift_integrand(prepared, strategy.fiducials)
     weights = _second_moment_weights(prepared, state, _distance_solution(prepared, state))
     moment = _second_moment(prepared, gram, weights)
@@ -226,8 +232,9 @@ function shot_noise_components(
     Λ::NamedTuple;
     mask = nothing,
 )
-    (; index, duration, frequencies, overlap) = _prepare_observation(e; mask)
-    moments = BackgroundMoments(background, frequencies)(Λ)
+    observation = _prepare_observation(e; mask)
+    (; index, duration, frequencies, overlap) = observation
+    moments = _observed_moments(background, observation)(Λ)
     rate = moments.observer_merger_rate
     moment = moments.intensity_second_moment_rate
     n = length(index)

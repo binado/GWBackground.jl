@@ -153,6 +153,26 @@ redshift node and weights every frequency pair once.
 segment. Their connected covariance corresponds to `Full`. The sharp-crossing model
 neglects boundary splitting, tapering and overlap.
 
+## Windowed segments
+
+With a window ``w`` and segments that start every ``h``, the average over segments weights the instant ``t`` by
+
+```math
+G(t) = \frac{\sum_s w^2(t - s h)}{\left\langle \sum_s w^2 \right\rangle} = \sum_k c_k\, e^{2\pi i k t / h},
+```
+
+where ``c_k`` is the Fourier transform of ``w^2`` at ``k / h``, relative to ``k = 0``. A source crosses ``f`` and ``f'`` a time ``\Delta t = u(f) - u(f')`` apart, so its contribution to the shot covariance is multiplied by
+
+```math
+\langle G(t)\, G(t + \Delta t) \rangle = 1 + 2 \sum_{k \ge 1} |c_k|^2 \cos\frac{2\pi k \Delta t}{h},
+```
+
+averaged over the crossing times inside each frequency bin. The detector-noise variance is multiplied by the value at ``\Delta t = 0``. The mean does not change.
+
+Every ``c_k`` vanishes when the squared windows add up to a constant, as for contiguous rectangular segments, or `SineWindow` with an overlap of one half. `Full` is then unchanged. `HannWindow` with an overlap of one half has one harmonic, ``2|c_1|^2 = 1/18``.
+
+`Full`, `Fixed` and `Projected` apply this factor. When it differs from one they need [`MonteCarlo`](@ref), which tracks the crossing times of each source. The ends of the observation and the leakage between frequency bins are neglected. `Segmented` supports only contiguous rectangular segments.
+
 ## Fixed shot noise: `ShotNoise.Fixed(Λ₀)`
 
 Choose a reference population ``\Lambda_0`` and factor its covariance once.

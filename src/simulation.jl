@@ -183,7 +183,18 @@ _segment_centers(e::CrossCorrelationEstimator) = range(
     length = e.num_segments,
 )
 
+# Whole waveforms in independent segments cannot represent windows or overlaps.
+function _check_contiguous(e::CrossCorrelationEstimator)
+    e.window isa TophatWindow && iszero(e.overlap) ||
+        throw(ArgumentError(
+            "simulation requires contiguous segments with TophatWindow(); got $(e.window) " *
+                "with overlap $(e.overlap)",
+        ))
+    return nothing
+end
+
 function _validate_projection(e::CrossCorrelationEstimator, outside::Symbol)
+    _check_contiguous(e)
     outside in (:error, :zero) || throw(ArgumentError("outside must be :error or :zero"))
     for band in e.bands
         modes = _band_modes(e, band)
@@ -320,8 +331,9 @@ thread count, not the number of segments. Results differ across thread counts on
 summation roundoff.
 
 Throws a `DimensionMismatch` when the number of segments differs from
-`estimator.num_segments`, and an `ArgumentError` for an invalid `outside` or bins that do
-not hold a positive whole number of segment Fourier modes. Worker failures propagate.
+`estimator.num_segments`, and an `ArgumentError` for windowed or overlapping segments, an
+invalid `outside` or bins that do not hold a positive whole number of segment Fourier modes.
+Worker failures propagate.
 """
 function project_background(
     rng::AbstractRNG,
@@ -538,6 +550,7 @@ function simulate(
     detector_noise::Bool = false,
     outside::Symbol = :error,
 )::CrossCorrelationMeasurement
+    _check_contiguous(estimator)
     T = estimator.segment_duration
     redshifts = pop[:redshift]
     counts = draw_num_events_per_segment(

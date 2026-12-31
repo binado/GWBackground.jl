@@ -76,13 +76,15 @@ _flatten_bands(bands::Tuple) = Float64[f for band in bands for f in band]
         num_segments,
         segment_duration,
         start_time = 0.0,
+        window = TophatWindow(),
+        overlap = 0.0,
     )
 
 Shared observing setup for the per-pair cross-correlation statistic: a detector
 [`Network`](@ref) with at least two detectors, one or more uniform frequency bands in Hz,
 and a segmentation of `num_segments` segments of `segment_duration` each, a plain
-number of seconds or a DynamicQuantities quantity such as `2048u"s"`. Segments are
-contiguous from `start_time`, the GPS time at which the first one begins. It sets the
+number of seconds or a DynamicQuantities quantity such as `2048u"s"`. Segments follow each other
+from `start_time`, the GPS time at which the first one begins. It sets the
 orientation of the Earth, so it matters for sources at fixed sky positions; for uniformly
 distributed right ascensions it does not change the statistics of a measurement.
 
@@ -91,24 +93,36 @@ becomes the single band. Estimators over the same network and segmentation compo
 `vcat(low, high)`; bands keep argument order, may leave gaps and must not overlap. Use
 [`frequencies`](@ref)`(estimator)` for the flat vector of centers in band order.
 
+Every segment is multiplied by `window`, an `AbstractWaveforms.AbstractWindow` such as
+`HannWindow()`, and shares the fraction `overlap` of its duration with the next one. The default
+is contiguous rectangular segments. Unless the squared windows of overlapping segments add up to
+a constant, some instants count more than others, which raises the detector-noise variance and
+changes the shot covariance. For `HannWindow()` with `overlap = 0.5` the noise variance rises by
+1/18; for `SineWindow()` it does not. The effect of the ends of the observation and the leakage
+between bins are neglected, so bins must be much wider than `1 / segment_duration`.
+
 The estimator borrows `network` and does no PSD or waveform work at construction. Its
-derived field `observation_time` is the total exposure `num_segments * segment_duration`
-in seconds; there is no independent time override. Rows of every pair-indexed
-quantity follow [`detector_pairs`](@ref)`(network)`.
+derived field `observation_time` is the total exposure
+`num_segments * segment_duration * (1 - overlap)` in seconds; there is no independent time
+override. Rows of every pair-indexed quantity follow [`detector_pairs`](@ref)`(network)`.
 """
-struct CrossCorrelationEstimator{B <: Tuple}
+struct CrossCorrelationEstimator{B <: Tuple, W <: AbstractWindow}
     network::Network
     bands::B
     num_segments::Int
     segment_duration::Float64
     observation_time::Float64
     start_time::Float64
+    window::W
+    overlap::Float64
     function CrossCorrelationEstimator(
         network::Network,
         bands::Tuple;
         num_segments::Integer,
         segment_duration::_RealOrQuantity,
         start_time::_RealOrQuantity = 0.0,
+        window::AbstractWindow = TophatWindow(),
+        overlap::Real = 0.0,
     )
         length(network.names) >= 2 ||
             throw(ArgumentError("at least two detectors required"))
@@ -118,14 +132,17 @@ struct CrossCorrelationEstimator{B <: Tuple}
         start = Float64(_seconds(start_time))
         isfinite(start) && start >= 0 ||
             throw(ArgumentError("start_time must be a finite, nonnegative GPS time"))
+        0 <= overlap < 1 || throw(ArgumentError("overlap must be in [0, 1)"))
         checked = _normalize_bands(bands)
-        return new{typeof(checked)}(
+        return new{typeof(checked), typeof(window)}(
             network,
             checked,
             num_segments,
             seconds,
-            num_segments * seconds,
+            num_segments * seconds * (1 - overlap),
             start,
+            window,
+            overlap,
         )
     end
 end
@@ -136,6 +153,8 @@ function CrossCorrelationEstimator(
     num_segments::Integer,
     segment_duration::_RealOrQuantity,
     start_time::_RealOrQuantity = 0.0,
+    window::AbstractWindow = TophatWindow(),
+    overlap::Real = 0.0,
 )
     return CrossCorrelationEstimator(
         network,
@@ -143,6 +162,8 @@ function CrossCorrelationEstimator(
         num_segments,
         segment_duration,
         start_time,
+        window,
+        overlap,
     )
 end
 
@@ -164,7 +185,9 @@ function _check_composable(a::CrossCorrelationEstimator, b::CrossCorrelationEsti
         throw(ArgumentError("estimators must share the same detector noise curves"))
     a.num_segments == b.num_segments &&
         a.segment_duration == b.segment_duration &&
-        a.start_time == b.start_time ||
+        a.start_time == b.start_time &&
+        a.window == b.window &&
+        a.overlap == b.overlap ||
         throw(ArgumentError("estimators must share the same segmentation"))
     return nothing
 end
@@ -191,6 +214,8 @@ function Base.vcat(a::CrossCorrelationEstimator, rest::CrossCorrelationEstimator
         num_segments = a.num_segments,
         segment_duration = a.segment_duration,
         start_time = a.start_time,
+        window = a.window,
+        overlap = a.overlap,
     )
 end
 
@@ -202,12 +227,21 @@ Flat `Vector{Float64}` of bin centers in Hz, in band order.
 """
 frequencies(e::CrossCorrelationEstimator) = _flatten_bands(e.bands)
 
+_overlap_harmonics(e::CrossCorrelationEstimator) = _overlap_harmonics(
+    e.window,
+    1 - e.overlap,
+)
+
+# Observing time of evenly weighted data with the same detector-noise variance, in seconds.
+_noise_time(e::CrossCorrelationEstimator) = e.observation_time /
+    (1 + sum(_overlap_harmonics(e)))
+
 """
     pair_correlation_uncertainty(estimator::CrossCorrelationEstimator) -> Matrix{Float64}
 
 Detector-only per-pair noise standard deviations over the estimator's bands, with shape
-`(npair, nfreq)` in [`detector_pairs`](@ref) order, at the estimator's derived
-`observation_time`.
+`(npair, nfreq)` in [`detector_pairs`](@ref) order, for the estimator's `observation_time`,
+window and overlap.
 """
 function pair_correlation_uncertainty(e::CrossCorrelationEstimator)
     return reduce(
@@ -216,7 +250,7 @@ function pair_correlation_uncertainty(e::CrossCorrelationEstimator)
             band -> pair_correlation_uncertainty(
                 e.network,
                 band;
-                observation_time = e.observation_time,
+                observation_time = _noise_time(e),
             ),
             e.bands,
         ),
@@ -227,8 +261,8 @@ end
     spectrum_uncertainty(estimator::CrossCorrelationEstimator) -> Vector{Float64}
 
 Noise standard deviation of the network estimate of ``S_h`` in every bin of
-[`frequencies`](@ref)`(estimator)`, at the estimator's derived `observation_time`. Each band
-uses its own bin width.
+[`frequencies`](@ref)`(estimator)`, for the estimator's `observation_time`, window and overlap.
+Each band uses its own bin width.
 """
 function spectrum_uncertainty(e::CrossCorrelationEstimator)
     return reduce(
@@ -237,7 +271,7 @@ function spectrum_uncertainty(e::CrossCorrelationEstimator)
             band -> spectrum_uncertainty(
                 effective_psd(e.network, band),
                 band;
-                observation_time = e.observation_time,
+                observation_time = _noise_time(e),
             ),
             e.bands,
         ),

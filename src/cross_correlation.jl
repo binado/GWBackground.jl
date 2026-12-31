@@ -10,7 +10,7 @@ Prepare the Gaussian family of the counted cross-correlation vector for `backgro
 observed with `estimator`. The estimator sets the frequencies for [`BackgroundSpectrum`](@ref)
 or [`BackgroundMoments`](@ref). The network, frequency
 grid and exposure come from the estimator; shot-noise covariances use its total observing
-time `num_segments * segment_duration` in seconds.
+time `observation_time` in seconds, and its window and overlap.
 
 The returned family is callable: `family(Λ)` is the multivariate Gaussian law of the
 length-`N` pair-major counted vector at hyperparameters `Λ`, so `rand(rng, family(Λ))`
@@ -110,7 +110,10 @@ function _prepare_observation(e::CrossCorrelationEstimator; mask)
         bin_widths = reduce(vcat, [fill(step(band), length(band)) for band in e.bands]),
         e.num_segments,
         e.segment_duration,
-        duration = e.num_segments * e.segment_duration,
+        duration = e.observation_time,
+        e.window,
+        stride = 1 - e.overlap,
+        overlap_harmonics = _overlap_harmonics(e),
         index,
         variance,
         overlap,
