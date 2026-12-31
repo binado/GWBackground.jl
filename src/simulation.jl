@@ -165,30 +165,33 @@ struct _BinNoise{G <: AbstractRange}
     grid::G
     covered::Matrix{Bool}
     segment_duration::Float64
+    spectral_index::Float64
 end
 
-function _detector_noise(network, grid, segment_duration, outside)
+function _detector_noise(network, grid, segment_duration, spectral_index, outside)
     covered = [_covers(curve, f, step(grid)) for f in grid, curve in network.psds]
     if outside === :error && !all(covered)
         bin = findfirst(!, vec(all(covered; dims = 2)))
         throw(DomainError(grid[bin], "frequency bin outside PSD coverage"))
     end
-    return _BinNoise(network.psds, grid, covered, segment_duration)
+    return _BinNoise(network.psds, grid, covered, segment_duration, spectral_index)
 end
 
 # Start a segment from its detector noise, or from zero for quiet projection. Coefficients are
-# those of the segment's own Fourier modes, with `E|n|² = S segment_duration / 2`.
+# those of the segment's own Fourier modes, `E|n|² = w S segment_duration / 2`, so a pair has the
+# weight `w` of its mode.
 _start_segment!(strain, rng, ::Nothing) = fill!(strain, 0)
 function _start_segment!(strain, rng, noise::_BinNoise)
-    (; curves, grid, covered, segment_duration) = noise
+    (; curves, grid, covered, segment_duration, spectral_index) = noise
     for i in axes(strain, 1)
         f = grid[i] + (rand(rng) - 0.5) * step(grid)
+        w = _mode_weight(f, grid[i], spectral_index)
         for d in axes(strain, 2)
             curve = curves[d]
             S = covered[i, d] ?
                 curve(clamp(f, first(curve.frequencies), last(curve.frequencies))) :
                 0.0
-            strain[i, d] = sqrt(S * segment_duration / 2) * randn(rng, ComplexF64)
+            strain[i, d] = sqrt(w * S * segment_duration / 2) * randn(rng, ComplexF64)
         end
     end
     return strain
@@ -244,7 +247,7 @@ function _projection_band(
 )
     grid = _projection_frequencies(band)
     noise = detector_noise ?
-        _detector_noise(e.network, grid, e.segment_duration, outside) :
+        _detector_noise(e.network, grid, e.segment_duration, e.spectral_index, outside) :
         nothing
     return (; grid, coherent_weight = inv(sqrt(round(_band_modes(e, band)))), noise)
 end

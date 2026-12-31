@@ -78,6 +78,7 @@ _flatten_bands(bands::Tuple) = Float64[f for band in bands for f in band]
         start_time = 0.0,
         window = TophatWindow(),
         overlap = 0.0,
+        spectral_index = 0.0,
     )
 
 Shared observing setup for the per-pair cross-correlation statistic: a detector
@@ -101,6 +102,11 @@ changes the shot covariance. For `HannWindow()` with `overlap = 0.5` the noise v
 1/18; for `SineWindow()` it does not. The effect of the ends of the observation and the leakage
 between bins are neglected, so bins must be much wider than `1 / segment_duration`.
 
+The data in a bin are the average over its Fourier modes, with the weight ``(f/f_c)^{-\\alpha}`` at
+``f`` in the bin with center ``f_c``, where ``\\alpha`` is `spectral_index`. This makes the average of
+a spectrum ``\\propto f^\\alpha`` its value at the center, where the model is evaluated; for inspirals,
+``\\alpha = -7/3``. The weights also enter the detector-noise variance. The default is a plain average.
+
 The estimator borrows `network` and does no PSD or waveform work at construction. Its
 derived field `observation_time` is the long-run exposure
 `num_segments * segment_duration * (1 - overlap)` in seconds. The elapsed span also includes the final
@@ -115,6 +121,7 @@ struct CrossCorrelationEstimator{B <: Tuple, W <: AbstractWindow}
     start_time::Float64
     window::W
     overlap::Float64
+    spectral_index::Float64
     function CrossCorrelationEstimator(
         network::Network,
         bands::Tuple;
@@ -123,6 +130,7 @@ struct CrossCorrelationEstimator{B <: Tuple, W <: AbstractWindow}
         start_time::_RealOrQuantity = 0.0,
         window::AbstractWindow = TophatWindow(),
         overlap::Real = 0.0,
+        spectral_index::Real = 0.0,
     )
         length(network.names) >= 2 ||
             throw(ArgumentError("at least two detectors required"))
@@ -137,6 +145,7 @@ struct CrossCorrelationEstimator{B <: Tuple, W <: AbstractWindow}
         num_segments == 1 &&
             !iszero(overlap) &&
             throw(ArgumentError("overlap requires at least two segments"))
+        isfinite(spectral_index) || throw(ArgumentError("spectral_index must be finite"))
         checked = _normalize_bands(bands)
         return new{typeof(checked), typeof(window)}(
             network,
@@ -147,6 +156,7 @@ struct CrossCorrelationEstimator{B <: Tuple, W <: AbstractWindow}
             start,
             window,
             overlap,
+            spectral_index,
         )
     end
 end
@@ -159,6 +169,7 @@ function CrossCorrelationEstimator(
     start_time::_RealOrQuantity = 0.0,
     window::AbstractWindow = TophatWindow(),
     overlap::Real = 0.0,
+    spectral_index::Real = 0.0,
 )
     return CrossCorrelationEstimator(
         network,
@@ -168,6 +179,7 @@ function CrossCorrelationEstimator(
         start_time,
         window,
         overlap,
+        spectral_index,
     )
 end
 
@@ -193,6 +205,8 @@ function _check_composable(a::CrossCorrelationEstimator, b::CrossCorrelationEsti
         a.window == b.window &&
         a.overlap == b.overlap ||
         throw(ArgumentError("estimators must share the same segmentation"))
+    a.spectral_index == b.spectral_index ||
+        throw(ArgumentError("estimators must share the same spectral index"))
     return nothing
 end
 
@@ -200,7 +214,7 @@ end
     vcat(a::CrossCorrelationEstimator, rest::CrossCorrelationEstimator...)
 
 Compose estimators into one over the concatenated bands, in argument order. The estimators
-must share ordered detector names, geometry, noise curves and segmentation, and each band
+must share ordered detector names, geometry, noise curves, segmentation and spectral index, and each band
 must end at or below the next band's lower edge (gaps are allowed). A single estimator
 composes to itself, so `reduce(vcat, estimators)` and `foldl(vcat, estimators)` work for any
 number of estimators.
@@ -220,6 +234,7 @@ function Base.vcat(a::CrossCorrelationEstimator, rest::CrossCorrelationEstimator
         start_time = a.start_time,
         window = a.window,
         overlap = a.overlap,
+        spectral_index = a.spectral_index,
     )
 end
 
@@ -244,7 +259,7 @@ _contiguous(window, overlap) = window isa TophatWindow && iszero(overlap)
 
 Detector-only per-pair noise standard deviations over the estimator's bands, with shape
 `(npair, nfreq)` in [`detector_pairs`](@ref) order, for the estimator's `observation_time`,
-window and overlap. The noise is averaged over each bin.
+window, overlap and `spectral_index`. The noise is averaged over each bin.
 """
 pair_correlation_uncertainty(e::CrossCorrelationEstimator) = _pair_uncertainty(
     e,
@@ -255,7 +270,12 @@ function _pair_uncertainty(e, observation_time)
     return reduce(
         hcat,
         map(
-            band -> pair_correlation_uncertainty(e.network, band; observation_time),
+            band -> pair_correlation_uncertainty(
+                e.network,
+                band;
+                observation_time,
+                e.spectral_index,
+            ),
             e.bands,
         ),
     )

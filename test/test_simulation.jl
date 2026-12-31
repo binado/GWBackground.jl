@@ -706,7 +706,8 @@ end
     end
 
     @testset "noise lines raise the scatter of their bin" begin
-        # The line lies between the bin centers and is common to both detectors.
+        # The line lies between the bin centers and is common to both detectors. The steep
+        # weights change the uncertainty of the other bins by a factor of about 1.3.
         line = InterpolatedPSD(
             [1.0, 11.2, 11.3, 11.4, 50.0],
             [1.0, 1.0, 20.0, 1.0, 1.0] .* 1.0e-46,
@@ -717,6 +718,7 @@ end
             10.0:1.0:12.0;
             num_segments = 200,
             segment_duration = 4.0,
+            spectral_index = -20.0,
         )
         segments = [_segment() for _ in 1:200]
         rng = Xoshiro(5)

@@ -53,14 +53,19 @@ function _covers(curve::InterpolatedPSD, center, width)
         center + width / 2 - tolerance <= last(curve.frequencies)
 end
 
-# Mean of `curve₁(f) curve₂(f)` over a bin, `Inf` if a table does not cover it. The curves are
-# smooth between the points of their tables, so the quadrature runs over each interval between
-# consecutive points and resolves lines much narrower than the bin.
+# Weight of the mode at `f` in the average over a bin, so that a spectrum `∝ f^spectral_index`
+# averages to its value at the center.
+_mode_weight(f, center, spectral_index) = (f / center)^(-spectral_index)
+
+# Mean of `_mode_weight(f)² curve₁(f) curve₂(f)` over a bin, `Inf` if a table does not cover it.
+# The curves are smooth between the points of their tables, so the quadrature runs over each
+# interval between consecutive points and resolves lines much narrower than the bin.
 function _mean_noise_product(
     curve₁::InterpolatedPSD,
     curve₂::InterpolatedPSD,
     center,
     width,
+    spectral_index,
 )
     _covers(curve₁, center, width) && _covers(curve₂, center, width) || return Inf
     x₁, x₂ = curve₁.frequencies, curve₂.frequencies
@@ -74,30 +79,36 @@ function _mean_noise_product(
         middle, half = (edges[i] + edges[i - 1]) / 2, (edges[i] - edges[i - 1]) / 2
         for (x, w) in zip(nodes, weights)
             f = middle + half * x
-            total += half * w * curve₁(f) * curve₂(f)
+            weighted = _mode_weight(f, center, spectral_index)^2 * curve₁(f) * curve₂(f)
+            total += half * w * weighted
         end
     end
     return total / (high - low)
 end
 
 # Mean noise products of every detector pair in the bins of the uniform grid `f`, `(npair, nfreq)`.
-function _mean_noise_products(network::Network, f::AbstractVector{<:Real})
+function _mean_noise_products(
+    network::Network,
+    f::AbstractVector{<:Real},
+    spectral_index::Real,
+)
     width = frequency_bin_width(f)
     return [
-        _mean_noise_product(network[a].psd, network[b].psd, center, width)
+        _mean_noise_product(network[a].psd, network[b].psd, center, width, spectral_index)
         for (a, b) in detector_pairs(network), center in f
     ]
 end
 
 """
-    pair_correlation_uncertainty(network, f; observation_time) -> Matrix{Float64}
+    pair_correlation_uncertainty(network, f; observation_time, spectral_index = 0.0) -> Matrix{Float64}
 
 Detector-only per-pair cross-correlation noise standard deviations with shape
 `(npair, nfreq)` in [`detector_pairs`](@ref) order, for data averaged over the bins centered on
-the uniform grid `f`. The variance of such an average is the mean of the variances of its modes,
+the uniform grid `f` with weights ``w = (f/f_c)^{-\\alpha}``, where ``\\alpha`` is `spectral_index` (see
+[`CrossCorrelationEstimator`](@ref)),
 
 ```math
-\\sigma_{ab}^2 = \\left(\\frac{5}{2}\\right)^2 \\frac{\\langle S_a S_b \\rangle_{\\mathrm{bin}}}{2 T \\Delta f},
+\\sigma_{ab}^2 = \\left(\\frac{5}{2}\\right)^2 \\frac{\\langle w^2 S_a S_b \\rangle_{\\mathrm{bin}}}{2 T \\Delta f},
 ```
 
 so a noise line raises the uncertainty of its bin wherever in the bin it lies. Bins that a
@@ -107,28 +118,30 @@ function pair_correlation_uncertainty(
     network::Network,
     f::AbstractVector{<:Real};
     observation_time::_RealOrQuantity,
+    spectral_index::Real = 0.0,
 )
     pairs = detector_pairs(network)
     isempty(pairs) &&
         throw(ArgumentError("pair_correlation_uncertainty requires at least two detectors"))
     scale = ISOTROPIC_DETECTOR_RESPONSE * _bin_scale(f, observation_time)
-    return sqrt.(_mean_noise_products(network, f)) ./ scale
+    return sqrt.(_mean_noise_products(network, f, spectral_index)) ./ scale
 end
 
 """
-    network_spectral_density_estimator(X, network, f) -> Vector{Float64}
+    network_spectral_density_estimator(X, network, f; spectral_index = 0.0) -> Vector{Float64}
 
 Inverse-variance combination of per-pair cross-correlation estimators
 ``X_{ab}(f) = \\Gamma_{ab}(f)\\,\\bar{C}^{\\mathrm{draft}}_{ab}(f)``. Its mean is
 ``S_h(f\\mid\\Lambda)`` when ``\\mathbb{E}[X_{ab}(f)\\mid\\Lambda] = \\Gamma_{ab}(f) S_h(f\\mid\\Lambda)``.
 The variances are those of averages over the bins of the uniform grid `f`, as in
-[`pair_correlation_uncertainty`](@ref). Only pairs with finite noise and nonzero overlap
+[`pair_correlation_uncertainty`](@ref)`(network, f; observation_time, spectral_index)`. Only pairs with finite noise and nonzero overlap
 contribute. Bins with no contributing pairs return `0.0`.
 """
 function network_spectral_density_estimator(
     X::AbstractMatrix{<:Real},
     network::Network,
-    f::AbstractVector{<:Real},
+    f::AbstractVector{<:Real};
+    spectral_index::Real = 0.0,
 )
     pairs = detector_pairs(network)
     isempty(pairs) &&
@@ -137,7 +150,7 @@ function network_spectral_density_estimator(
         ))
     size(X) == (length(pairs), length(f)) ||
         throw(DimensionMismatch("X must have shape (npair, nfreq)"))
-    noise = _mean_noise_products(network, f)
+    noise = _mean_noise_products(network, f, spectral_index)
     numerator = zeros(length(f))
     denominator = zeros(length(f))
     for (p, (a, b)) in enumerate(pairs)

@@ -322,9 +322,10 @@ end
         )
         flat = InterpolatedPSD([1.0, 50.0], [2.0, 2.0])
         pair = Network([:H1, :L1])
-        average(psds) = GWBackground._mean_noise_products(
+        average(psds; spectral_index = 0.0) = GWBackground._mean_noise_products(
             Network(pair.names, pair.detectors, psds),
             9.0:1.0:12.0,
+            spectral_index,
         )
         height = 999.0
         @test average([line, flat]) ≈ [2.0 2 * (1 + 0.01 * height) 2.0 2.0] rtol = 1.0e-10
@@ -334,6 +335,39 @@ end
         # A bin that a table covers only in part is not analyzed.
         partial = InterpolatedPSD([9.0, 50.0], [1.0, 1.0])
         @test average([partial, flat]) ≈ [Inf 2.0 2.0 2.0]
+        # The weights (f / f_c)^(7/3) of the modes enter squared.
+        weight(c) = 3 / 17 * c * (((c + 0.5) / c)^(17 / 3) - ((c - 0.5) / c)^(17 / 3))
+        @test average([flat, flat]; spectral_index = -7 / 3) ≈
+            4 .* weight.([9.0 10.0 11.0 12.0]) rtol = 1.0e-8
+
+        kwargs = (; num_segments = 4, segment_duration = 10.0)
+        weighted = CrossCorrelationEstimator(
+            pair,
+            9.0:1.0:12.0;
+            spectral_index = -7 / 3,
+            kwargs...,
+        )
+        @test pair_correlation_uncertainty(weighted) ≈
+            pair_correlation_uncertainty(
+                pair,
+                9.0:1.0:12.0;
+                observation_time = 40.0,
+                spectral_index = -7 / 3,
+            )
+        @test_throws "spectral index" vcat(
+            weighted,
+            CrossCorrelationEstimator(pair, 20.0:1.0:22.0; kwargs...),
+        )
+        @test vcat(
+            weighted,
+            CrossCorrelationEstimator(
+                pair,
+                20.0:1.0:22.0;
+                spectral_index = -7 / 3,
+                kwargs...,
+            ),
+        ).spectral_index ==
+            -7 / 3
     end
 
     @testset "network spectrum with partial detector noise coverage" begin

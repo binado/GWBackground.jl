@@ -248,13 +248,13 @@ Positive overlap requires at least two segments. The long-run exposure is `num_s
 
 ## Detector noise in a bin
 
-The data in a bin are the average over its Fourier modes, so the detector-noise variance is an average too:
+The data in a bin are the average over its Fourier modes, with weights ``w = (f/f_c)^{-\alpha}``. The keyword `spectral_index` of the estimator sets ``\alpha``. The default 0 is a plain average; with ``\alpha = -7/3`` the average of an inspiral spectrum is its value at the bin center ``f_c``, where the model is evaluated. The detector-noise variance is an average too:
 
 ```math
-\sigma_{ab}^2 = \left(\frac{5}{2}\right)^2 \frac{\langle S_a S_b \rangle_{\mathrm{bin}}}{2 T \Delta f}.
+\sigma_{ab}^2 = \left(\frac{5}{2}\right)^2 \frac{\langle w^2 S_a S_b \rangle_{\mathrm{bin}}}{2 T \Delta f}.
 ```
 
-[`pair_correlation_uncertainty`](@ref), [`spectrum_uncertainty`](@ref)`(estimator)`, [`snr`](@ref), [`distribution`](@ref) and the simulator all use this average, integrated between the points of the noise curves. A line much narrower than the bin therefore raises the uncertainty of its bin by the power it holds, wherever in the bin it lies, and needs no mask. A bin that a noise curve does not fully cover has infinite uncertainty and is not counted. The average is unweighted: if your own data weight the modes of a bin by ``w``, the exact variance has ``\langle w^2 S_a S_b \rangle``. [`effective_psd`](@ref)`(network, f)` is still the noise at the frequencies `f` themselves.
+[`pair_correlation_uncertainty`](@ref), [`spectrum_uncertainty`](@ref)`(estimator)`, [`snr`](@ref), [`distribution`](@ref) and the simulator all use this average, integrated between the points of the noise curves. A line much narrower than the bin therefore raises the uncertainty of its bin by the power it holds, wherever in the bin it lies, and needs no mask. A bin that a noise curve does not fully cover has infinite uncertainty and is not counted. [`effective_psd`](@ref)`(network, f)` is still the noise at the frequencies `f` themselves.
 
 ## Pair-major counted mask ordering
 
