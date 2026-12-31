@@ -1,9 +1,12 @@
+const _FREQUENCY_UNIT = us"Hz"
+const _MASS_UNIT = us"Constants.M_sun"
+
 @doc raw"""
     pn_time_to_coalescence(f, m₁, m₂)
 
 Time in seconds that a nonspinning binary takes from gravitational-wave frequency `f` in Hz
 to coalescence, at second post-Newtonian order. `m₁` and `m₂` are detector-frame masses in
-solar masses. With ``v = (\pi M f)^{1/3}`` and ``\eta = m_1 m_2 / M^2``,
+solar masses. Inputs may also be DynamicQuantities quantities. With ``v = (\pi M f)^{1/3}`` and ``\eta = m_1 m_2 / M^2``,
 
 ```math
 u(f) = \frac{5M}{256\,\eta\,v^8}\left[1 + \left(\frac{743}{252} + \frac{11}{3}\eta\right)v^2
@@ -13,6 +16,9 @@ u(f) = \frac{5M}{256\,\eta\,v^8}\left[1 + \left(\frac{743}{252} + \frac{11}{3}\e
 
 This is ``-\Psi'(f)/2\pi`` for the TaylorF2 phase ``\Psi`` at the same order.
 """ function pn_time_to_coalescence(f, m₁, m₂)
+    f = _to_unit(f, _FREQUENCY_UNIT)
+    m₁ = _to_unit(m₁, _MASS_UNIT)
+    m₂ = _to_unit(m₂, _MASS_UNIT)
     M = (m₁ + m₂) * SOLAR_MASS_IN_SECONDS
     η = m₁ * m₂ / (m₁ + m₂)^2
     v = cbrt(π * M * f)

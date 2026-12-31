@@ -10,7 +10,7 @@ using ..GWBackground: pn_time_to_coalescence
     struct Full end
 
 """
-        Segmented(; max_lag = typemax(Int), time_to_coalescence = pn_time_to_coalescence)
+        Segmented(; max_lag = nothing, time_to_coalescence = pn_time_to_coalescence)
 
     Shot covariance of the average over contiguous rectangular segments, keeping only pairs of
     segments at most `max_lag` apart. An inspiral that crosses two frequencies in different
@@ -27,14 +27,16 @@ using ..GWBackground: pn_time_to_coalescence
     time within a frequency bin. Requires the `MonteCarlo` background.
     """
     struct Segmented{T}
-    max_lag::Int
+    max_lag::Union{Nothing, Int}
     time_to_coalescence::T
 
     function Segmented(;
-        max_lag::Integer = typemax(Int),
+        max_lag::Union{Nothing, Integer} = nothing,
         time_to_coalescence::T = pn_time_to_coalescence,
     ) where {T}
-        max_lag >= 0 || throw(ArgumentError("max_lag must be nonnegative"))
+        isnothing(max_lag) ||
+            max_lag >= 0 ||
+            throw(ArgumentError("max_lag must be nonnegative"))
         return new{T}(max_lag, time_to_coalescence)
     end
 end

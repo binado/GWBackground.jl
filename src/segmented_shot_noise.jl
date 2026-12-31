@@ -11,9 +11,9 @@ struct _LagWeight
     slope_changes::NTuple{5, Float64}
 end
 
-function _LagWeight(num_segments::Integer, max_lag::Integer)
+function _LagWeight(num_segments::Integer, max_lag::Union{Nothing, Integer})
     N = num_segments
-    L = min(max_lag, N - 1)
+    L = min(something(max_lag, N - 1), N - 1)
     edge = 1 - L / N
     return _LagWeight(
         (-(L + 1), -L, 0, L, L + 1),
@@ -24,7 +24,7 @@ end
 # Mean of `|x + s + t|` for `s` and `t` uniform on `[-a, a]` and `[-b, b]`.
 function _mean_abs(x, a, b)
     abs(x) >= a + b && return abs(x)
-    a, b = minmax(a, b) |> reverse
+    a, b = max(a, b), min(a, b)
     if b <= 1.0e-8 * a
         antiderivative(y) = y * abs(y) / 2
         return (antiderivative(x + a) - antiderivative(x - a)) / (2 * a)
@@ -57,7 +57,7 @@ end
 
 # Interpolated intensity of one source at one node, and the center and half width of the
 # interval of crossing times of each bin in units of the segment duration. Time dilation
-# maps the reference binary to redshift `z`: `u(f; z) = s u_ref(s f)` with
+# scales the detector-frame masses by
 # `s = (1 + z) / (1 + z_ref)`.
 function _source_at_node!(
     power,
@@ -73,7 +73,7 @@ function _source_at_node!(
     (; catalog, interp_index, interp_fraction) = prepared
     (; frequencies, bin_widths, segment_duration) = grid
     s = (1 + prepared.redshift[node]) / (1 + catalog.reference_redshift)
-    m₁, m₂ = masses[source]
+    m₁, m₂ = s .* masses[source]
     for bin in eachindex(frequencies)
         i = interp_index[bin, node]
         w = interp_fraction[bin, node]
@@ -85,8 +85,8 @@ function _source_at_node!(
             continue
         end
         f, δ = frequencies[bin], bin_widths[bin] / 2
-        enter = s * time_to_coalescence(s * (f - δ), m₁, m₂) / segment_duration
-        leave = s * time_to_coalescence(s * (f + δ), m₁, m₂) / segment_duration
+        enter = time_to_coalescence(f - δ, m₁, m₂) / segment_duration
+        leave = time_to_coalescence(f + δ, m₁, m₂) / segment_duration
         center[bin] = (enter + leave) / 2
         halfwidth[bin] = abs(enter - leave) / 2
     end

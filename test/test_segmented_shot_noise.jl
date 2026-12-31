@@ -91,6 +91,11 @@ using TestItems
 end
 
 @testitem "post-Newtonian time to coalescence" setup = [SegmentedSetup] begin
+    using DynamicQuantities: @u_str
+    @testset "physical units" begin
+        @test pn_time_to_coalescence(0.01u"kHz", 1.4u"Constants.M_sun", 1.3) ≈
+            pn_time_to_coalescence(10.0, 1.4, 1.3)
+    end
     using PhenomWaveforms: PhenomWaveforms, taylorf2_pn_phasing
 
     @testset "matches the derivative of the TaylorF2 phase" begin
@@ -166,6 +171,21 @@ end
         prepared = GWBackground._prepare_catalog(background, f)
         node = 2
         s = (1 + prepared.redshift[node]) / (1 + catalog.reference_redshift)
+        grid = GWBackground._prepare_observation(estimator; mask = nothing)
+        power_buffer, center, width = zeros(5), zeros(5), zeros(5)
+        timing(f, m₁, m₂) = (m₁ + m₂) / f^2
+        GWBackground._source_at_node!(
+            power_buffer,
+            center,
+            width,
+            prepared,
+            grid,
+            timing,
+            [(1.4, 1.3)],
+            1,
+            node,
+        )
+        @test center[1] + width[1] ≈ timing(5.5, s * 1.4, s * 1.3) / τ
         lags = (0, 1, 5)
         expected = [zeros(5, 5) for _ in lags]
         for source in 1:2

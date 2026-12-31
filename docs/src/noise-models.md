@@ -136,12 +136,13 @@ average is that of `Full` with every source weighted by
 g_L(x) = \sum_{|\ell| \le L} \left(1 - \frac{|\ell|}{N}\right) \max(0,\, 1 - |\ell - x|).
 ```
 
-`max_lag` sets ``L``. Setting `max_lag = 0` treats segments as independent and drops the sources whose
+By default ``L=N-1``. A supplied `max_lag` is capped at ``N-1``. Setting `max_lag = 0` treats segments as independent and drops the sources whose
 crossings fall in different segments. Keeping every lag gives ``g(x) = \max(0, 1 - |x|/N)``,
 so the result differs from `Full` only by the edges of the observation. This is why `Full`
 describes the averaged data even when inspirals outlast a segment.
 
-The weight is averaged over the crossing times inside each frequency bin. It takes the times
+We approximate the crossing times in each bin as uniform between the two edge times.
+This approximation is less accurate in wide bins where the chirp rate varies appreciably. It takes the times
 from [`pn_time_to_coalescence`](@ref) unless `time_to_coalescence` is given. The weights are
 computed once per redshift node, so each proposal costs the same as `Full`. Tapered or
 overlapping segments, and waveforms split between segments by a boundary, are not modeled.
