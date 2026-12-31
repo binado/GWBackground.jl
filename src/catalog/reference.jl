@@ -122,6 +122,14 @@ function ReferenceIntensityCatalog(;
     )
 end
 
+# Face-on events at the reference redshift, one per row of the sample columns.
+_reference_sources(samples::NamedTuple, redshift, luminosity_distance) = map(eachindex(
+    first(samples),
+)) do index
+    source = NamedTuple{keys(samples)}(ntuple(k -> samples[k][index], length(samples)))
+    return merge(source, (; redshift, luminosity_distance, theta_jn = 0.0))
+end
+
 """
     ReferenceIntensityCatalog(frequencies, generator, samples; kwargs...)
 
@@ -156,17 +164,7 @@ function ReferenceIntensityCatalog(
     all(column -> length(column) == nsource, samples) ||
         throw(DimensionMismatch("all sample columns must have the same length"))
     distance = luminosity_distance(cosmology, reference_redshift)
-    sources = map(1:nsource) do index
-        source = NamedTuple{keys(samples)}(ntuple(k -> samples[k][index], length(samples)))
-        return merge(
-            source,
-            (;
-                redshift = reference_redshift,
-                luminosity_distance = distance,
-                theta_jn = 0.0,
-            ),
-        )
-    end
+    sources = _reference_sources(samples, reference_redshift, distance)
     return ReferenceIntensityCatalog(;
         frequencies = Float64.(collect(frequencies)),
         intensity = intensity(frequencies, sources, generator),
@@ -360,10 +358,17 @@ struct _CatalogSpectrumSolver{P <: _PreparedIntensityCatalog}
     prepared::P
 end
 
-# `gram` is the equal-weight Gram matrix, or `nothing` when the weights depend on `Λ`.
+# Second moments on the observed grid at each redshift node, `(nfreq, nfreq, nnode)`, already
+# weighted by the segment lags of `ShotNoise.Segmented`.
+struct _SegmentedNodeMoments
+    values::Array{Float64, 3}
+end
+
+# `gram` is the equal-weight Gram matrix, its lag-weighted counterpart on the observed grid, or
+# `nothing` when the weights depend on `Λ`.
 struct _CatalogMomentsSolver{
     P <: _PreparedIntensityCatalog,
-    G <: Union{Nothing, Matrix{Float64}},
+    G <: Union{Nothing, Matrix{Float64}, _SegmentedNodeMoments},
 }
     prepared::P
     gram::G

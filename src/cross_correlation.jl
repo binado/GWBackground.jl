@@ -25,10 +25,11 @@ Counted `(pair, frequency)` entries are those with finite detector noise that ar
 innermost). Convert a `(P, F)` data matrix to a counted vector with
 [`cross_correlation_vector`](@ref).
 
-`shot_noise` selects `ShotNoise.None()`, `ShotNoise.Full()`, `ShotNoise.Fixed(Λ₀)`, or
-`ShotNoise.Projected(Λ₀; rank = 40)`. All non-`None` options require a background that
-supports [`BackgroundMoments`](@ref) and has an [`inclination`](@ref) method;
-`ShotNoise.Projected` additionally requires [`MonteCarlo`](@ref) and `1 <= rank <= N`. For
+`shot_noise` selects `ShotNoise.None()`, `ShotNoise.Full()`, `ShotNoise.Segmented()`,
+`ShotNoise.Fixed(Λ₀)`, or `ShotNoise.Projected(Λ₀; rank = 40)`. All non-`None` options require
+a background that supports [`BackgroundMoments`](@ref) and has an [`inclination`](@ref) method;
+`ShotNoise.Segmented` and `ShotNoise.Projected` additionally require [`MonteCarlo`](@ref), and
+the latter `1 <= rank <= N`. For
 `ShotNoise.Projected`, `logpdf` and `rand` on `family(Λ)` work in the reduced representation
 without rebuilding the dense `N × N` covariance.
 """
@@ -40,9 +41,7 @@ function distribution(
 )
     observation = _prepare_observation(e; mask)
     (; frequencies, overlap, counted, index, variance) = observation
-    prediction = shot_noise isa ShotNoise.Full ?
-        BackgroundMoments(background, frequencies) :
-        BackgroundSpectrum(background, frequencies)
+    prediction = _prepare_prediction(shot_noise, background, observation)
     shot = _prepare_shot_noise(shot_noise, background, observation)
     return _CrossCorrelationFamily(
         prediction,
@@ -105,8 +104,18 @@ function _prepare_observation(e::CrossCorrelationEstimator; mask)
     index = findall(vec(permutedims(counted)))
     variance = Diagonal(vec(permutedims(sigma))[index].^2)
 
-    duration = e.num_segments * e.segment_duration
-    return (; network, frequencies = freq_vec, duration, index, variance, overlap, counted)
+    return (;
+        network,
+        frequencies = freq_vec,
+        bin_widths = reduce(vcat, [fill(step(band), length(band)) for band in e.bands]),
+        e.num_segments,
+        e.segment_duration,
+        duration = e.num_segments * e.segment_duration,
+        index,
+        variance,
+        overlap,
+        counted,
+    )
 end
 
 """

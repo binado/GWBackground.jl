@@ -1,11 +1,43 @@
 """Preparation strategies for catalog shot noise in a Gaussian family from [`distribution`](@ref GWBackground.distribution)."""
 module ShotNoise
 
+using ..GWBackground: pn_time_to_coalescence
+
 """Ignore catalog shot noise; include detector noise only."""
     struct None end
 
 """Evaluate the full population-dependent shot covariance at every proposal."""
     struct Full end
+
+"""
+        Segmented(; max_lag = typemax(Int), time_to_coalescence = pn_time_to_coalescence)
+
+    Shot covariance of the average over contiguous rectangular segments, keeping only pairs of
+    segments at most `max_lag` apart. An inspiral that crosses two frequencies in different
+    segments then correlates them at a nonzero lag. `max_lag = 0` treats the segments as
+    independent, and the default keeps every lag, which differs from [`Full`](@ref) only by the
+    edges of the observation. Truncating at an intermediate lag can give a covariance that is
+    not positive definite.
+
+    `time_to_coalescence(f, m₁, m₂)` returns the seconds left before coalescence at frequency
+    `f` in Hz for detector-frame masses in solar masses. It defaults to
+    [`pn_time_to_coalescence`](@ref GWBackground.pn_time_to_coalescence).
+
+    Each source contributes at the instant it crosses a frequency, and crossings are uniform in
+    time within a frequency bin. Requires the `MonteCarlo` background.
+    """
+    struct Segmented{T}
+    max_lag::Int
+    time_to_coalescence::T
+
+    function Segmented(;
+        max_lag::Integer = typemax(Int),
+        time_to_coalescence::T = pn_time_to_coalescence,
+    ) where {T}
+        max_lag >= 0 || throw(ArgumentError("max_lag must be nonnegative"))
+        return new{T}(max_lag, time_to_coalescence)
+    end
+end
 
 """
         Fixed(Λ₀::NamedTuple)
@@ -84,6 +116,16 @@ function _catalog_covariance(index, nfreq, duration, overlap, moment::AbstractMa
     cov = Matrix{T}(undef, n, n)
     return _catalog_covariance!(cov, index, nfreq, duration, overlap, moment)
 end
+
+# Only strategies that evaluate the covariance at every `Λ` need moments from the prediction.
+_prepare_prediction(_, background, observation) = BackgroundSpectrum(
+    background,
+    observation.frequencies,
+)
+_prepare_prediction(::ShotNoise.Full, background, observation) = BackgroundMoments(
+    background,
+    observation.frequencies,
+)
 
 _prepare_shot_noise(::ShotNoise.None, background, observation) = _NoShotNoise()
 

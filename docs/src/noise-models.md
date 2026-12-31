@@ -124,6 +124,28 @@ the result using Cholesky decomposition.
 Recomputing the covariance lets us use importance weights that change with
 the population. The main cost for large data vectors is the factorization.
 
+## Segment-averaged shot noise: `ShotNoise.Segmented()`
+
+The measured spectrum is an average over ``N`` contiguous segments of duration ``\tau``, and a
+long inspiral can cross ``f`` and ``f'`` in different segments. Let ``u(f)`` be the time left
+before coalescence at frequency ``f`` and ``x = [u(f) - u(f')]/\tau`` the number of segments
+between the two crossings. If each crossing falls in a single segment, the covariance of the
+average is that of `Full` with every source weighted by
+
+```math
+g_L(x) = \sum_{|\ell| \le L} \left(1 - \frac{|\ell|}{N}\right) \max(0,\, 1 - |\ell - x|).
+```
+
+`max_lag` sets ``L``. Setting `max_lag = 0` treats segments as independent and drops the sources whose
+crossings fall in different segments. Keeping every lag gives ``g(x) = \max(0, 1 - |x|/N)``,
+so the result differs from `Full` only by the edges of the observation. This is why `Full`
+describes the averaged data even when inspirals outlast a segment.
+
+The weight is averaged over the crossing times inside each frequency bin. It takes the times
+from [`pn_time_to_coalescence`](@ref) unless `time_to_coalescence` is given. The weights are
+computed once per redshift node, so each proposal costs the same as `Full`. Tapered or
+overlapping segments, and waveforms split between segments by a boundary, are not modeled.
+
 ## Fixed shot noise: `ShotNoise.Fixed(Λ₀)`
 
 Choose a reference population ``\Lambda_0`` and factor its covariance once.
