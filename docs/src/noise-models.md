@@ -136,16 +136,22 @@ average is that of `Full` with every source weighted by
 g_L(x) = \sum_{|\ell| \le L} \left(1 - \frac{|\ell|}{N}\right) \max(0,\, 1 - |\ell - x|).
 ```
 
-By default ``L=N-1``. A supplied `max_lag` is capped at ``N-1``. Setting `max_lag = 0` treats segments as independent and drops the sources whose
-crossings fall in different segments. Keeping every lag gives ``g(x) = \max(0, 1 - |x|/N)``,
-so the result differs from `Full` only by the edges of the observation. This is why `Full`
-describes the averaged data even when inspirals outlast a segment.
+With `lags = :all` (the default), ``L=N-1`` and ``g(x)=\max(0,1-|x|/N)``.
+This approaches `Full` when crossing-time differences are short compared with the entire
+observation, even for inspirals longer than one segment. With `lags = :zero`, ``L=0``
+and only crossings in the same segment contribute. Intermediate cutoffs can yield
+indefinite covariances and are unavailable in the public API.
 
-We approximate the crossing times in each bin as uniform between the two edge times.
-This approximation is less accurate in wide bins where the chirp rate varies appreciably. It takes the times
-from [`pn_time_to_coalescence`](@ref) unless `time_to_coalescence` is given. The weights are
-computed once per redshift node, so each proposal costs the same as `Full`. Tapered or
-overlapping segments, and waveforms split between segments by a boundary, are not modeled.
+We approximate each crossing time as uniform between the two bin-edge times. The two
+draws are independent even within the same bin, so the diagonal can also decrease.
+Wide bins where the chirp rate varies appreciably can violate this approximation.
+The default [`pn_time_to_coalescence`](@ref) describes inspiral only. Supply
+`time_to_coalescence` for other timing models. Preparation evaluates each source at each
+redshift node and weights every frequency pair once.
+
+[`simulate`](@ref) and [`project_background`](@ref) place each whole waveform into one
+segment. Their connected covariance corresponds to `Full`. The sharp-crossing model
+neglects boundary splitting, tapering and overlap.
 
 ## Fixed shot noise: `ShotNoise.Fixed(Λ₀)`
 
@@ -391,7 +397,7 @@ and use them to compute ``y`` at each proposal.
 
 1. **The whitening stays fixed.** This holds for detector noise, fixed
    shot noise and the complement of the projected modes. With
-   `ShotNoise.Full()`, the covariance factor changes at each proposal.
+   `ShotNoise.Full()` or `ShotNoise.Segmented()`, the covariance factor changes at each proposal.
 2. **The response matrix ``F`` stays fixed.** With `MonteCarlo`,
    you can vary the redshift evolution, rate and cosmology while keeping
    the intrinsic population fixed. With `ImportanceSampling`, the event weights
@@ -401,7 +407,7 @@ and use them to compute ``y`` at each proposal.
 When compression is unavailable, the sampler evaluates the likelihood
 directly. If you infer intrinsic population parameters with importance
 weights and want to include shot noise, use `Full` or `Fixed`.
-`ShotNoise.Projected` raises an `ArgumentError` with `ImportanceSampling`.
+`ShotNoise.Projected` and `ShotNoise.Segmented` raise an `ArgumentError` with `ImportanceSampling`.
 
 ## Physical shot-noise budget
 
@@ -430,6 +436,7 @@ where ``M`` is the raw intensity second moment per unit time, ``QQ+UU`` is retur
 | `ShotNoise.None()` | ``N`` | With `MonteCarlo` | Default. Shot noise is negligible (``S\approx 0``). |
 | `ShotNoise.Full()` | ``N + S(\Lambda)`` | No | You need the full likelihood or a reference for comparison. |
 | `ShotNoise.Fixed(Λ₀)` | ``N + S(\Lambda_0)`` | With `MonteCarlo` | Shot noise varies little across the posterior and ``\Lambda_0`` is representative. |
+| `ShotNoise.Segmented()` | Lag-weighted shot noise plus detector noise | No. Requires `MonteCarlo`. | Account for observation edges or compare independent segments. |
 | `ShotNoise.Projected(Λ₀; rank)` | ``\Sigma_r(\Lambda)`` | Yes. Requires `MonteCarlo`. | A few modes capture most of the shot noise. The result approaches `Full` as ``r\to n``. |
 
 Before sampling, choose a few points spread across the prior. At each

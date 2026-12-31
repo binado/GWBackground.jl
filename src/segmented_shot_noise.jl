@@ -56,7 +56,7 @@ function _reference_masses(catalog::ReferenceIntensityCatalog)
 end
 
 # Interpolated intensity of one source at one node, and the center and half width of the
-# interval of crossing times of each bin in units of the segment duration. Time dilation
+# interval of crossing times of each bin in units of the segment duration. Redshift
 # scales the detector-frame masses by
 # `s = (1 + z) / (1 + z_ref)`.
 function _source_at_node!(
@@ -87,8 +87,16 @@ function _source_at_node!(
         f, δ = frequencies[bin], bin_widths[bin] / 2
         enter = time_to_coalescence(f - δ, m₁, m₂) / segment_duration
         leave = time_to_coalescence(f + δ, m₁, m₂) / segment_duration
+        isfinite(enter) && isfinite(leave) ||
+            throw(ArgumentError(
+                "non-finite crossing time at bin $f Hz for masses $m₁, $m₂",
+            ))
+        enter >= leave ||
+            throw(ArgumentError(
+                "crossing time to coalescence increases across bin $f Hz for masses $m₁, $m₂",
+            ))
         center[bin] = (enter + leave) / 2
-        halfwidth[bin] = abs(enter - leave) / 2
+        halfwidth[bin] = (enter - leave) / 2
     end
     return nothing
 end
@@ -158,7 +166,7 @@ function _prepare_prediction(
         prepared,
         observation,
         strategy.time_to_coalescence,
-        _LagWeight(num_segments, strategy.max_lag),
+        _LagWeight(num_segments, strategy.lags === :all ? num_segments - 1 : 0),
     )
     return BackgroundMoments(_CatalogMomentsSolver(prepared, nodes))
 end

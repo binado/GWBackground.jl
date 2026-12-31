@@ -14,11 +14,15 @@ u(f) = \frac{5M}{256\,\eta\,v^8}\left[1 + \left(\frac{743}{252} + \frac{11}{3}\e
     + \left(\frac{3058673}{508032} + \frac{5429}{504}\eta + \frac{617}{72}\eta^2\right)v^4\right].
 ```
 
+This inspiral expansion can become negative or nonmonotonic near merger. It has no merger
+or ringdown prescription. Use a suitable timing model outside the inspiral regime.
 This is ``-\Psi'(f)/2\pi`` for the TaylorF2 phase ``\Psi`` at the same order.
 """ function pn_time_to_coalescence(f, m₁, m₂)
     f = _to_unit(f, _FREQUENCY_UNIT)
     m₁ = _to_unit(m₁, _MASS_UNIT)
     m₂ = _to_unit(m₂, _MASS_UNIT)
+    f > 0 && m₁ > 0 && m₂ > 0 ||
+        throw(ArgumentError("frequency and component masses must be positive"))
     M = (m₁ + m₂) * SOLAR_MASS_IN_SECONDS
     η = m₁ * m₂ / (m₁ + m₂)^2
     v = cbrt(π * M * f)

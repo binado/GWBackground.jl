@@ -10,34 +10,29 @@ using ..GWBackground: pn_time_to_coalescence
     struct Full end
 
 """
-        Segmented(; max_lag = nothing, time_to_coalescence = pn_time_to_coalescence)
+        Segmented(; lags = :all, time_to_coalescence = pn_time_to_coalescence)
 
-    Shot covariance of the average over contiguous rectangular segments, keeping only pairs of
-    segments at most `max_lag` apart. An inspiral that crosses two frequencies in different
-    segments then correlates them at a nonzero lag. `max_lag = 0` treats the segments as
-    independent, and the default keeps every lag, which differs from [`Full`](@ref) only by the
-    edges of the observation. Truncating at an intermediate lag can give a covariance that is
-    not positive definite.
+    Shot covariance for contiguous rectangular segments. `lags = :all` includes correlations
+    across segments and accounts for the finite observation. `lags = :zero` treats segments
+    as independent. Intermediate cutoffs can make the covariance indefinite.
 
     `time_to_coalescence(f, m₁, m₂)` returns the seconds left before coalescence at frequency
-    `f` in Hz for detector-frame masses in solar masses. It defaults to
+    `f` in Hz for detector-frame masses in solar masses. It can be called concurrently and defaults to
     [`pn_time_to_coalescence`](@ref GWBackground.pn_time_to_coalescence).
 
     Each source contributes at the instant it crosses a frequency, and crossings are uniform in
     time within a frequency bin. Requires the `MonteCarlo` background.
     """
     struct Segmented{T}
-    max_lag::Union{Nothing, Int}
+    lags::Symbol
     time_to_coalescence::T
 
     function Segmented(;
-        max_lag::Union{Nothing, Integer} = nothing,
+        lags::Symbol = :all,
         time_to_coalescence::T = pn_time_to_coalescence,
     ) where {T}
-        isnothing(max_lag) ||
-            max_lag >= 0 ||
-            throw(ArgumentError("max_lag must be nonnegative"))
-        return new{T}(max_lag, time_to_coalescence)
+        lags in (:all, :zero) || throw(ArgumentError("lags must be :all or :zero"))
+        return new{T}(lags, time_to_coalescence)
     end
 end
 
@@ -119,11 +114,12 @@ function _catalog_covariance(index, nfreq, duration, overlap, moment::AbstractMa
     return _catalog_covariance!(cov, index, nfreq, duration, overlap, moment)
 end
 
-# Only strategies that evaluate the covariance at every `Λ` need moments from the prediction.
-_prepare_prediction(_, background, observation) = BackgroundSpectrum(
+# Fixed and projected strategies prepare their own covariance separately.
+_prepare_prediction(
+    ::Union{ShotNoise.None, ShotNoise.Fixed, ShotNoise.Projected},
     background,
-    observation.frequencies,
-)
+    observation,
+) = BackgroundSpectrum(background, observation.frequencies)
 _prepare_prediction(::ShotNoise.Full, background, observation) = BackgroundMoments(
     background,
     observation.frequencies,

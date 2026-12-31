@@ -35,7 +35,7 @@ pairs, in order, and frequency bands (`ArgumentError` otherwise); its matrix is 
 as `X`. Select a sub-network with [`select_network`](@ref) first. Segment counts are metadata and do not enter the
 likelihood. A `(npair, nfreq)` matrix `X` must follow [`detector_pairs`](@ref) order of the
 estimator's network; only its counted entries are used and they must be finite. Families predicted with
-[`MonteCarlo`](@ref) are compressed automatically unless shot noise is `ShotNoise.Full()`.
+[`MonteCarlo`](@ref) are compressed automatically except for `ShotNoise.Full()` and `ShotNoise.Segmented()`.
 """
 function likelihood(family::_CrossCorrelationFamily, m::CrossCorrelationMeasurement)
     m.pairs == family.pairs ||
@@ -157,7 +157,7 @@ end
 Minimum-variance weights `w = Σ⁻¹μ / (μᵀΣ⁻¹μ)` for an overall amplitude, normalized to unit
 response `wᵀμ = 1`. The family method uses the mean and covariance of `family(Λ)` for every
 shot-noise strategy: diagonal division for `ShotNoise.None()`, a dense solve for
-`ShotNoise.Full()`, the cached factor for `ShotNoise.Fixed` and a reduced solve in the
+`ShotNoise.Full()` and `ShotNoise.Segmented()`, the cached factor for `ShotNoise.Fixed` and a reduced solve in the
 whitened basis for `ShotNoise.Projected`, which never rebuilds the dense covariance. The
 matrix method reuses an already computed mean and covariance. The amplitude estimate from a
 data vector `x` is `dot(w, x)`, with variance `dot(w, Σ, w)`.
