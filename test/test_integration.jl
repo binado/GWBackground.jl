@@ -72,20 +72,9 @@ end
             minimum_redshift = 0.05,
             maximum_redshift = 1.0,
         )
-        inspiral = _inspiral_background(
-            merger_rate;
-            minimum_redshift = 0.05,
-            maximum_redshift = 1.0,
-            minimum_component_mass = 1.0,
-            maximum_component_mass = 2.5,
-            num_redshift_nodes = 6,
-        )
-
         Λ = (; H₀ = 67.66, Ωₘ = 0.3096, R₀ = 30.0)
         @test length(_strain_psd(cbc, grid, Λ)) == 5
-        @test length(_strain_psd(inspiral, grid, Λ)) == 5
         @test _spectrum(cbc, grid)(Λ) ≈ _strain_psd(cbc, grid, Λ)
-        @test _spectrum(inspiral, grid)(Λ) ≈ _strain_psd(inspiral, grid, Λ)
 
         # Round-trip a uniformly-spaced CrossCorrelationMeasurement through JLD2 for likelihood scoring.
         network = Network([:H1, :L1, :V1])
@@ -117,8 +106,8 @@ end
             x = [70.0, 0.31, 35.0]
             params(v) = (; H₀ = v[1], Ωₘ = v[2], R₀ = v[3])
 
-            for (label, bg) in (("MonteCarlo", cbc), ("InspiralApproximation", inspiral))
-                @testset "$label masked likelihood and gradients" begin
+            let bg = cbc
+                @testset "masked likelihood and gradients" begin
                     corr = _family(
                         _integration_estimator(
                             network,

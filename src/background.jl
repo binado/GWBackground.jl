@@ -3,8 +3,8 @@
 """
     AbstractCBCAlgorithm
 
-Supertype of the ways to predict a [`CBCBackground`](@ref): [`MonteCarlo`](@ref),
-[`ImportanceSampling`](@ref) and [`InspiralApproximation`](@ref).
+Supertype of the ways to predict a [`CBCBackground`](@ref): [`MonteCarlo`](@ref) and
+[`ImportanceSampling`](@ref).
 
 To add one, define `struct MyAlgorithm <: GWBackground.AbstractCBCAlgorithm` and a method
 `GWBackground.BackgroundSpectrum(bg::CBCBackground{<:MyAlgorithm}, frequencies)`. Read the rate and
@@ -25,11 +25,10 @@ Compact-binary background independent of the observing grid. Use the same model 
   source-frame rate density in Gpc⁻³ yr⁻¹. For example,
   `(Λ, _) -> MadauDickinson(; Λ.R₀, Λ.γ, Λ.κ, Λ.zₚ)`. `cosmology` is the background's
   cosmology at `Λ` without units, for rates such as `DelayConvolvedRate` that depend on it.
-- `algorithm` is [`MonteCarlo`](@ref), [`ImportanceSampling`](@ref),
-  [`InspiralApproximation`](@ref) or your own [`AbstractCBCAlgorithm`](@ref).
+- `algorithm` is [`MonteCarlo`](@ref), [`ImportanceSampling`](@ref)
+  or your own [`AbstractCBCAlgorithm`](@ref).
 - `intrinsic` maps `Λ` to the target `GWDistributions.Population` of intrinsic parameters,
-  without a redshift column. [`ImportanceSampling`](@ref) and
-  [`InspiralApproximation`](@ref) require it. [`MonteCarlo`](@ref) rejects it, because its
+  without a redshift column. [`ImportanceSampling`](@ref) requires it. [`MonteCarlo`](@ref) rejects it, because its
   intrinsic population is the catalog proposal.
 - `cosmology` maps `Λ` to an `AbstractCosmology`. A cosmology type builds itself from the
   matching fields of `Λ` (`FlatWCDM` reads `H₀`, `Ωₘ`, `w0`), and any other callable
@@ -90,8 +89,7 @@ Moments of the background as a function of the hyperparameters. The arguments ar
 `(; strain_psd, intensity_second_moment_rate, observer_merger_rate)`: the mean strain spectrum in
 Hz⁻¹, the raw intensity second moment per unit time and the observer-frame merger rate in Hz.
 
-Algorithms that predict only the mean spectrum, such as [`InspiralApproximation`](@ref), throw an
-`ArgumentError`.
+Backgrounds that predict only the mean spectrum throw an `ArgumentError`.
 
     BackgroundMoments(solver)
 

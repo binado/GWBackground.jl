@@ -189,41 +189,7 @@ end
         end
     end
 
-    @testset "the inspiral and a custom algorithm omit catalog derived sites" begin
-        inspiral = _inspiral_background(
-            (z, Λ) -> Λ.R₀;
-            minimum_redshift = 0.0,
-            maximum_redshift = 1.0,
-            minimum_component_mass = 10.0,
-            maximum_component_mass = 30.0,
-            num_redshift_nodes = 8,
-        )
-        insp_corr = _family(_turing_estimator(_DETECTORS, _BAND, 1.0), inspiral)
-        insp_X = _observed_matrix(insp_corr, _Λ)
-        insp_ℒ = likelihood(insp_corr, insp_X)
-        insp_tm = gwbackground_turing_model(insp_ℒ, _full_prior())
-
-        @test Turing.loglikelihood(insp_tm, _Λ) ≈ loglikelihood(insp_ℒ, _Λ)
-        @test Turing.logjoint(insp_tm, _Λ) ≈ _prior_density(_Λ) + loglikelihood(insp_ℒ, _Λ)
-        conditioned = insp_tm | (; Ωₘ = _Λ.Ωₘ, R₀ = _Λ.R₀)
-        g_conditioned = ForwardDiff.derivative(
-            h -> Turing.logjoint(conditioned, (; H₀ = h)),
-            _Λ.H₀,
-        )
-        g_bound = ForwardDiff.derivative(
-            h -> loglikelihood(insp_ℒ, merge(_Λ, (; H₀ = h))),
-            _Λ.H₀,
-        )
-        @test isfinite(g_conditioned) && !iszero(g_conditioned)
-        @test g_conditioned ≈ g_bound rtol = 1.0e-10
-
-        insp_recorded = DynamicPPL.ParamsWithStats(
-            DynamicPPL.InitFromParams(_Λ),
-            insp_tm,
-        ).params
-        @test !haskey(insp_recorded, @varname(observer_merger_rate))
-        @test !haskey(insp_recorded, @varname(importance_relative_ess))
-
+    @testset "a custom background omits catalog derived sites" begin
         toy = _POWER_LAW
         toy_Λ = (; A = 2.0e-47, α = -0.6)
         toy_corr = _family(_turing_estimator(_DETECTORS, _BAND, 1.0), toy)

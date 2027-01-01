@@ -45,7 +45,7 @@ loglikelihood(ℒ, Λ)
 ```
 
 For a `MonteCarlo` algorithm, simulation draws fresh sources from the catalog proposal.
-For `ImportanceSampling` and `InspiralApproximation`, also pass `intrinsic` to
+For `ImportanceSampling`, also pass `intrinsic` to
 `CBCBackground` to draw from `intrinsic(Λ)`. The algorithm supplies the redshift bounds.
 A custom cosmology such as `Λ -> FlatLCDM(100 * Λ.h, Λ.Ωₘ)` applies to event counts,
 redshifts and luminosity distances. The rate function receives the original `Λ` and the
@@ -169,7 +169,6 @@ S_h(Λ)                                                          # evaluate for 
 |:--|:--|:--|:--|
 | [`MonteCarlo`](@ref) | The catalog proposal. `intrinsic` must be omitted. | Yes | Yes |
 | [`ImportanceSampling`](@ref) | `intrinsic(Λ)`, with the same columns as the proposal. | Yes | Yes |
-| [`InspiralApproximation`](@ref) | `intrinsic(Λ)`, with an `OrderedUniformSourceMassPair` for the masses. | Yes | No |
 
 To infer intrinsic parameters, pass a function from `Λ` to the target population. The catalog scores its original draws under both laws:
 
@@ -273,7 +272,7 @@ For predictive workflows or diagnostics, sample a length-`N` counted vector from
 
 ## End-to-end workflow
 
-This example compares likelihood scores for a small waveform catalog and an analytic inspiral background at fixed hyperparameters. It is executed during the documentation build, and saves and reloads a mock measurement on a uniform grid with JLD2. For an existing measurement, load it with `JLD2.load_object(path)` and build a [`CrossCorrelationEstimator`](@ref) with the detector network and segmentation used to obtain it; the measurement records its pair labels and bands but not the full network or segment duration. Check labels with [`detector_pairs`](@ref)`(measurement)`.
+This example computes a likelihood score for a small waveform catalog at fixed hyperparameters. It is executed during the documentation build, and saves and reloads a mock measurement on a uniform grid with JLD2. For an existing measurement, load it with `JLD2.load_object(path)` and build a [`CrossCorrelationEstimator`](@ref) with the detector network and segmentation used to obtain it; the measurement records its pair labels and bands but not the full network or segment duration. Check labels with [`detector_pairs`](@ref)`(measurement)`.
 
 ```@example workflow
 using Hubble: FlatLCDM
@@ -311,10 +310,6 @@ catalog = ReferenceIntensityCatalog(
 
 models = (;
     cbc = CBCBackground(merger_rate, MonteCarlo(catalog; redshifts..., num_redshift_nodes = 8)),
-    inspiral = CBCBackground(
-        merger_rate, InspiralApproximation(; redshifts..., num_redshift_nodes = 8);
-        intrinsic = Λ -> masses,
-    ),
 )
 
 # One year of observation analysed as one effective segment.
@@ -368,7 +363,7 @@ The table below maps removed transitional APIs to the current API. External call
 | `init(CBCBackgroundSpectrumProblem(rate, frequencies; ...), algorithm)`, `init(CBCBackgroundMomentsProblem(...), algorithm)` | [`BackgroundSpectrum`](@ref)`(CBCBackground(rate, algorithm; ...), frequencies)`, [`BackgroundMoments`](@ref)`(...)` | `solve(problem, algorithm; Λ)` is the same followed by `(Λ)`. Moments evaluate to a named tuple with the same fields. `solve` for cosmologies comes from Hubble.jl. |
 | `CatalogModel(ref; ...)`, `CompactBinaryBackground(ref; merger_rate, cosmology, weighting = UniformWeights(), window...)` | [`MonteCarlo`](@ref)`(ref; window...)` | The rate law and cosmology go in [`CBCBackground`](@ref). |
 | `CompactBinaryBackground(ref; weighting = Reweighting(log_prob), ...)` | [`ImportanceSampling`](@ref)`(ref; window...)` with `intrinsic = Λ -> Population(; ...)` | The densities come from the target population and `ref.proposal`. |
-| `InspiralBackground(rate; minimum_component_mass, maximum_component_mass, redshift_quadrature_order, ...)` | [`InspiralApproximation`](@ref)`(; ..., num_redshift_nodes)` with `intrinsic = Λ -> Population(OrderedUniformSourceMassPair(; low, high))` | The mass bounds may depend on `Λ`. |
+| `InspiralBackground(rate; ...)`, `InspiralApproximation` | None | The closed-form inspiral spectrum was removed. |
 | `ReferenceIntensityCatalog(...; proposal_log_prob)` | [`ReferenceIntensityCatalog`](@ref)`(...; proposal)` | Pass the `Population` the draws came from. Regenerate stored catalogs from their draws. |
 | `merger_rate(z, Λ)` functions, or an `AbstractRateDensity` in `CBCBackground` | `(Λ, cosmology) -> rate`, where `rate` is a `GWDistributions.AbstractRateDensity` | Rates hold their parameters: `MadauDickinson(; Λ.R₀, Λ.γ, Λ.κ, Λ.zₚ)`. |
 | `distance_ratio(z, Λ)` in the population overload of `simulate` and in `with_luminosity_distance` | `distance_ratio(z)` | [`CBCBackground`](@ref) still takes `distance_ratio(z, Λ)`. |
@@ -386,7 +381,7 @@ The table below maps removed transitional APIs to the current API. External call
 | `covariance(family, Λ)`, `covariance(family)`, `expected_cross_correlation(family)` | `cov(family(Λ))`, `Λ -> cov(family(Λ))`, `Λ -> expected_cross_correlation(family, Λ)` | `cov` comes from Distributions. |
 | `select_network(network, names)` | `network[names]` | `names` is a vector of `Symbol`s. [`select_network`](@ref)`(measurement, network)` is unchanged. |
 | `DEFAULT_Z_GRID` | None | It was unused. |
-| Exported constants, `phinney_kernel`, `uniform_cumulative_mass_moment`, `uniform_prior_mass_moments` | The same names, qualified, such as `GWBackground.SPEED_OF_LIGHT` | Public but not exported. |
+| Exported constants, `phinney_kernel` | The same names, qualified, such as `GWBackground.SPEED_OF_LIGHT` | Public but not exported. |
 | `simulate_cbc_background_data(...)` | [`simulate`](@ref)`(...)` | Same arguments. |
 | `measurement.cross_correlation_estimator` | `measurement.X` | Regenerate saved measurements. |
 | `supports_tidal_parameters(generator)` | `AbstractWaveforms.supports_tides(generator)` | |

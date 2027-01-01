@@ -577,12 +577,6 @@ _simulation_intrinsic(bg::CBCBackground{<:ImportanceSampling}, Λ) = _catalog_ta
     bg.algorithm.catalog,
     bg.intrinsic(Λ),
 )
-function _simulation_intrinsic(bg::CBCBackground{<:InspiralApproximation}, Λ)
-    population = bg.intrinsic(Λ)
-    _uniform_mass_law(population)
-    return population
-end
-
 function _simulation_population(bg::CBCBackground, Λ)
     intrinsic = _simulation_intrinsic(bg, Λ)
     :theta_jn in keys(intrinsic) &&
@@ -607,13 +601,12 @@ end
 
 Draw events from the same model used by [`distribution`](@ref). The algorithm sets the
 redshift window. [`MonteCarlo`](@ref) draws fresh sources from the catalog proposal,
-while [`ImportanceSampling`](@ref) and [`InspiralApproximation`](@ref) draw from
+while [`ImportanceSampling`](@ref) draws from
 `background.intrinsic(Λ)`. Sky location and inclination are isotropic. Polarization,
 coalescence phase and arrival time are uniform.
 
 Use the waveform generator that built the catalog. Its inclination model is checked,
-but the catalog does not record the waveform itself. For the inspiral approximation,
-the generator determines the simulated waveform and may differ from the analytic cutoff.
+but the catalog does not record the waveform itself.
 Use the population overload for custom orientations or deliberate model mismatches.
 """
 function simulate(

@@ -137,19 +137,11 @@ end
     @testset "one-shot, repeated and concurrent evaluations agree" begin
         mc = _prediction_background()
         is = _prediction_background(; intrinsic = _prediction_target)
-        insp = _inspiral_background(
-            (z, Λ) -> Λ.R₀;
-            minimum_redshift = 0,
-            maximum_redshift = 2,
-            minimum_component_mass = 1.0,
-            maximum_component_mass = 3.0,
-            num_redshift_nodes = 8,
-        )
         proposals = [
             merge(_PREDICTION_Λ, (; H₀ = 60.0 + i, μ = 1.5 + i / 50))
             for i in 1:16
         ]
-        for bg in (mc, is, insp)
+        for bg in (mc, is)
             solver = _spectrum(bg, _PREDICTION_FREQS)
             other = _spectrum(bg, [15.0, 35.0, 70.0, 120.0])
             @test solver(_PREDICTION_Λ) == _strain_psd(bg, _PREDICTION_FREQS, _PREDICTION_Λ)
@@ -178,7 +170,7 @@ end
 
         # The user's frequency vector is copied.
         frequencies = copy(_PREDICTION_FREQS)
-        solver = _spectrum(insp, frequencies)
+        solver = _spectrum(mc, frequencies)
         before = solver(_PREDICTION_Λ)
         frequencies .= 1.0
         @test solver(_PREDICTION_Λ) == before
@@ -275,22 +267,13 @@ end
         Λ = merge(_PREDICTION_Λ, (; Ξ₀ = 1.4, n = 1.9))
         rate(z, Λ) = Λ.R₀ * (1 + z)
         dimmed(power) = (z, Λ) -> rate(z, Λ) / g(z, Λ)^power
-        inspiral(; merger_rate = rate, kwargs...) = _inspiral_background(
-            merger_rate;
-            minimum_redshift = 0,
-            maximum_redshift = 2,
-            minimum_component_mass = 1.0,
-            maximum_component_mass = 3.0,
-            num_redshift_nodes = 8,
-            kwargs...,
-        )
         importance(; kwargs...) = _prediction_background(;
             intrinsic = _prediction_target,
             kwargs...,
         )
         # Intensities scale as g^-2, so the ratio acts on the spectrum as a rate divided by g^2
         # and on the second moment as a rate divided by g^4. It leaves the merger rate alone.
-        for background in (_prediction_background, importance, inspiral)
+        for background in (_prediction_background, importance)
             modified = background(; distance_ratio = g)
             spectrum = _strain_psd(modified, _PREDICTION_FREQS, Λ)
             @test spectrum ≈
@@ -379,46 +362,6 @@ end
             ((1 + redshift) * JULIAN_YEAR_SEC)
         expected = (2 / 5) .* (intensity(frequencies, sources, TaylorF2()) * weights)
         @test spectrum(Λ) ≈ expected rtol = 1.0e-4
-    end
-end
-
-@testitem "inferred mass bounds of the inspiral" setup = [
-    BackgroundModels,
-    PredictionsSetup,
-] begin
-    @testset "inferred mass bounds of the inspiral" begin
-        law(Λ) = Population(OrderedUniformSourceMassPair(; Λ.low, Λ.high);
-            spin_1z = Uniform(-Λ.high, Λ.high), # must not matter
-        )
-        algorithm = InspiralApproximation(;
-            minimum_redshift = 0,
-            maximum_redshift = 2,
-            num_redshift_nodes = 8,
-        )
-        rate = _rate_map((z, Λ) -> Λ.R₀)
-        # The lowest cutoff masses fall inside the mass range at 1500 Hz and above.
-        frequencies = [40.0, 800.0, 1500.0]
-        spectrum = BackgroundSpectrum(
-            CBCBackground(rate, algorithm; intrinsic = law),
-            frequencies,
-        )
-        for (low, high) in ((1.0, 2.5), (1.2, 2.0))
-            fixed = _inspiral_background(
-                (z, Λ) -> Λ.R₀;
-                minimum_redshift = 0,
-                maximum_redshift = 2,
-                minimum_component_mass = low,
-                maximum_component_mass = high,
-                num_redshift_nodes = 8,
-            )
-            @test spectrum(merge(_PREDICTION_Λ, (; low, high))) ==
-                _strain_psd(fixed, frequencies, _PREDICTION_Λ)
-        end
-        at(x) = 1.0e50 * sum(spectrum(merge(_PREDICTION_Λ, (; low = x[1], high = x[2]))))
-        gradient = ForwardDiff.gradient(at, [1.1, 2.3])
-        h = 1.0e-5
-        @test gradient[1] ≈ (at([1.1 + h, 2.3]) - at([1.1 - h, 2.3])) / 2h rtol = 1.0e-5
-        @test gradient[2] ≈ (at([1.1, 2.3 + h]) - at([1.1, 2.3 - h])) / 2h rtol = 1.0e-5
     end
 end
 
@@ -539,6 +482,9 @@ end
 end
 
 @testitem "invalid predictions" setup = [BackgroundModels, PredictionsSetup] begin
+    # A CBC algorithm that predicts only the mean spectrum.
+    struct _SpectrumOnly <: GWBackground.AbstractCBCAlgorithm end
+
     @testset "invalid algorithms, arguments and populations are rejected" begin
         catalog = _prediction_catalog()
         window(; kwargs...) = merge(_PREDICTION_WINDOW, NamedTuple(kwargs))
@@ -558,18 +504,6 @@ end
                 @test_throws ArgumentError Algorithm(catalog; bad...)
             end
         end
-        inspiral_window = (; minimum_redshift = 0.0, maximum_redshift = 2.0)
-        inspiral = InspiralApproximation(; inspiral_window...)
-        @test_throws ArgumentError InspiralApproximation(; inspiral_window..., alpha = 0.0)
-        @test_throws ArgumentError InspiralApproximation(;
-            inspiral_window...,
-            num_redshift_nodes = 0,
-        )
-        @test_throws ArgumentError InspiralApproximation(;
-            minimum_redshift = -0.1,
-            maximum_redshift = 1.0,
-        )
-
         mc = MonteCarlo(catalog; _PREDICTION_WINDOW...)
         is = ImportanceSampling(catalog; _PREDICTION_WINDOW...)
         rate = _rate_map((z, Λ) -> Λ.R₀)
@@ -579,11 +513,6 @@ end
         )
         @test_throws ArgumentError CBCBackground(rate, mc; intrinsic = _prediction_target)
         @test_throws ArgumentError CBCBackground(rate, is)
-        @test_throws ArgumentError CBCBackground(rate, inspiral)
-        @test_throws ArgumentError BackgroundMoments(
-            CBCBackground(rate, inspiral; intrinsic = _prediction_target),
-            _PREDICTION_FREQS,
-        )
         # The rate is a function of `Λ` and the cosmology, so a wrong one is rejected on evaluation:
         # a function that does not return a rate, and a rate that is not wrapped in a function.
         evaluate(merger_rate) = _strain_psd(
@@ -595,8 +524,8 @@ end
         @test_throws MethodError evaluate(rate(_PREDICTION_Λ, nothing))
         @test_throws MethodError CBCBackground(rate, "MonteCarlo")
         # Errors name what is wrong: the algorithm, or the frequencies.
-        no_moments = CBCBackground(rate, inspiral; intrinsic = _prediction_target)
-        @test_throws "InspiralApproximation predicts only" BackgroundMoments(
+        no_moments = CBCBackground(rate, _SpectrumOnly())
+        @test_throws "_SpectrumOnly predicts only" BackgroundMoments(
             no_moments,
             _PREDICTION_FREQS,
         )
@@ -627,11 +556,7 @@ end
         )
         for intrinsic in bad_targets
             @test_throws ArgumentError spectrum(is; intrinsic)(_PREDICTION_Λ)
-            @test_throws ArgumentError spectrum(inspiral; intrinsic)(_PREDICTION_Λ)
         end
-        # A mass law other than the ordered uniform pair.
-        not_a_pair = Λ -> Population(; source_frame_mass_1 = Uniform(1.0, 2.0))
-        @test_throws ArgumentError spectrum(inspiral; intrinsic = not_a_pair)(_PREDICTION_Λ)
         # Errors of the user's function propagate.
         failing = spectrum(is; intrinsic = Λ -> throw(KeyError(:x)))
         @test_throws KeyError failing(_PREDICTION_Λ)

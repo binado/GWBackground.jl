@@ -66,7 +66,6 @@ include("detector/overlap.jl")
 include("detector/stokes.jl")
 include("detector/effective_psd.jl")
 include("detector/observation.jl")
-include("inspiral.jl")
 include("segment_overlap.jl")
 include("estimator.jl")
 include("simulation.jl")
@@ -107,7 +106,6 @@ export ReferenceIntensityCatalog,
     BackgroundMoments,
     MonteCarlo,
     ImportanceSampling,
-    InspiralApproximation,
     with_luminosity_distance,
     relative_ess,
     network_spectral_density_estimator,
@@ -150,11 +148,8 @@ public SPEED_OF_LIGHT,
     SOLAR_MASS_IN_SECONDS,
     PARSEC,
     MEGAPARSEC,
-    ISCO_ALPHA,
     phinney_kernel,
-    pn_time_to_coalescence,
-    uniform_cumulative_mass_moment,
-    uniform_prior_mass_moments
+    pn_time_to_coalescence
 
 # Extension point for prediction algorithms
 public AbstractCBCAlgorithm

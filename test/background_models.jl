@@ -13,7 +13,6 @@ using TestItems
         _projection_catalog,
         _DistinctInclination,
         _likelihood_population,
-        _inspiral_background,
         _PowerLawToy,
         _POWER_LAW,
         _spectrum,
@@ -33,7 +32,6 @@ using TestItems
         BackgroundSpectrum,
         GWBackground,
         ImportanceSampling,
-        InspiralApproximation,
         MonteCarlo,
         QuadrupolarInclination,
         ReferenceIntensityCatalog,
@@ -150,27 +148,6 @@ using TestItems
             inclination = UniformCosine(),
         )
         return merge(intrinsic, extrinsic(redshifts))
-    end
-
-    function _inspiral_background(
-        merger_rate;
-        minimum_component_mass,
-        maximum_component_mass,
-        cosmology = FlatLCDM,
-        distance_ratio = Returns(1.0),
-        window...,
-    )
-        masses = OrderedUniformSourceMassPair(;
-            low = minimum_component_mass,
-            high = maximum_component_mass,
-        )
-        return CBCBackground(
-            _rate_map(merger_rate),
-            InspiralApproximation(; window...);
-            intrinsic = Λ -> Population(masses),
-            cosmology,
-            distance_ratio,
-        )
     end
 
     struct _PowerLawToy end

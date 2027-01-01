@@ -477,18 +477,7 @@ end
             @test grad ≈ finite rtol = 1.0e-4
         end
 
-        # The inspiral and a custom algorithm work with ShotNoise.None()
-        inspiral = _inspiral_background(
-            (z, Λ) -> Λ.R₀;
-            minimum_redshift = 0.0,
-            maximum_redshift = 1.0,
-            minimum_component_mass = 10.0,
-            maximum_component_mass = 30.0,
-            num_redshift_nodes = 8,
-        )
-        insp_corr = _family(_likelihood_estimator(_DETECTORS, frequencies, 1.0), inspiral)
-        @test isfinite(logpdf(insp_corr(_Λ), signal))
-
+        # A custom background works with ShotNoise.None()
         toy_corr = _family(_likelihood_estimator(_DETECTORS, frequencies, 1.0), _POWER_LAW)
         @test isfinite(logpdf(toy_corr((; A = 1.0e-47, α = -2 / 3)), signal))
     end
@@ -564,14 +553,6 @@ end
     @testset "distribution invalid preparation rejections" begin
         model = _likelihood_model()
         reweighted = _reweighted_model()
-        inspiral = _inspiral_background(
-            (z, Λ) -> Λ.R₀;
-            minimum_redshift = 0.0,
-            maximum_redshift = 1.0,
-            minimum_component_mass = 10.0,
-            maximum_component_mass = 30.0,
-            num_redshift_nodes = 8,
-        )
         frequencies = [30.0, 60.0]
         estimator = _likelihood_estimator(_DETECTORS, frequencies, 1.0)
 
@@ -586,7 +567,6 @@ end
                 ShotNoise.Fixed(_Λ),
                 ShotNoise.Projected(_Λ; rank = 2),
             )
-            @test_throws ArgumentError _family(estimator, inspiral; shot_noise)
             @test_throws ArgumentError _family(estimator, _POWER_LAW; shot_noise)
         end
 
@@ -987,19 +967,10 @@ end
 
         uniform_bg = _projection_catalog()
         reweighted_bg = _reweighted_model()
-        inspiral_bg = _inspiral_background(
-            (z, Λ) -> Λ.R₀;
-            minimum_redshift = 0.05,
-            maximum_redshift = 1.0,
-            minimum_component_mass = 5.0,
-            maximum_component_mass = 50.0,
-            num_redshift_nodes = 16,
-        )
         toy_bg = _POWER_LAW
 
         Λ_uniform = (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 30.0, γ = 2.0)
         Λ_reweighted = (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 30.0, μ = 33.0)
-        Λ_inspiral = (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 30.0)
         Λ_toy = (; A = 1.0e-46, α = -2.3)
 
         # MonteCarlo × all 4 ShotNoise strategies, including masked data
@@ -1082,16 +1053,11 @@ end
             @test grad_ll ≈ grad_ref rtol = 1.0e-11
         end
 
-        # InspiralApproximation and a minimal custom algorithm (ShotNoise.None)
-        for (bg, Λ_bg, extract, θ0) in (
-                (
-                    inspiral_bg,
-                    Λ_inspiral,
-                    θ -> (; H₀ = θ[1], Ωₘ = θ[2], R₀ = θ[3]),
-                    [67.66, 0.3, 30.0],
-                ),
-                (toy_bg, Λ_toy, θ -> (; A = θ[1], α = θ[2]), [1.0e-46, -2.3]),
-            )
+        # A minimal custom background (ShotNoise.None)
+        let bg = toy_bg,
+            Λ_bg = Λ_toy,
+            extract = θ -> (; A = θ[1], α = θ[2]),
+            θ0 = [1.0e-46, -2.3]
             estimator = _likelihood_estimator(_DETECTORS, frequencies, observation_time)
             corr = _family(estimator, bg; mask = pair_mask)
             injection = _strain_psd(bg, frequencies, Λ_bg)

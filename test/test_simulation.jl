@@ -1102,7 +1102,6 @@ end
         CBCBackground,
         MonteCarlo,
         ImportanceSampling,
-        InspiralApproximation,
         ReferenceIntensityCatalog,
         distribution,
         expected_cross_correlation
@@ -1141,7 +1140,6 @@ end
         )
         mc = MonteCarlo(catalog; window..., num_redshift_nodes = 16)
         importance = ImportanceSampling(catalog; window..., num_redshift_nodes = 16)
-        inspiral = InspiralApproximation(; window...)
         distance_ratio = _modified_propagation
         rate(Λ, cosmology) = DelayConvolvedRate(
             _madau(Λ),
@@ -1149,7 +1147,7 @@ end
             cosmology;
             n_delay_nodes = 8,
         )
-        for algorithm in (mc, importance, inspiral)
+        for algorithm in (mc, importance)
             intrinsic = algorithm === mc ? nothing : Returns(target)
             bg = CBCBackground(
                 rate,

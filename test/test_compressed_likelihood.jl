@@ -69,14 +69,6 @@ end
     @testset "Compressed and projected likelihood dispatch" begin
         uniform_bg = _compressed_test_catalog()
         reweighted_bg = _compressed_test_catalog(; intrinsic = _gaussian_target(2.0))
-        inspiral_bg = _inspiral_background(
-            (z, Λ) -> Λ.R₀;
-            minimum_redshift = 0.0,
-            maximum_redshift = 1.0,
-            minimum_component_mass = 10.0,
-            maximum_component_mass = 30.0,
-            num_redshift_nodes = 8,
-        )
         frequencies = [20.0, 40.0, 60.0]
         X = ones(3, 3)
 
@@ -118,15 +110,10 @@ end
             @test likelihood(corr_rew, X) isa GWBackground._DirectLikelihood
         end
 
-        corr_insp = _family(
-            _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
-            inspiral_bg,
-        )
         corr_toy = _family(
             _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
             _POWER_LAW,
         )
-        @test likelihood(corr_insp, X) isa GWBackground._DirectLikelihood
         @test likelihood(corr_toy, X) isa GWBackground._DirectLikelihood
     end
 
