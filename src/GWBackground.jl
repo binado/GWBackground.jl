@@ -72,9 +72,10 @@ include("detector/observation.jl")
 include("segment_overlap.jl")
 include("estimator.jl")
 include("simulation.jl")
-include("shot_noise.jl")
-include("segmented_shot_noise.jl")
-include("projected_shot_noise.jl")
+include("shot_noise/types.jl")
+include("shot_noise/timing.jl")
+include("shot_noise/covariance.jl")
+include("shot_noise/projected.jl")
 include("cross_correlation.jl")
 include("likelihood.jl")
 include("compressed_likelihood.jl")
@@ -145,8 +146,8 @@ public SPEED_OF_LIGHT,
     phinney_kernel,
     pn_time_to_coalescence
 
-# Extension point for prediction algorithms
-public AbstractCBCAlgorithm
+# Abstract strategy types
+public AbstractCBCAlgorithm, AbstractShotNoise
 
 # Isotropic averages and staged simulation helpers: documented API not exported by `using`
 public ISOTROPIC_DETECTOR_RESPONSE,
@@ -158,7 +159,11 @@ public ISOTROPIC_DETECTOR_RESPONSE,
     with_luminosity_distance
 
 # Gaussian likelihoods and Turing inference
-export ShotNoise,
+export NoShotNoise,
+    FullShotNoise,
+    FixedShotNoise,
+    ProjectedShotNoise,
+    SegmentedShotNoise,
     expected_cross_correlation,
     cross_correlation_vector,
     analysis_mask,

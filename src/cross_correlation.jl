@@ -3,7 +3,7 @@
         estimator::CrossCorrelationEstimator,
         background;
         mask = nothing,
-        shot_noise = ShotNoise.None(),
+        shot_noise = NoShotNoise(),
         time_to_coalescence = IMRPhenomD(),
     )
 
@@ -13,12 +13,12 @@ or [`BackgroundMoments`](@ref). The network, frequency
 grid and exposure come from the estimator; shot-noise covariances use its total observing
 time `observation_time` in seconds, and its window and overlap.
 
-For `ShotNoise.Segmented` and for uneven time weighting (`Full`, `Fixed` and `Projected`
-on windowed or overlapping segments), `MonteCarlo` is required and `time_to_coalescence`
-sets the crossing-time model. By default `IMRPhenomD()` uses catalog masses and aligned
-spins to compute time to the merger-ringdown amplitude peak, zero thereafter. Alternatively
-supply a thread-safe `time_to_coalescence(f, m₁, m₂)` returning seconds for Hz and
-detector-frame solar masses.
+For [`SegmentedShotNoise`](@ref) and for uneven time weighting ([`FullShotNoise`](@ref),
+[`FixedShotNoise`](@ref) and [`ProjectedShotNoise`](@ref) on windowed or overlapping
+segments), [`MonteCarlo`](@ref) is required and `time_to_coalescence` sets the crossing-time
+model. By default `IMRPhenomD()` uses catalog masses and aligned spins to compute time to the
+merger-ringdown amplitude peak, zero thereafter. Alternatively supply a thread-safe
+`time_to_coalescence(f, m₁, m₂)` returning seconds for Hz and detector-frame solar masses.
 
 The returned family is callable: `family(Λ)` is the multivariate Gaussian law of the
 length-`N` pair-major counted vector at hyperparameters `Λ`, so `rand(rng, family(Λ))`
@@ -33,25 +33,25 @@ Counted `(pair, frequency)` entries are those with finite detector noise that ar
 innermost). Convert a `(P, F)` data matrix to a counted vector with
 [`cross_correlation_vector`](@ref).
 
-`shot_noise` selects `ShotNoise.None()`, `ShotNoise.Full()`, `ShotNoise.Segmented()`,
-`ShotNoise.Fixed(Λ₀)`, or `ShotNoise.Projected(Λ₀; rank = 40)`. All non-`None` options require
-a background that supports [`BackgroundMoments`](@ref) and has an [`inclination`](@ref) method;
-`ShotNoise.Segmented` and `ShotNoise.Projected` additionally require [`MonteCarlo`](@ref), and
-the latter `1 <= rank <= N`. For
-`ShotNoise.Projected`, `logpdf` and `rand` on `family(Λ)` work in the reduced representation
-without rebuilding the dense `N × N` covariance.
+`shot_noise` is an [`AbstractShotNoise`](@ref) strategy: [`NoShotNoise`](@ref)`()`,
+[`FullShotNoise`](@ref)`()`, [`SegmentedShotNoise`](@ref)`()`, [`FixedShotNoise`](@ref)`(Λ₀)`,
+or [`ProjectedShotNoise`](@ref)`(Λ₀; rank = 40)`. All non-[`NoShotNoise`](@ref) options
+require a background that supports [`BackgroundMoments`](@ref) and has an
+[`inclination`](@ref) method; [`SegmentedShotNoise`](@ref) and [`ProjectedShotNoise`](@ref)
+additionally require [`MonteCarlo`](@ref), and the latter `1 <= rank <= N`. For
+[`ProjectedShotNoise`](@ref), `logpdf` and `rand` on `family(Λ)` work in the reduced
+representation without rebuilding the dense `N × N` covariance.
 """
 function distribution(
     e::CrossCorrelationEstimator,
     background;
     mask = nothing,
-    shot_noise = ShotNoise.None(),
+    shot_noise::AbstractShotNoise = NoShotNoise(),
     time_to_coalescence = IMRPhenomD(),
 )
     observation = _prepare_observation(e; mask, time_to_coalescence)
     (; frequencies, overlap, counted, index, variance) = observation
-    prediction = _prepare_prediction(shot_noise, background, observation)
-    shot = _prepare_shot_noise(shot_noise, background, observation)
+    prediction, shot = _prepare_shot_noise(shot_noise, background, observation)
     return _CrossCorrelationFamily(
         prediction,
         frequencies,
@@ -67,7 +67,7 @@ end
 
 # Gaussian family of the counted cross-correlation vector prepared once per estimator and
 # prediction: spectrum or moments, overlap matrix, counted entries, detector variance and shot strategy.
-struct _CrossCorrelationFamily{P, S, R <: Tuple}
+struct _CrossCorrelationFamily{P, S <: _PreparedShotNoise, R <: Tuple}
     prediction::P
     frequencies::Vector{Float64}
     bands::R
@@ -79,7 +79,7 @@ struct _CrossCorrelationFamily{P, S, R <: Tuple}
     shot::S
 end
 
-(family::_CrossCorrelationFamily)(Λ::NamedTuple) = _gaussian(family, Λ)
+(family::_CrossCorrelationFamily)(Λ::NamedTuple) = _gaussian(family.shot, family, Λ)
 
 _pair_mask(::Nothing, npair, nfreq) = trues(npair, nfreq)
 function _pair_mask(mask::AbstractVector{Bool}, npair, nfreq)
@@ -98,7 +98,6 @@ function _prepare_observation(
     mask,
     time_to_coalescence = IMRPhenomD(),
 )
-    network = e.network
     freq_vec = frequencies(e)
     overlap = _pair_overlap_matrix(e)
     npair, nfreq = size(overlap)
@@ -119,16 +118,10 @@ function _prepare_observation(
     variance = Diagonal(vec(permutedims(sigma))[index].^2)
 
     return (;
-        network,
+        estimator = e,
         frequencies = freq_vec,
-        bin_widths = reduce(vcat, [fill(step(band), length(band)) for band in e.bands]),
-        e.num_segments,
-        e.segment_duration,
-        duration = e.observation_time,
-        e.window,
-        segment_overlap = e.overlap,
-        time_to_coalescence,
         weight,
+        time_to_coalescence,
         index,
         variance,
         overlap,
@@ -199,11 +192,7 @@ function _mean_pair_correlation(index, overlap, spectrum)
     end
 end
 
-function _full_shot_covariance(
-    family::_CrossCorrelationFamily{<:Any, _FullShotNoise},
-    moment,
-)
-    shot = family.shot
+function _full_shot_covariance(shot::_PreparedFullShotNoise, family, moment)
     return _catalog_covariance(
         family.index,
         length(family.frequencies),
@@ -213,8 +202,8 @@ function _full_shot_covariance(
     )
 end
 
-function _full_covariance(family::_CrossCorrelationFamily{<:Any, _FullShotNoise}, moment)
-    cov = _full_shot_covariance(family, moment)
+function _full_covariance(shot::_PreparedFullShotNoise, family, moment)
+    cov = _full_shot_covariance(shot, family, moment)
     cov[diagind(cov)] .+= family.variance.diag
     return Symmetric(cov)
 end
@@ -223,77 +212,64 @@ end
     covariance_components(family, Λ::NamedTuple) -> (; detector, shot)
 
 Named `N × N` covariance matrices `(; detector, shot)` in pair-major counted order.
-Their sum equals `cov(family(Λ))`. For `ShotNoise.None()`, `shot` is zero.
+Their sum equals `cov(family(Λ))`. For [`NoShotNoise`](@ref), `shot` is zero.
 """
 function covariance_components(family::_CrossCorrelationFamily, Λ::NamedTuple)
-    return (; detector = copy(family.variance), shot = _shot_component(family, Λ))
+    return (;
+        detector = copy(family.variance),
+        shot = _shot_component(family.shot, family, Λ),
+    )
 end
 
-function _shot_component(family::_CrossCorrelationFamily{<:Any, _NoShotNoise}, ::NamedTuple)
+function _shot_component(::_PreparedNoShotNoise, family, ::NamedTuple)
     n = length(family.index)
     return Diagonal(zeros(Float64, n))
 end
 
-function _shot_component(
-    family::_CrossCorrelationFamily{<:Any, _FullShotNoise},
-    Λ::NamedTuple,
-)
+function _shot_component(shot::_PreparedFullShotNoise, family, Λ::NamedTuple)
     moment = family.prediction(Λ).intensity_second_moment_rate
-    return Symmetric(_full_shot_covariance(family, moment))
+    return Symmetric(_full_shot_covariance(shot, family, moment))
 end
 
 function _shot_component(
-    family::_CrossCorrelationFamily{<:Any, <:_FixedShotNoise},
+    shot::_PreparedFixedShotNoise,
+    ::_CrossCorrelationFamily,
     ::NamedTuple,
 )
-    shot = Matrix(family.shot.covariance)
-    shot[diagind(shot)] = family.shot.shot_diagonal
-    return Symmetric(shot)
+    matrix = Matrix(shot.covariance)
+    matrix[diagind(matrix)] = shot.shot_diagonal
+    return Symmetric(matrix)
 end
 
-function _shot_component(
-    family::_CrossCorrelationFamily{<:Any, _ProjectedShotNoise},
-    Λ::NamedTuple,
-)
-    reduced = _projected_prediction(family, Λ).reduced
-    return _dense_projected_shot(family.shot.basis, family.shot.detector_std, reduced)
+function _shot_component(shot::_PreparedProjectedShotNoise, family, Λ::NamedTuple)
+    reduced = _projected_prediction(shot, family.prediction.solver, Λ).reduced
+    return _dense_projected_shot(shot.basis, shot.detector_std, reduced)
 end
 
 # Gaussian law of the counted vector at `Λ`; `family(Λ)` forwards here. Projected shot noise
 # keeps the reduced representation instead of a dense `N × N` covariance.
-function _gaussian(family::_CrossCorrelationFamily{<:Any, _NoShotNoise}, Λ::NamedTuple)
+function _gaussian(::_PreparedNoShotNoise, family, Λ::NamedTuple)
     μ = _mean_pair_correlation(family, family.prediction(Λ))
     return MvNormal(μ, copy(family.variance))
 end
 
-function _gaussian(family::_CrossCorrelationFamily{<:Any, _FullShotNoise}, Λ::NamedTuple)
+function _gaussian(shot::_PreparedFullShotNoise, family, Λ::NamedTuple)
     m = family.prediction(Λ)
     μ = _mean_pair_correlation(family, m.strain_psd)
-    return MvNormal(μ, _full_covariance(family, m.intensity_second_moment_rate))
+    return MvNormal(μ, _full_covariance(shot, family, m.intensity_second_moment_rate))
 end
 
-function _gaussian(family::_CrossCorrelationFamily{<:Any, <:_FixedShotNoise}, Λ::NamedTuple)
+function _gaussian(shot::_PreparedFixedShotNoise, family, Λ::NamedTuple)
     μ = _mean_pair_correlation(family, family.prediction(Λ))
-    Σ = family.shot.covariance
+    Σ = shot.covariance
     T = promote_type(eltype(μ), eltype(Σ))
     owned = PDMat(copy(Σ.mat), copy(Σ.chol))
     return MvNormal{T, typeof(owned), typeof(μ)}(μ, owned)
 end
 
-function _gaussian(
-    family::_CrossCorrelationFamily{<:Any, _ProjectedShotNoise},
-    Λ::NamedTuple,
-)
-    shot = family.shot
-    (; strain_psd, reduced) = _projected_prediction(family, Λ)
+function _gaussian(shot::_PreparedProjectedShotNoise, family, Λ::NamedTuple)
+    (; strain_psd, reduced) = _projected_prediction(shot, family.prediction.solver, Λ)
     μ = _mean_pair_correlation(family, strain_psd)
     factor = cholesky(reduced + I)
-    return _ProjectedNormal(
-        μ,
-        reduced,
-        factor,
-        shot.basis,
-        shot.detector_std,
-        shot.detector_logdet,
-    )
+    return _ProjectedNormal(μ, reduced, factor, shot)
 end

@@ -8,10 +8,11 @@ Even if you could remove all detector noise, two observations of the same
 population would give different cross powers. Each observation contains a
 different set of mergers. The resulting fluctuations are called *shot noise*.
 
-The default, `ShotNoise.None()`, includes detector noise only.
-`ShotNoise.Full()` is the reference model for shot noise and updates its
-covariance at every proposal. `ShotNoise.Fixed(Λ₀)` holds it constant, and
-`ShotNoise.Projected(Λ₀; rank)` updates it along a few selected directions in the data.
+The default, [`NoShotNoise`](@ref)`()`, includes detector noise only.
+[`FullShotNoise`](@ref)`()` is the reference model for shot noise and updates its
+covariance at every proposal. [`FixedShotNoise`](@ref)`(Λ₀)` holds it constant, and
+[`ProjectedShotNoise`](@ref)`(Λ₀; rank)` updates it along a few selected directions in the data.
+All shot-noise strategies subtype [`AbstractShotNoise`](@ref).
 
 ## The Gaussian model
 
@@ -104,15 +105,15 @@ With [`ImportanceSampling`](@ref), the weights of individual events change too. 
 Changing ``w_i(\Lambda)`` changes the average spectrum at each node, so we can no
 longer reuse the same matrix ``F``.
 
-## Detector noise only: `ShotNoise.None()`
+## Detector noise only: `NoShotNoise()`
 
 If shot noise is negligible, set ``S = 0``. The covariance is then just
 ``N``. Since it is diagonal, we can score each entry independently.
 Once we have the mean, this costs ``O(n)`` per proposal.
 
-## Full shot noise: `ShotNoise.Full()`
+## Full shot noise: `FullShotNoise()`
 
-`ShotNoise.Full()` serves as the reference for checking shot-noise approximations.
+`FullShotNoise()` serves as the reference for checking shot-noise approximations.
 At each proposal, it builds the dense ``n\times n`` matrix
 ``S(\Lambda)`` from the current second moment, adds ``N``, and factors
 the result using Cholesky decomposition.
@@ -124,7 +125,7 @@ the result using Cholesky decomposition.
 Recomputing the covariance lets us use importance weights that change with
 the population. The main cost for large data vectors is the factorization.
 
-## Segment-averaged shot noise: `ShotNoise.Segmented()`
+## Segment-averaged shot noise: `SegmentedShotNoise()`
 
 The measured spectrum is an average over ``N`` contiguous segments of duration ``\tau``, and a
 long inspiral can cross ``f`` and ``f'`` in different segments. Let ``u(f)`` be the time left
@@ -192,14 +193,14 @@ summed squared windows over one stride and compute the detector variance directl
 from the samples. The shot covariance retains up to 200 Fourier harmonics for
 nonrectangular windows, which can miss rapid variations in custom windows.
 
-For uneven time weighting or `ShotNoise.Segmented`, pass `time_to_coalescence` to
+For uneven time weighting or `SegmentedShotNoise`, pass `time_to_coalescence` to
 [`distribution`](@ref) (and [`shot_noise_components`](@ref)) to override the PhenomD
 approximation. The callback takes frequency in Hz and detector-frame masses in
 solar masses and returns seconds. A taper alone can require timing even at zero overlap.
 
 `Full`, `Fixed` and `Projected` apply this factor. When it differs from one they need [`MonteCarlo`](@ref), which tracks the crossing times of each source. The ends of the observation and the leakage between frequency bins are neglected. `Segmented` supports only contiguous rectangular segments.
 
-## Fixed shot noise: `ShotNoise.Fixed(Λ₀)`
+## Fixed shot noise: `FixedShotNoise(Λ₀)`
 
 Choose a reference population ``\Lambda_0`` and factor its covariance once.
 At each proposal, `Fixed` updates the mean, the total merger rate and the
@@ -268,7 +269,7 @@ Use `Fixed` when shot noise is small across the posterior. Otherwise, try
 moving ``\Lambda_0`` near the center of the posterior and refitting.
 Check how much the posterior width changes.
 
-## Projected shot noise: `ShotNoise.Projected(Λ₀; rank = r)`
+## Projected shot noise: `ProjectedShotNoise(Λ₀; rank = r)`
 
 Shot noise may matter much more in some combinations of detector pairs
 and frequencies than in others. `Projected` picks the ``r`` combinations
@@ -365,7 +366,7 @@ the retained modes.
 
 Check the approximation away from ``\Lambda_0`` and increase `rank` until
 the posterior stops changing. At ``r = n``, the result agrees with
-`ShotNoise.Full()` up to rounding error. For diagnostics, `cov(d)` and
+`FullShotNoise()` up to rounding error. For diagnostics, `cov(d)` and
 `cov(family(Λ))` rebuild the dense covariance.
 
 ## QR compression of the mean
@@ -443,7 +444,7 @@ and use them to compute ``y`` at each proposal.
 
 1. **The whitening stays fixed.** This holds for detector noise, fixed
    shot noise and the complement of the projected modes. With
-   `ShotNoise.Full()` or `ShotNoise.Segmented()`, the covariance factor changes at each proposal.
+   `FullShotNoise()` or `SegmentedShotNoise()`, the covariance factor changes at each proposal.
 2. **The response matrix ``F`` stays fixed.** With `MonteCarlo`,
    you can vary the redshift evolution, rate and cosmology while keeping
    the intrinsic population fixed. With `ImportanceSampling`, the event weights
@@ -453,11 +454,11 @@ and use them to compute ``y`` at each proposal.
 When compression is unavailable, the sampler evaluates the likelihood
 directly. If you infer intrinsic population parameters with importance
 weights and want to include shot noise, use `Full` or `Fixed` with even time weighting.
-`ShotNoise.Projected` and `ShotNoise.Segmented` raise an `ArgumentError` with `ImportanceSampling`.
+`ProjectedShotNoise` and `SegmentedShotNoise` raise an `ArgumentError` with `ImportanceSampling`.
 
 ## Physical shot-noise budget
 
-`ShotNoise.Full()` is a sum of physical terms, and [`shot_noise_components`](@ref)`(estimator, background, Λ; mask = nothing)` returns them without adding work to ordinary likelihood evaluations. For the counted vector with exposure ``T`` (seconds), total merger rate ``\mathcal{R}`` and mean ``\mu``, it returns `(; count, intensity, linear, circular)` with
+`FullShotNoise()` is a sum of physical terms, and [`shot_noise_components`](@ref)`(estimator, background, Λ; mask = nothing)` returns them without adding work to ordinary likelihood evaluations. For the counted vector with exposure ``T`` (seconds), total merger rate ``\mathcal{R}`` and mean ``\mu``, it returns `(; count, intensity, linear, circular)` with
 
 ```math
 \text{count}_{ij} = \frac{\mu_i\mu_j}{\mathcal{R}T},\qquad
@@ -481,11 +482,11 @@ Uneven time weighting requires `MonteCarlo` for `Full`, `Fixed` and `Projected`.
 
 | Variant | Covariance | QR compression | When to use it |
 |:--|:--|:--|:--|
-| `ShotNoise.None()` | ``N`` | With `MonteCarlo` | Default. Shot noise is negligible (``S\approx 0``). |
-| `ShotNoise.Full()` | ``N + S(\Lambda)`` | No | You need the full likelihood or a reference for comparison. |
-| `ShotNoise.Fixed(Λ₀)` | ``N + S(\Lambda_0)`` | With `MonteCarlo` | Shot noise varies little across the posterior and ``\Lambda_0`` is representative. |
-| `ShotNoise.Segmented()` | Lag-weighted shot noise plus detector noise | No. Requires `MonteCarlo`. | Account for observation edges or compare independent segments. |
-| `ShotNoise.Projected(Λ₀; rank)` | ``\Sigma_r(\Lambda)`` | Yes. Requires `MonteCarlo`. | A few modes capture most of the shot noise. The result approaches `Full` as ``r\to n``. |
+| `NoShotNoise()` | ``N`` | With `MonteCarlo` | Default. Shot noise is negligible (``S\approx 0``). |
+| `FullShotNoise()` | ``N + S(\Lambda)`` | No | You need the full likelihood or a reference for comparison. |
+| `FixedShotNoise(Λ₀)` | ``N + S(\Lambda_0)`` | With `MonteCarlo` | Shot noise varies little across the posterior and ``\Lambda_0`` is representative. |
+| `SegmentedShotNoise()` | Lag-weighted shot noise plus detector noise | No. Requires `MonteCarlo`. | Account for observation edges or compare independent segments. |
+| `ProjectedShotNoise(Λ₀; rank)` | ``\Sigma_r(\Lambda)`` | Yes. Requires `MonteCarlo`. | A few modes capture most of the shot noise. The result approaches `Full` as ``r\to n``. |
 
 Before sampling, choose a few points spread across the prior. At each
 point, subtract the `Full` log likelihood from the faster variant's log

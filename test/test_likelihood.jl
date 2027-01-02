@@ -6,12 +6,15 @@ using TestItems
     using GWBackground:
         CrossCorrelationEstimator,
         CrossCorrelationMeasurement,
+        FixedShotNoise,
+        FullShotNoise,
         GWBackground,
         NORMALIZED_ORF_SCALE,
         Network,
+        NoShotNoise,
+        ProjectedShotNoise,
         QuadrupolarInclination,
         ReferenceIntensityCatalog,
-        ShotNoise,
         amplitude_weights,
         analysis_mask,
         covariance_components,
@@ -176,7 +179,7 @@ end
             @test e.observation_time ≈ reference.observation_time rtol = 1.0e-14
             @test pair_correlation_uncertainty(e) ≈
                 pair_correlation_uncertainty(reference) rtol = 1.0e-14
-            for shot_noise in (ShotNoise.None(), ShotNoise.Full())
+            for shot_noise in (NoShotNoise(), FullShotNoise())
                 family = _family(e, model; shot_noise)
                 family_ref = _family(reference, model; shot_noise)
                 @test cov(family(_Λ)) ≈ cov(family_ref(_Λ)) rtol = 1.0e-12
@@ -369,7 +372,7 @@ end
         full = _family(
             _likelihood_estimator(_DETECTORS, frequencies, observation_time),
             model;
-            shot_noise = ShotNoise.Full(),
+            shot_noise = FullShotNoise(),
         )
 
         expected_mat = expected_cross_correlation(none, _Λ)
@@ -419,7 +422,7 @@ end
         full = _family(
             _likelihood_estimator(_DETECTORS, frequencies, 1.0),
             model;
-            shot_noise = ShotNoise.Full(),
+            shot_noise = FullShotNoise(),
         )
         signal = cross_correlation_vector(none, expected_cross_correlation(none, _Λ))
 
@@ -458,7 +461,7 @@ end
         end
 
         reweighted = _reweighted_model()
-        for shot_noise in (ShotNoise.None(), ShotNoise.Full())
+        for shot_noise in (NoShotNoise(), FullShotNoise())
             corr = _family(
                 _likelihood_estimator(_DETECTORS, frequencies, 1.0),
                 reweighted;
@@ -477,7 +480,7 @@ end
             @test grad ≈ finite rtol = 1.0e-4
         end
 
-        # A custom background works with ShotNoise.None()
+        # A custom background works with NoShotNoise()
         toy_corr = _family(_likelihood_estimator(_DETECTORS, frequencies, 1.0), _POWER_LAW)
         @test isfinite(logpdf(toy_corr((; A = 1.0e-47, α = -2 / 3)), signal))
     end
@@ -492,7 +495,7 @@ end
         full_shot = _family(
             _likelihood_estimator(_DETECTORS, frequencies, 1.0),
             model;
-            shot_noise = ShotNoise.Full(),
+            shot_noise = FullShotNoise(),
         )
         masked_none = _family(
             _likelihood_estimator(_DETECTORS, frequencies, 1.0),
@@ -503,7 +506,7 @@ end
             _likelihood_estimator(_DETECTORS, frequencies, 1.0),
             model;
             mask,
-            shot_noise = ShotNoise.Full(),
+            shot_noise = FullShotNoise(),
         )
 
         @test analysis_mask(masked_none) == mask
@@ -563,31 +566,34 @@ end
 
         # Spectrum-only algorithm + shot noise
         for shot_noise in (
-                ShotNoise.Full(),
-                ShotNoise.Fixed(_Λ),
-                ShotNoise.Projected(_Λ; rank = 2),
+                FullShotNoise(),
+                FixedShotNoise(_Λ),
+                ProjectedShotNoise(_Λ; rank = 2),
             )
             @test_throws ArgumentError _family(estimator, _POWER_LAW; shot_noise)
         end
 
-        # ImportanceSampling + ShotNoise.Projected
+        # Non-AbstractShotNoise strategy is rejected by type constraint
+        @test_throws TypeError _family(estimator, model; shot_noise = :full)
+
+        # ImportanceSampling + ProjectedShotNoise
         @test_throws ArgumentError _family(
             estimator,
             reweighted;
-            shot_noise = ShotNoise.Projected(_Λ; rank = 2),
+            shot_noise = ProjectedShotNoise(_Λ; rank = 2),
         )
 
         # Invalid rank (< 1, > N, non-integer)
-        @test_throws ArgumentError ShotNoise.Projected(_Λ; rank = 1.5)
+        @test_throws ArgumentError ProjectedShotNoise(_Λ; rank = 1.5)
         @test_throws ArgumentError _family(
             estimator,
             model;
-            shot_noise = ShotNoise.Projected(_Λ; rank = 0),
+            shot_noise = ProjectedShotNoise(_Λ; rank = 0),
         )
         @test_throws ArgumentError _family(
             estimator,
             model;
-            shot_noise = ShotNoise.Projected(_Λ; rank = 7),
+            shot_noise = ProjectedShotNoise(_Λ; rank = 7),
         )
     end
 
@@ -595,7 +601,7 @@ end
         model = _likelihood_model()
         frequencies = [30.0, 60.0]
         estimator = _likelihood_estimator(_DETECTORS, frequencies, 1.0)
-        corr = _family(estimator, model; shot_noise = ShotNoise.Fixed(_Λ))
+        corr = _family(estimator, model; shot_noise = FixedShotNoise(_Λ))
         spectrum_1 = _strain_psd(model, frequencies, _Λ)
         spectrum_2 = _strain_psd(model, frequencies, merge(_Λ, (; R₀ = 60.0)))
         m1 = rand(
@@ -652,7 +658,7 @@ end
         Λ_rew = (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 30.0, μ = 33.0)
         X = zeros(3, 3)
 
-        for shot_noise in (ShotNoise.None(), ShotNoise.Full(), ShotNoise.Fixed(Λ_rew))
+        for shot_noise in (NoShotNoise(), FullShotNoise(), FixedShotNoise(Λ_rew))
             corr = _family(
                 _likelihood_estimator(_DETECTORS, frequencies, observation_time),
                 counted_reweighted;
@@ -680,7 +686,7 @@ end
         corr_proj = _family(
             _likelihood_estimator(_DETECTORS, frequencies, observation_time),
             counted_uniform;
-            shot_noise = ShotNoise.Projected(_Λ; rank = 2),
+            shot_noise = ProjectedShotNoise(_Λ; rank = 2),
         )
         ℒ_proj = likelihood(corr_proj, X)
         rate_calls[] = 0
@@ -697,7 +703,7 @@ end
     StokesReference,
     LikelihoodsSetup,
 ] begin
-    @testset "ShotNoise.Fixed agrees with Full at Λ₀ while varying mean at Λ ≠ Λ₀" begin
+    @testset "FixedShotNoise agrees with Full at Λ₀ while varying mean at Λ ≠ Λ₀" begin
         model = _likelihood_model()
         frequencies = [30.0, 60.0]
         mask = Bool[1 0; 1 1; 0 1]
@@ -706,13 +712,13 @@ end
             _likelihood_estimator(_DETECTORS, frequencies, 1.0),
             model;
             mask,
-            shot_noise = ShotNoise.Full(),
+            shot_noise = FullShotNoise(),
         )
         fixed = _family(
             _likelihood_estimator(_DETECTORS, frequencies, 1.0),
             model;
             mask,
-            shot_noise = ShotNoise.Fixed(Λ₀),
+            shot_noise = FixedShotNoise(Λ₀),
         )
         @test analysis_mask(fixed) == mask
         @test cross_correlation_vector(fixed, [1.0 2.0; 3.0 4.0; 5.0 6.0]) ==
@@ -761,7 +767,7 @@ end
         @test loglikelihood(ℒ_direct, Λ₁) ≈ score atol = 1.0e-12 rtol = 0
     end
 
-    @testset "ShotNoise.Projected on a pair-specific mask and full-rank equivalence" begin
+    @testset "ProjectedShotNoise on a pair-specific mask and full-rank equivalence" begin
         frequencies = [30.0, 60.0, 90.0]
         model = _projection_catalog(; distance_ratio = _modified_propagation)
         mask = Bool[1 0 1; 0 1 1; 1 1 0]
@@ -772,13 +778,13 @@ end
             _likelihood_estimator(_DETECTORS, frequencies, 1.0),
             model;
             mask,
-            shot_noise = ShotNoise.Full(),
+            shot_noise = FullShotNoise(),
         )
         projected(rank) = _family(
             _likelihood_estimator(_DETECTORS, frequencies, 1.0),
             model;
             mask,
-            shot_noise = ShotNoise.Projected(Λ₀; rank),
+            shot_noise = ProjectedShotNoise(Λ₀; rank),
         )
         corr = projected(2)
         @test corr.prediction isa GWBackground.BackgroundSpectrum
@@ -840,7 +846,7 @@ end
         )
         mask = Bool[1 0 1 1; 1 1 0 1; 0 1 1 1]
         for mask_choice in (nothing, mask)
-            full = _family(wide, model; mask = mask_choice, shot_noise = ShotNoise.Full())
+            full = _family(wide, model; mask = mask_choice, shot_noise = FullShotNoise())
             parts = _shot_noise_components(wide, model, Λ; mask = mask_choice)
             @test keys(parts) == (:count, :intensity, :linear, :circular)
             shot = Matrix(covariance_components(full, Λ).shot)
@@ -934,12 +940,12 @@ end
 
             shot = sum(Matrix, values(parts))
             family(shot_noise) = _family(estimator, distinct; shot_noise)
-            full = family(ShotNoise.Full())
-            fixed = family(ShotNoise.Fixed(Λ))
+            full = family(FullShotNoise())
+            fixed = family(FixedShotNoise(Λ))
             @test covariance_components(full, Λ).shot ≈ shot
             @test covariance_components(fixed, Λ).shot ≈ shot
             isnothing(intrinsic) || continue
-            projected = family(ShotNoise.Projected(Λ; rank = length(full.index)))
+            projected = family(ProjectedShotNoise(Λ; rank = length(full.index)))
             @test covariance_components(projected, Λ).shot ≈ shot
             @test mean(projected(Λ)) ≈ mean(full(Λ))
         end
@@ -955,8 +961,9 @@ end
         W = 1.0e8 .* [1.0 0.0; 0.0 1.0; 1.0 1.0; 1.0 -1.0]
         a = [2.0, 3.0]
         b = W * a + [0.002, -0.003, 0.005, -0.004]
-        mean = GWBackground._compress_mean(W, b)
-        @test GWBackground._residual_norm2(mean, a) ≈ sum(abs2, b - W * a) rtol = 1.0e-4
+        nodes, data, residual_norm2 = GWBackground._compress_qr(W, b)
+        @test GWBackground._residual_norm2(nodes, data, residual_norm2, a) ≈
+            sum(abs2, b - W * a) rtol = 1.0e-4
     end
 
     @testset "likelihood and loglikelihood match family logpdf and gradients" begin
@@ -973,14 +980,14 @@ end
         Λ_reweighted = (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 30.0, μ = 33.0)
         Λ_toy = (; A = 1.0e-46, α = -2.3)
 
-        # MonteCarlo × all 4 ShotNoise strategies, including masked data
+        # MonteCarlo × all 4 shot-noise strategies, including masked data
         for (label, shot_noise, active_mask) in (
-                ("None", ShotNoise.None(), nothing),
-                ("None masked", ShotNoise.None(), pair_mask),
-                ("Full", ShotNoise.Full(), nothing),
-                ("Full masked", ShotNoise.Full(), mask),
-                ("Fixed", ShotNoise.Fixed(Λ_uniform), pair_mask),
-                ("Projected", ShotNoise.Projected(Λ_uniform; rank = 2), pair_mask),
+                ("None", NoShotNoise(), nothing),
+                ("None masked", NoShotNoise(), pair_mask),
+                ("Full", FullShotNoise(), nothing),
+                ("Full masked", FullShotNoise(), mask),
+                ("Fixed", FixedShotNoise(Λ_uniform), pair_mask),
+                ("Projected", ProjectedShotNoise(Λ_uniform; rank = 2), pair_mask),
             )
             estimator = _likelihood_estimator(_DETECTORS, frequencies, observation_time)
             corr = _family(estimator, uniform_bg; mask = active_mask, shot_noise)
@@ -1016,13 +1023,9 @@ end
             @test grad_ll ≈ grad_ref rtol = 1.0e-11
         end
 
-        # ImportanceSampling × supported ShotNoise (None, Full, Fixed)
+        # ImportanceSampling × supported shot-noise strategies (None, Full, Fixed)
         rew_freqs = [20.0, 40.0, 60.0]
-        for shot_noise in (
-                ShotNoise.None(),
-                ShotNoise.Full(),
-                ShotNoise.Fixed(Λ_reweighted),
-            )
+        for shot_noise in (NoShotNoise(), FullShotNoise(), FixedShotNoise(Λ_reweighted))
             estimator = _likelihood_estimator(_DETECTORS, rew_freqs, observation_time)
             corr = _family(estimator, reweighted_bg; mask = pair_mask, shot_noise)
             injection = _strain_psd(reweighted_bg, rew_freqs, Λ_reweighted)
@@ -1053,7 +1056,7 @@ end
             @test grad_ll ≈ grad_ref rtol = 1.0e-11
         end
 
-        # A minimal custom background (ShotNoise.None)
+        # A minimal custom background (NoShotNoise)
         let bg = toy_bg,
             Λ_bg = Λ_toy,
             extract = θ -> (; A = θ[1], α = θ[2]),
@@ -1097,7 +1100,7 @@ end
 
         # Non-PD covariance -> -Inf without throwing PosDefException
         Λ_base = (; H₀ = 67.66, Ωₘ = 0.3, R₀ = 30.0, γ = 2.0)
-        for shot_noise in (ShotNoise.Full(), ShotNoise.Projected(Λ_base; rank = 2))
+        for shot_noise in (FullShotNoise(), ProjectedShotNoise(Λ_base; rank = 2))
             corr = _family(
                 _likelihood_estimator(_DETECTORS, frequencies, observation_time),
                 uniform_bg;
@@ -1127,9 +1130,9 @@ end
         )
         rew_freqs = [20.0, 40.0, 60.0]
         for shot_noise in (
-                ShotNoise.None(),
-                ShotNoise.Full(),
-                ShotNoise.Fixed((; H₀ = 67.66, Ωₘ = 0.3, R₀ = 30.0, w = 0.0)),
+                NoShotNoise(),
+                FullShotNoise(),
+                FixedShotNoise((; H₀ = 67.66, Ωₘ = 0.3, R₀ = 30.0, w = 0.0)),
             )
             corr = _family(
                 _likelihood_estimator(_DETECTORS, rew_freqs, observation_time),
@@ -1272,10 +1275,10 @@ end
         Λ₀ = merge(_Λ, (; γ = 1.6, Ξ₀ = 1.0, n = 2.0))
         Λ = merge(Λ₀, (; H₀ = 72.0, R₀ = 35.0, γ = 2.3, Ξ₀ = 0.92))
         strategies = (
-            ShotNoise.None(),
-            ShotNoise.Full(),
-            ShotNoise.Fixed(Λ₀),
-            ShotNoise.Projected(Λ₀; rank = 3),
+            NoShotNoise(),
+            FullShotNoise(),
+            FixedShotNoise(Λ₀),
+            ProjectedShotNoise(Λ₀; rank = 3),
         )
         for shot_noise in strategies
             family = _family(
@@ -1314,10 +1317,10 @@ end
         )
         mask = Bool[1 0 1 1; 1 1 0 1; 0 1 1 1]
         strategies = (
-            ShotNoise.None(),
-            ShotNoise.Full(),
-            ShotNoise.Fixed(Λ₀),
-            ShotNoise.Projected(Λ₀; rank = 3),
+            NoShotNoise(),
+            FullShotNoise(),
+            FixedShotNoise(Λ₀),
+            ProjectedShotNoise(Λ₀; rank = 3),
         )
         for shot_noise in strategies
             a = _family(whole, model; mask, shot_noise)
@@ -1339,7 +1342,7 @@ end
             CrossCorrelationEstimator(_DETECTORS, [60.0, 80.0]; kwargs...),
         )
         freqs = GWBackground.frequencies(wide)
-        family = _family(wide, model; shot_noise = ShotNoise.Full())
+        family = _family(wide, model; shot_noise = FullShotNoise())
         T = kwargs.segment_duration
         components = covariance_components(family, Λ)
         widths = [10.0, 10.0, 20.0, 20.0]

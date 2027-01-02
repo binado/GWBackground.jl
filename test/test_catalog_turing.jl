@@ -6,11 +6,14 @@ using TestItems
     using Hubble: FlatLCDM, luminosity_distance
     using GWBackground:
         CrossCorrelationEstimator,
+        FixedShotNoise,
+        FullShotNoise,
         GWBackground,
         Network,
+        NoShotNoise,
+        ProjectedShotNoise,
         QuadrupolarInclination,
         ReferenceIntensityCatalog,
-        ShotNoise,
         expected_cross_correlation,
         gwbackground_turing_model,
         likelihood,
@@ -120,13 +123,13 @@ end
         )
 
         configs = [
-            ("uniform + None", uniform_cbc, ShotNoise.None()),
-            ("uniform + Full", uniform_cbc, ShotNoise.Full()),
-            ("uniform + Fixed", uniform_cbc, ShotNoise.Fixed(_Λ)),
-            ("uniform + Projected", uniform_cbc, ShotNoise.Projected(_Λ; rank = 3)),
-            ("reweighted + None", reweighted_cbc, ShotNoise.None()),
-            ("reweighted + Full", reweighted_cbc, ShotNoise.Full()),
-            ("reweighted + Fixed", reweighted_cbc, ShotNoise.Fixed(_Λ)),
+            ("uniform + None", uniform_cbc, NoShotNoise()),
+            ("uniform + Full", uniform_cbc, FullShotNoise()),
+            ("uniform + Fixed", uniform_cbc, FixedShotNoise(_Λ)),
+            ("uniform + Projected", uniform_cbc, ProjectedShotNoise(_Λ; rank = 3)),
+            ("reweighted + None", reweighted_cbc, NoShotNoise()),
+            ("reweighted + Full", reweighted_cbc, FullShotNoise()),
+            ("reweighted + Fixed", reweighted_cbc, FixedShotNoise(_Λ)),
         ]
 
         x = [71.3, 0.33, 36.0]
@@ -216,7 +219,7 @@ end
                 mass_2 = _FLAT,
             ),
         )
-        for shot_noise in (ShotNoise.None(), ShotNoise.Full(), ShotNoise.Fixed(_Λ))
+        for shot_noise in (NoShotNoise(), FullShotNoise(), FixedShotNoise(_Λ))
             corr = _family(
                 _turing_estimator(_DETECTORS, _BAND, 1.0),
                 bad_reweighting;
@@ -240,7 +243,7 @@ end
         proj_corr = _family(
             _turing_estimator(_DETECTORS, _BAND, 1.0),
             proj_bg;
-            shot_noise = ShotNoise.Projected(_Λ; rank = 2),
+            shot_noise = ProjectedShotNoise(_Λ; rank = 2),
         )
         proj_tm = gwbackground_turing_model(
             likelihood(proj_corr, _observed_matrix(proj_corr, _Λ)),
@@ -270,7 +273,7 @@ end
         corr = _family(
             _turing_estimator(_DETECTORS, _BAND, 1.0),
             bg;
-            shot_noise = ShotNoise.Full(),
+            shot_noise = FullShotNoise(),
         )
         X = _observed_matrix(corr, _Λ)
         tm = gwbackground_turing_model(likelihood(corr, X), _full_prior()) | (; R₀ = _Λ.R₀)

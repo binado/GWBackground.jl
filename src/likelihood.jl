@@ -35,7 +35,7 @@ pairs, in order, and frequency bands (`ArgumentError` otherwise); its matrix is 
 as `X`. Select a sub-network with [`select_network`](@ref) first. Segment counts are metadata and do not enter the
 likelihood. A `(npair, nfreq)` matrix `X` must follow [`detector_pairs`](@ref) order of the
 estimator's network; only its counted entries are used and they must be finite. Families predicted with
-[`MonteCarlo`](@ref) are compressed automatically except for `ShotNoise.Full()` and `ShotNoise.Segmented()`.
+[`MonteCarlo`](@ref) are compressed automatically except for [`FullShotNoise`](@ref) and [`SegmentedShotNoise`](@ref).
 """
 function likelihood(family::_CrossCorrelationFamily, m::CrossCorrelationMeasurement)
     m.pairs == family.pairs ||
@@ -59,7 +59,7 @@ Distributions.loglikelihood(ℒ::_AbstractLikelihood, Λ::NamedTuple) = _evaluat
 
 # Prediction, shot-noise term and diagnostics for one direct likelihood evaluation. The
 # shot-noise term is the second moment, or the reduced covariance for projected noise.
-function _evaluate_correlation(family::_CrossCorrelationFamily, Λ::NamedTuple)
+function _evaluate_correlation(::_PreparedShotNoise, family, Λ::NamedTuple)
     prediction = _evaluate(family.prediction, Λ)
     return (;
         spectrum = prediction.strain_psd,
@@ -69,11 +69,8 @@ function _evaluate_correlation(family::_CrossCorrelationFamily, Λ::NamedTuple)
     )
 end
 
-function _evaluate_correlation(
-    family::_CrossCorrelationFamily{<:Any, _ProjectedShotNoise},
-    Λ::NamedTuple,
-)
-    prediction = _projected_prediction(family, Λ)
+function _evaluate_correlation(shot::_PreparedProjectedShotNoise, family, Λ::NamedTuple)
+    prediction = _projected_prediction(shot, family.prediction.solver, Λ)
     return (;
         spectrum = prediction.strain_psd,
         shot = prediction.reduced,
@@ -82,33 +79,26 @@ function _evaluate_correlation(
     )
 end
 
-function _direct_loglikelihood(
-    family::_CrossCorrelationFamily{<:Any, _NoShotNoise},
-    residual,
-    ::Nothing,
-)
+function _direct_loglikelihood(::_PreparedNoShotNoise, family, residual, ::Nothing)
     diag_var = family.variance.diag
     sqmahal = sum(abs2.(residual) ./ diag_var)
     logdetcov = sum(log, diag_var)
     return -(length(residual) * log(2π) + logdetcov + sqmahal) / 2
 end
 
-function _direct_loglikelihood(
-    family::_CrossCorrelationFamily{<:Any, <:_FixedShotNoise},
-    residual,
-    ::Nothing,
-)
-    Σ = family.shot.covariance
+function _direct_loglikelihood(shot::_PreparedFixedShotNoise, family, residual, ::Nothing)
+    Σ = shot.covariance
     sqmahal = sum(abs2, Σ.chol.L \ residual)
     return -(length(residual) * log(2π) + logdet(Σ) + sqmahal) / 2
 end
 
 function _direct_loglikelihood(
-    family::_CrossCorrelationFamily{<:Any, _FullShotNoise},
+    shot::_PreparedFullShotNoise,
+    family,
     residual,
     moment::AbstractMatrix{<:Real},
 )
-    cov = _full_covariance(family, moment)
+    cov = _full_covariance(shot, family, moment)
     all(isfinite, cov) || return -Inf
     factor = cholesky(cov; check = false)
     issuccess(factor) || return -Inf
@@ -117,29 +107,24 @@ function _direct_loglikelihood(
 end
 
 function _direct_loglikelihood(
-    family::_CrossCorrelationFamily{<:Any, _ProjectedShotNoise},
+    shot::_PreparedProjectedShotNoise,
+    family,
     residual,
     reduced::Symmetric,
 )
     all(isfinite, reduced) || return -Inf
     factor = cholesky(reduced + I; check = false)
     issuccess(factor) || return -Inf
-    shot = family.shot
-    x = residual ./ shot.detector_std
-    y = _matvec(transpose(shot.basis), x)
-    complement = x - _matvec(shot.basis, y)
-    sqmahal = sum(abs2, complement) + sum(abs2, factor.L \ y)
-    logdetcov = shot.detector_logdet + logdet(factor)
-    return -(length(residual) * log(2π) + logdetcov + sqmahal) / 2
+    return _projected_logpdf(shot, factor, residual)
 end
 
 function _evaluate_likelihood(ℒ::_DirectLikelihood, Λ::NamedTuple)
     family = ℒ.family
-    eval = _evaluate_correlation(family, Λ)
+    eval = _evaluate_correlation(family.shot, family, Λ)
     μ = _mean_pair_correlation(family, eval.spectrum)
     ess = eval.importance_relative_ess
     score = if all(isfinite, μ) && (ess === nothing || isfinite(ess))
-        _direct_loglikelihood(family, ℒ.data .- μ, eval.shot)
+        _direct_loglikelihood(family.shot, family, ℒ.data .- μ, eval.shot)
     else
         -Inf
     end
@@ -156,25 +141,29 @@ end
 
 Minimum-variance weights `w = Σ⁻¹μ / (μᵀΣ⁻¹μ)` for an overall amplitude, normalized to unit
 response `wᵀμ = 1`. The family method uses the mean and covariance of `family(Λ)` for every
-shot-noise strategy: diagonal division for `ShotNoise.None()`, a dense solve for
-`ShotNoise.Full()` and `ShotNoise.Segmented()`, the cached factor for `ShotNoise.Fixed` and a reduced solve in the
-whitened basis for `ShotNoise.Projected`, which never rebuilds the dense covariance. The
-matrix method reuses an already computed mean and covariance. The amplitude estimate from a
-data vector `x` is `dot(w, x)`, with variance `dot(w, Σ, w)`.
+shot-noise strategy: diagonal division for [`NoShotNoise`](@ref), a dense solve for
+[`FullShotNoise`](@ref) and [`SegmentedShotNoise`](@ref), the cached factor for
+[`FixedShotNoise`](@ref) and a reduced solve in the whitened basis for
+[`ProjectedShotNoise`](@ref), which never rebuilds the dense covariance. The matrix method
+reuses an already computed mean and covariance. The amplitude estimate from a data vector `x`
+is `dot(w, x)`, with variance `dot(w, Σ, w)`.
 
 Throws an `ArgumentError` when the response `μᵀΣ⁻¹μ` is zero or not finite, and a
 `DimensionMismatch` when `μ` and `Σ` disagree in size.
 """
-function amplitude_weights(family::_CrossCorrelationFamily, Λ::NamedTuple)
-    return _amplitude_weights(family(Λ))
-end
-
-function amplitude_weights(
-    family::_CrossCorrelationFamily{<:Any, <:_FixedShotNoise},
-    Λ::NamedTuple,
+amplitude_weights(family::_CrossCorrelationFamily, Λ::NamedTuple) = _amplitude_weights(
+    family.shot,
+    family,
+    Λ,
 )
+
+_amplitude_weights(::_PreparedShotNoise, family, Λ::NamedTuple) = _amplitude_weights(family(
+    Λ,
+))
+
+function _amplitude_weights(shot::_PreparedFixedShotNoise, family, Λ::NamedTuple)
     μ = _mean_pair_correlation(family, family.prediction(Λ))
-    return _normalized_weights(μ, family.shot.covariance \ μ)
+    return _normalized_weights(μ, shot.covariance \ μ)
 end
 
 function amplitude_weights(μ::AbstractVector{<:Real}, Σ::AbstractMatrix{<:Real})
@@ -190,10 +179,11 @@ _amplitude_weights(d::MvNormal) = _normalized_weights(mean(d), d.Σ \ mean(d))
 # Σ = D (I + B R Bᵀ) D with orthonormal `B`, so Σ⁻¹μ = D⁻¹ (m - B (y - (I + R)⁻¹ y)) for
 # m = D⁻¹μ and y = Bᵀm.
 function _amplitude_weights(d::_ProjectedNormal)
-    m = d.μ ./ d.detector_std
-    y = _matvec(transpose(d.basis), m)
-    solved = m - _matvec(d.basis, y - d.factor \ y)
-    return _normalized_weights(d.μ, solved ./ d.detector_std)
+    (; basis, detector_std) = d.shot
+    m = d.μ ./ detector_std
+    y = _matvec(transpose(basis), m)
+    solved = m - _matvec(basis, y - d.factor \ y)
+    return _normalized_weights(d.μ, solved ./ detector_std)
 end
 
 function _normalized_weights(μ::AbstractVector, solved::AbstractVector)

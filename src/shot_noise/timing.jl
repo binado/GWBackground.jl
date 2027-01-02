@@ -1,7 +1,6 @@
-# Connected covariance of a segment average when chirps cross several segments. A source
-# passes `f` and `f′` at different times, so its powers at the two frequencies may fall in
-# different segments. Keeping only segment pairs up to some lag weights each source by a
-# function of its crossing-time difference.
+# Crossing-time weighting for segmented observations and uneven segment time weighting.
+# A source passes `f` and `f′` at different times, so its powers at the two frequencies may
+# fall in different segments or at different phases of a window stride.
 
 # Weight `g(x) = Σ_{|ℓ| ≤ L} (1 - |ℓ|/N) max(0, 1 - |ℓ - x|)` of a source whose crossings are
 # `x` segments apart. It is continuous and linear between integers, so it equals
@@ -19,19 +18,6 @@ function _LagWeight(num_segments::Integer, max_lag::Union{Nothing, Integer})
         (-(L + 1), -L, 0, L, L + 1),
         (edge, 1 / N - edge, -2 / N, 1 / N - edge, edge),
     )
-end
-
-# Mean of `|x + s + t|` for `s` and `t` uniform on `[-a, a]` and `[-b, b]`.
-function _mean_abs(x, a, b)
-    abs(x) >= a + b && return abs(x)
-    a, b = max(a, b), min(a, b)
-    if b <= 1.0e-8 * a
-        antiderivative(y) = y * abs(y) / 2
-        return (antiderivative(x + a) - antiderivative(x - a)) / (2 * a)
-    end
-    second(y) = abs(y)^3 / 6
-    return (second(x + a + b) - second(x + a - b) - second(x - a + b) + second(x - a - b)) /
-        (4 * a * b)
 end
 
 # Weight averaged over the crossing times inside two bins centered `x` segments apart, with
@@ -68,14 +54,15 @@ _crossing_time(callback, masses, s, f) = callback(f, s * masses[1], s * masses[2
 
 # Interpolated intensity of one source at one node, and the center and half width of the
 # interval of crossing times of each bin in units of the segment duration. Redshift
-# scales the detector-frame masses by
-# `s = (1 + z) / (1 + z_ref)`.
+# scales the detector-frame masses by `s = (1 + z) / (1 + z_ref)`.
 function _source_at_node!(
     power,
     center,
     halfwidth,
     prepared::_PreparedCatalog,
-    grid,
+    frequencies,
+    bin_widths,
+    segment_duration,
     time_to_coalescence,
     timing_data,
     source,
@@ -83,7 +70,6 @@ function _source_at_node!(
 )
     (; interp_index, interp_fraction) = prepared
     catalog = _catalog(prepared)
-    (; frequencies, bin_widths, segment_duration) = grid
     s = (1 + prepared.redshift[node]) / (1 + catalog.reference_redshift)
     data = timing_data[source]
     for bin in eachindex(frequencies)
@@ -113,21 +99,23 @@ function _source_at_node!(
     return nothing
 end
 
-# Second moments on the observed grid at each redshift node, `(nfreq, nfreq, nnode)`, already
-# weighted by the time between the crossings of two bins.
-struct _WeightedNodeMoments
-    values::Array{Float64, 3}
-end
+_bin_widths(e::CrossCorrelationEstimator) = reduce(
+    vcat,
+    [fill(step(band), length(band)) for band in e.bands],
+)
 
-# Second moments of the equally weighted catalog, weighted by the time between crossings, one
-# matrix per redshift node.
+# Second moments of the equally weighted catalog, weighted by the time between crossings,
+# as an `(nfreq, nfreq, nnode)` array (one symmetric matrix per redshift node).
 function _segmented_node_moments(
     prepared::_PreparedCatalog,
-    grid,
+    observation,
     time_to_coalescence,
     weight,
 )
     nfreq, nnode = size(prepared.interp_index)
+    frequencies = observation.frequencies
+    bin_widths = _bin_widths(observation.estimator)
+    segment_duration = observation.estimator.segment_duration
     timing_data = _reference_timing(_catalog(prepared), time_to_coalescence)
     moments = zeros(nfreq, nfreq, nnode)
     Threads.@threads :dynamic for node in 1:nnode
@@ -139,7 +127,9 @@ function _segmented_node_moments(
                 center,
                 halfwidth,
                 prepared,
-                grid,
+                frequencies,
+                bin_widths,
+                segment_duration,
                 time_to_coalescence,
                 timing_data,
                 source,
@@ -159,27 +149,27 @@ function _segmented_node_moments(
         moment .*= prepared.intensity_scale[node]^2 / length(timing_data)
         LinearAlgebra.copytri!(moment, 'U')
     end
-    return _WeightedNodeMoments(moments)
+    return moments
 end
 
 function _add_node_second_moment!(
     moment,
     ::_PreparedCatalog,
-    nodes::_WeightedNodeMoments,
+    nodes::Array{Float64, 3},
     node,
     weight,
 )
-    moment .+= weight .* view(nodes.values, :, :, node)
+    moment .+= weight .* view(nodes, :, :, node)
     return moment
 end
 
 function _second_moment(
     prepared::_PreparedCatalog,
-    nodes::_WeightedNodeMoments,
+    nodes::Array{Float64, 3},
     second_moment_weights,
 )
-    nfreq, _, nnode = size(nodes.values)
-    moment = _matvec(reshape(nodes.values, nfreq^2, nnode), second_moment_weights)
+    nfreq, _, nnode = size(nodes)
+    moment = _matvec(reshape(nodes, nfreq^2, nnode), second_moment_weights)
     return _inclination_moments(prepared).mean_square .* reshape(moment, nfreq, nfreq)
 end
 
@@ -191,7 +181,8 @@ function _weighted_moments(
     time_to_coalescence,
     weight,
 )
-    (; frequencies, bin_widths) = observation
+    frequencies = observation.frequencies
+    bin_widths = _bin_widths(observation.estimator)
     all(bin_widths .< 2 .* frequencies) ||
         throw(ArgumentError("every frequency bin must lie at positive frequencies"))
     prepared = _prepare_catalog(background, frequencies)
@@ -206,19 +197,18 @@ _weighted_moments(background, observation, time_to_coalescence, weight) = throw(
     ),
 )
 
-function _prepare_prediction(strategy::ShotNoise.Segmented, background, observation)
-    (; num_segments, window, segment_overlap, time_to_coalescence) = observation
-    _contiguous(window, segment_overlap) ||
+# Moments for the shot covariance of `observation`. Uneven time weighting correlates two
+# frequencies by the time between their crossings, which only `MonteCarlo` tracks per source.
+function _observed_moments(background, observation)
+    isnothing(observation.weight) && return BackgroundMoments(
+        background,
+        observation.frequencies,
+    )
+    e = observation.estimator
+    background isa CBCBackground{<:MonteCarlo} ||
         throw(ArgumentError(
-            "ShotNoise.Segmented requires contiguous segments with TophatWindow()",
+            "uneven weighting with $(e.window) and overlap $(e.overlap) requires MonteCarlo",
         ))
-    weight = _LagWeight(num_segments, strategy.lags === :all ? num_segments - 1 : 0)
+    (; weight, time_to_coalescence) = observation
     return _weighted_moments(background, observation, time_to_coalescence, weight)
 end
-
-# The moments already carry the lag weights, so the covariance is assembled as for `Full`.
-_prepare_shot_noise(::ShotNoise.Segmented, background, observation) = _prepare_shot_noise(
-    ShotNoise.Full(),
-    background,
-    observation,
-)
