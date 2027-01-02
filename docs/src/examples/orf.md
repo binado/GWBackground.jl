@@ -32,7 +32,7 @@ for (column, title, network, position) in (
     )
     ax = Axis(fig[1, column]; title, xlabel = "Frequency (Hz)", ylabel = L"\gamma_{ab}(f)", xscale = log10)
     for (a, b) in detector_pairs(network)
-        lines!(ax, freqs, orf(network[a].detector, network[b].detector, freqs); label = "$a–$b")
+        lines!(ax, freqs, orf(network[a].detector, network[b].detector, freqs); label = "$(a)–$(b)")
     end
     axislegend(ax; position)
 end
