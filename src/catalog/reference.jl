@@ -257,7 +257,12 @@ function _catalog_window(
     maximum_redshift::Real,
     num_redshift_nodes::Integer,
 )
-    _check_redshift_window(minimum_redshift, maximum_redshift, num_redshift_nodes)
+    0 <= minimum_redshift < maximum_redshift < Inf ||
+        throw(ArgumentError(
+            "redshift bounds must be finite and satisfy 0 <= minimum < maximum",
+        ))
+    num_redshift_nodes > 0 ||
+        throw(ArgumentError("the number of redshift nodes must be positive"))
     minimum_redshift >= catalog.reference_redshift ||
         throw(ArgumentError(
             "the window's lower edge is below the catalog reference redshift",
