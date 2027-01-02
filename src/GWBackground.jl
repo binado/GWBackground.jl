@@ -52,7 +52,6 @@ using PhenomWaveforms: IMRPhenomD, IMRPhenomDCoefficients, chirp_time, fmin, fre
 using StructArrays: StructArray, StructArrays, StructVector
 using Hubble
 
-include("redshift.jl")
 include("units.jl")
 include("constants.jl")
 include("chirp_time.jl")
