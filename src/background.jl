@@ -177,3 +177,11 @@ _evaluate(background::BackgroundMoments, Λ::NamedTuple) = merge(
 # Mean spectrum from either kind of background.
 _spectral_density(background::BackgroundSpectrum, Λ::NamedTuple) = background(Λ)
 _spectral_density(background::BackgroundMoments, Λ::NamedTuple) = background(Λ).strain_psd
+
+# Matrix-vector product. A ForwardDiff.Dual overload lives in
+# `ext/GWBackgroundForwardDiffExt.jl` so ForwardDiff stays a weak dependency.
+function _matvec(A::AbstractMatrix{<:Real}, x::AbstractVector{<:Real})
+    length(x) == size(A, 2) ||
+        throw(DimensionMismatch("vector length must match matrix column dimension"))
+    return A * x
+end

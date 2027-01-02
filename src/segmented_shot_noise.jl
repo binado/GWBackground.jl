@@ -74,14 +74,15 @@ function _source_at_node!(
     power,
     center,
     halfwidth,
-    prepared::_PreparedIntensityCatalog,
+    prepared::_PreparedCatalog,
     grid,
     time_to_coalescence,
     timing_data,
     source,
     node,
 )
-    (; catalog, interp_index, interp_fraction) = prepared
+    (; interp_index, interp_fraction) = prepared
+    catalog = _catalog(prepared)
     (; frequencies, bin_widths, segment_duration) = grid
     s = (1 + prepared.redshift[node]) / (1 + catalog.reference_redshift)
     data = timing_data[source]
@@ -112,16 +113,22 @@ function _source_at_node!(
     return nothing
 end
 
+# Second moments on the observed grid at each redshift node, `(nfreq, nfreq, nnode)`, already
+# weighted by the time between the crossings of two bins.
+struct _WeightedNodeMoments
+    values::Array{Float64, 3}
+end
+
 # Second moments of the equally weighted catalog, weighted by the time between crossings, one
 # matrix per redshift node.
 function _segmented_node_moments(
-    prepared::_PreparedIntensityCatalog,
+    prepared::_PreparedCatalog,
     grid,
     time_to_coalescence,
     weight,
 )
     nfreq, nnode = size(prepared.interp_index)
-    timing_data = _reference_timing(prepared.catalog, time_to_coalescence)
+    timing_data = _reference_timing(_catalog(prepared), time_to_coalescence)
     moments = zeros(nfreq, nfreq, nnode)
     Threads.@threads :dynamic for node in 1:nnode
         power, center, halfwidth = zeros(nfreq), zeros(nfreq), zeros(nfreq)
@@ -157,7 +164,7 @@ end
 
 function _add_node_second_moment!(
     moment,
-    ::_PreparedIntensityCatalog,
+    ::_PreparedCatalog,
     nodes::_WeightedNodeMoments,
     node,
     weight,
@@ -167,7 +174,7 @@ function _add_node_second_moment!(
 end
 
 function _second_moment(
-    prepared::_PreparedIntensityCatalog,
+    prepared::_PreparedCatalog,
     nodes::_WeightedNodeMoments,
     second_moment_weights,
 )

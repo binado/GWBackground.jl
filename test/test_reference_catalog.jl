@@ -314,7 +314,7 @@ end
 
     @testset "catalog distances follow the cosmology solution" begin
         bg = _model(_catalog(fill(1.0e-46, 5), fill(2.0e-46, 5)))
-        prepared = _spectrum(bg, _FREQS).solver.prepared
+        prepared = _spectrum(bg, _FREQS).solver
         (; redshift, redshift_weights) = prepared
         c = FlatLCDM(_Λ.H₀, _Λ.Ωₘ)
         sol = GWBackground._distance_solution(prepared, (; cosmo = c))
