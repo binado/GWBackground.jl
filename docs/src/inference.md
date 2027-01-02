@@ -99,7 +99,7 @@ et_data = select_network(m, et)        # the ET rows of the same draw
 
 [`likelihood`](@ref)`(family, measurement)` binds a measurement only when its pair labels and bands match the family and throws `ArgumentError` otherwise. `likelihood(family, X)` still binds an unlabeled matrix without checks.
 
-With a Makie backend loaded, [`measurementplot`](@ref)`(measurement, estimator)` plots every pair with its detector-noise error bars, in units of that standard deviation with `standardized = true`.
+With TimeseriesTools loaded, `Spectrum(measurement)` labels the data by frequency and detector pair, and `Spectrum(estimator, pair_correlation_uncertainty(estimator))` does the same for its detector-noise standard deviation. `Timeseries(estimator, measurement)` holds the event count of every segment.
 
 ## Simulating CBC observations
 
@@ -380,6 +380,7 @@ The table below maps removed transitional APIs to the current API. External call
 | `amplitude_estimate(w, x)`, `amplitude_variance(w, Σ)` | `dot(w, x)`, `dot(w, Σ, w)` | From LinearAlgebra. |
 | `covariance(family, Λ)`, `covariance(family)`, `expected_cross_correlation(family)` | `cov(family(Λ))`, `Λ -> cov(family(Λ))`, `Λ -> expected_cross_correlation(family, Λ)` | `cov` comes from Distributions. |
 | `select_network(network, names)` | `network[names]` | `names` is a vector of `Symbol`s. [`select_network`](@ref)`(measurement, network)` is unchanged. |
+| `spectrumplot`, `orfplot`, `measurementplot` | Plot `TimeseriesTools.Spectrum` objects, or the arrays, with your plotting package | |
 | `DEFAULT_Z_GRID` | None | It was unused. |
 | Exported constants, `phinney_kernel` | The same names, qualified, such as `GWBackground.SPEED_OF_LIGHT` | Public but not exported. |
 | `simulate_cbc_background_data(...)` | [`simulate`](@ref)`(...)` | Same arguments. |

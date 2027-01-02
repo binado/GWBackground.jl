@@ -64,6 +64,7 @@ See the [documentation](https://binado.github.io/GWBackground.jl/dev/) for catal
 - Detector networks, overlap reduction functions (including Stokes overlaps), and effective network PSDs
 - Segmented compact-binary (`simulate` and cacheable stages) cross-correlation measurements
 - Gaussian cross-correlation likelihoods with configurable shot-noise models (`ShotNoise.None`, `Fixed`, `Projected`, `Full`, `Segmented`) and QR compression
+- Labelled time and frequency series through `TimeseriesTools` (`Spectrum`, `Timeseries`)
 - Optional `ForwardDiff` and `DynamicPPL` package extensions for gradient-based MCMC inference with Turing
 
 ## License

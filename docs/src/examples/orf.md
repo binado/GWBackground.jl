@@ -10,7 +10,7 @@ For Stokes-resolved overlaps used in shot-noise covariances, see [`orf`](@ref)`(
 
 ## Plotting detector pairs
 
-[`orfplot`](@ref) draws every pair of a network. It is available once a Makie backend is loaded.
+[`orf`](@ref) of the detectors of a network gives every pair over frequency.
 
 Here we compare the second-generation LIGO–Virgo network (`H1`, `L1`, `V1`) against a third-generation network combining aligned Einstein Telescope L-shaped interferometers and Cosmic Explorer (`S1`, `R1`, `C1`).
 
@@ -26,8 +26,16 @@ third_gen = Network([:S1, :R1, :C1])
 
 fig = Figure(size = (900, 380))
 
-orfplot(fig[1, 1], hlv, freqs; axis = (; title = "LIGO–Virgo (H1, L1, V1)"), legend = (; position = :rb))
-orfplot(fig[1, 2], third_gen, freqs; axis = (; title = "ET-2L + CE (S1, R1, C1)"))
+for (column, title, network, position) in (
+        (1, "LIGO–Virgo (H1, L1, V1)", hlv, :rb),
+        (2, "ET-2L + CE (S1, R1, C1)", third_gen, :rt),
+    )
+    ax = Axis(fig[1, column]; title, xlabel = "Frequency (Hz)", ylabel = L"\gamma_{ab}(f)", xscale = log10)
+    for (a, b) in detector_pairs(network)
+        lines!(ax, freqs, orf(network[a].detector, network[b].detector, freqs); label = "$a–$b")
+    end
+    axislegend(ax; position)
+end
 
 fig
 ```

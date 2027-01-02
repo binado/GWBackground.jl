@@ -69,7 +69,6 @@ include("detector/observation.jl")
 include("segment_overlap.jl")
 include("estimator.jl")
 include("simulation.jl")
-include("plotting.jl")
 include("snr.jl")
 include("shot_noise.jl")
 include("segmented_shot_noise.jl")
@@ -129,9 +128,6 @@ export Network,
     spectrum_uncertainty,
     frequency_bin_width,
     frequencies
-
-# Plots, with methods in the Makie extension
-export spectrumplot, spectrumplot!, orfplot, orfplot!, measurementplot, measurementplot!
 
 # Spectral density
 export snr, Ωgw, characteristic_strain, characteristic_noise
