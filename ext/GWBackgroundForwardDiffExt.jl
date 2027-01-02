@@ -9,7 +9,7 @@ function GWBackground._matvec(
 ) where {Tag, V, N}
     nfreq, nsamples = size(A)
     length(weights) == nsamples ||
-        throw(DimensionMismatch("weight length must match intensity sample dimension"))
+        throw(DimensionMismatch("vector length must match matrix column dimension"))
     weight_block = Matrix{V}(undef, nsamples, N + 1)
     @inbounds for i in 1:nsamples
         w = weights[i]

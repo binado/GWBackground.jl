@@ -338,7 +338,7 @@ end
         spectrum = BackgroundSpectrum(bg, frequencies)
         # Sum the waveforms of face-on sources placed at the quadrature nodes, at the distances
         # that a simulation gives them.
-        (; redshift, redshift_weights) = spectrum.solver.prepared
+        (; redshift, redshift_weights) = spectrum.solver
         events = with_luminosity_distance(
             StructArray((; redshift)),
             RedshiftDistribution(_madau(Λ), c; window...);

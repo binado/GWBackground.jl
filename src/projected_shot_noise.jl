@@ -1,7 +1,5 @@
-_mean_spectrum_nodes(prepared::_PreparedIntensityCatalog) = _inclination_moments(
-    prepared,
-).mean .*
-    prepared.draws.node_intensity
+_mean_spectrum_nodes(prepared::_MonteCarloPrepared) = _inclination_moments(prepared).mean .*
+    prepared.precomputed
 
 function _reduced_shot_covariance(shot, weights)
     r = size(shot.basis, 2)
@@ -10,7 +8,7 @@ end
 
 # Mean, reduced shot covariance and total rate at `Λ` from the fixed node responses.
 function _projected_prediction(family, Λ::NamedTuple)
-    prepared = family.prediction.solver.prepared
+    prepared = family.prediction.solver
     shot = family.shot
     state = _redshift_integrand(prepared, Λ)
     sol = _distance_solution(prepared, state)

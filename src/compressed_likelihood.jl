@@ -5,11 +5,7 @@ struct _CompressedMean{M <: AbstractMatrix, V <: AbstractVector, T <: Real}
 end
 
 # Prepared once per observation; `prepared` is the catalog the node responses came from.
-struct _CompressedLikelihood{
-    C <: _PreparedIntensityCatalog,
-    M <: _CompressedMean,
-    T <: Real,
-} <:
+struct _CompressedLikelihood{C <: _PreparedCatalog, M <: _CompressedMean, T <: Real} <:
     _AbstractLikelihood
     prepared::C
     mean::M
@@ -17,7 +13,7 @@ struct _CompressedLikelihood{
 end
 
 struct _CompressedProjectedLikelihood{
-    C <: _PreparedIntensityCatalog,
+    C <: _PreparedCatalog,
     M <: _CompressedMean,
     P,
     T <: Real,
@@ -31,11 +27,7 @@ struct _CompressedProjectedLikelihood{
 end
 
 # Catalogs whose intensity average does not depend on the hyperparameters.
-const _UniformCatalogSpectrum = BackgroundSpectrum{
-    <:_CatalogSpectrumSolver{
-        <:_PreparedIntensityCatalog{<:Any, <:Any, <:Any, <:Any, _EqualWeightDraws},
-    },
-}
+const _UniformCatalogSpectrum = BackgroundSpectrum{<:_MonteCarloPrepared}
 # The mean can be compressed after whitening. For projected noise, compress the
 # complement of the fixed basis and keep the population-dependent modes separately.
 const _CompressibleShotNoise = Union{_NoShotNoise, _FixedShotNoise, _ProjectedShotNoise}
@@ -67,7 +59,7 @@ function _build_likelihood(
     family::_CrossCorrelationFamily{<:_UniformCatalogSpectrum, <:_CompressibleShotNoise},
     x::Vector{Float64},
 )
-    prepared = family.prediction.solver.prepared
+    prepared = family.prediction.solver
     nodes = if family.shot isa _ProjectedShotNoise
         family.shot.mean_nodes
     else
