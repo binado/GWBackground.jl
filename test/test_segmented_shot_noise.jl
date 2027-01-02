@@ -65,8 +65,11 @@ using TestItems
         ),
     )
 
-    _shot(estimator, background, shot_noise) = Matrix(
-        covariance_components(_family(estimator, background; shot_noise), _SEGMENT_Λ).shot,
+    _shot(estimator, background, shot_noise; kwargs...) = Matrix(
+        covariance_components(
+            _family(estimator, background; shot_noise, kwargs...),
+            _SEGMENT_Λ,
+        ).shot,
     )
 
     # Fractions of coalescence times for which bins `i` and `j` are crossed inside the run at
@@ -181,11 +184,13 @@ end
         @test independent[1, 5] / full[1, 5] < 0.5
         @test independent[5, 5] / full[5, 5] > 0.95
         # Simultaneous crossings are always in the same segment.
-        instantaneous = ShotNoise.Segmented(;
-            lags = :zero,
+        @test _shot(
+            estimator,
+            background,
+            ShotNoise.Segmented(; lags = :zero);
             time_to_coalescence = Returns(0.0),
-        )
-        @test _shot(estimator, background, instantaneous) ≈ full rtol = 1.0e-13
+        ) ≈
+            full rtol = 1.0e-13
     end
 
     @testset "matches sharp crossings drawn uniformly in time" begin
@@ -292,7 +297,8 @@ end
             @test_throws "crossing time" _family(
                 estimator,
                 background;
-                shot_noise = ShotNoise.Segmented(; time_to_coalescence = timing),
+                shot_noise = ShotNoise.Segmented(),
+                time_to_coalescence = timing,
             )
         end
         @test_throws ArgumentError ShotNoise.Segmented(; lags = :some)

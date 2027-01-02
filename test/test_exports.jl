@@ -46,4 +46,16 @@ end
         @test !hasfield(estimator_type, :frequencies) &&
             !hasfield(measurement_type, :frequencies)
     end
+
+    @testset "low-level helpers are public but not exported" begin
+        for name in (
+                :QuadrupolarInclination,
+                :draw_num_events_per_segment,
+                :split_events_into_segments,
+                :with_luminosity_distance,
+            )
+            @test Base.ispublic(GWBackground, name)
+            @test !Base.isexported(GWBackground, name)
+        end
+    end
 end

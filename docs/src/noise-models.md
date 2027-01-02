@@ -151,7 +151,7 @@ We prepare the PhenomD coefficients at the reference redshift once and evaluate
 the peak have zero remaining time. For a mass rescaling ``s=(1+z)/(1+z_{\rm ref})``,
 the remaining time is ``s\,u_{\rm ref}(sf)``. This timing approximation also applies
 to catalogs generated with other waveforms. To choose another model, pass a callback
-`time_to_coalescence(f, m₁, m₂)` to `ShotNoise.Segmented`, for example
+`time_to_coalescence(f, m₁, m₂)` to [`distribution`](@ref), for example
 [`pn_time_to_coalescence`](@ref) for an inspiral-only band.
 Preparation evaluates each source at each
 redshift node and weights every frequency pair once.
@@ -192,8 +192,8 @@ summed squared windows over one stride and compute the detector variance directl
 from the samples. The shot covariance retains up to 200 Fourier harmonics for
 nonrectangular windows, which can miss rapid variations in custom windows.
 
-For uneven time weighting, pass the same `time_to_coalescence` keyword to
-[`distribution`](@ref) and [`shot_noise_components`](@ref) to override the PhenomD
+For uneven time weighting or `ShotNoise.Segmented`, pass `time_to_coalescence` to
+[`distribution`](@ref) (and [`shot_noise_components`](@ref)) to override the PhenomD
 approximation. The callback takes frequency in Hz and detector-frame masses in
 solar masses and returns seconds. A taper alone can require timing even at zero overlap.
 

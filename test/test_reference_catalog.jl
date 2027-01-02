@@ -18,7 +18,8 @@ using TestItems
         ReferenceIntensityCatalog,
         phinney_kernel,
         relative_ess
-    using Distributions: Normal
+    using Distributions: Normal, Uniform
+    using Random: Xoshiro
     using StructArrays: StructArray
 
     const _COSMOLOGY = FlatLCDM(67.66, 0.3)
@@ -206,31 +207,89 @@ end
     @testset "ReferenceIntensityCatalog generates face-on intensity" begin
         frequencies = range(20.0; step = 10.0, length = 8)
         samples = (mass_1 = [30.0, 36.0], mass_2 = [25.0, 29.0], phase = [0.0, 0.1])
-        catalog = ReferenceIntensityCatalog(
+        proposal = _flat_proposal(:mass_1, :mass_2, :phase)
+        catalog = ReferenceIntensityCatalog(frequencies, TaylorF2(), samples; proposal)
+        @test size(catalog.intensity) == (length(frequencies), 2)
+        @test catalog.reference_redshift == 0.0
+        @test catalog.reference_distance == 1.0
+        @test any(catalog.intensity .> 0)
+        @test catalog.inclination === QuadrupolarInclination()
+
+        # Reference distance sets only the stored scale and cancels in predictions.
+        far = ReferenceIntensityCatalog(
             frequencies,
             TaylorF2(),
             samples;
-            proposal = _flat_proposal(:mass_1, :mass_2, :phase),
-            reference_redshift = 0.2,
-            cosmology = _COSMOLOGY,
+            proposal,
+            reference_distance = 100.0,
         )
-        @test size(catalog.intensity) == (length(frequencies), 2)
-        @test catalog.reference_distance ≈ luminosity_distance(_COSMOLOGY, 0.2)
-        @test any(catalog.intensity .> 0)
-        @test catalog.inclination === QuadrupolarInclination()
+        @test far.intensity ≈ catalog.intensity ./ 100.0^2 rtol = 1.0e-12
+        window = (; minimum_redshift = 0.0, maximum_redshift = 1.0, num_redshift_nodes = 6)
+        @test _strain_psd(
+            _catalog_background(catalog; merger_rate = _rate, window...),
+            [30.0, 50.0],
+            _Λ,
+        ) ≈
+            _strain_psd(
+                _catalog_background(far; merger_rate = _rate, window...),
+                [30.0, 50.0],
+                _Λ,
+            ) rtol = 1.0e-12
 
         # A batch of events builds the same catalog as its columns.
         batched = ReferenceIntensityCatalog(
             frequencies,
             TaylorF2(),
             StructArray(samples);
-            proposal = _flat_proposal(:mass_1, :mass_2, :phase),
+            proposal,
             reference_redshift = 0.2,
-            cosmology = _COSMOLOGY,
+            reference_distance = 50.0,
         )
-        @test batched.intensity == catalog.intensity
+        explicit = ReferenceIntensityCatalog(
+            frequencies,
+            TaylorF2(),
+            samples;
+            proposal,
+            reference_redshift = 0.2,
+            reference_distance = 50.0,
+        )
+        @test batched.intensity == explicit.intensity
         @test batched.intrinsic == samples
         @test batched.inclination === QuadrupolarInclination()
+
+        # The rng overload draws directly from the proposal and matches an explicit draw.
+        bounded = Population(; mass_1 = Uniform(25.0, 35.0), mass_2 = Uniform(15.0, 24.0))
+        drawn = ReferenceIntensityCatalog(Xoshiro(11), frequencies, TaylorF2(), bounded, 4)
+        manual = ReferenceIntensityCatalog(
+            frequencies,
+            TaylorF2(),
+            rand(Xoshiro(11), bounded, 4);
+            proposal = bounded,
+        )
+        @test drawn.intensity == manual.intensity
+        @test drawn.intrinsic == manual.intrinsic
+        @test drawn.proposal === bounded
+        @test_throws ArgumentError ReferenceIntensityCatalog(
+            Xoshiro(11),
+            frequencies,
+            TaylorF2(),
+            bounded,
+            0,
+        )
+        @test_throws ArgumentError ReferenceIntensityCatalog(
+            frequencies,
+            TaylorF2(),
+            samples;
+            proposal,
+            reference_redshift = -0.1,
+        )
+        @test_throws ArgumentError ReferenceIntensityCatalog(
+            frequencies,
+            TaylorF2(),
+            samples;
+            proposal,
+            reference_distance = 0.0,
+        )
     end
 
     @testset "catalog and model reject invalid input" begin

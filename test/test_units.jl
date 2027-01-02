@@ -5,6 +5,7 @@ using TestItems
         GRAVITATIONAL_CONSTANT,
         PARSEC,
         SOLAR_MASS_IN_SECONDS,
+        draw_num_events_per_segment,
         phinney_kernel
     using DynamicQuantities: @u_str, @us_str, DimensionError, RealQuantity
     using ForwardDiff
@@ -47,8 +48,20 @@ end
             num_segments = 1,
             segment_duration = 1u"Hz",
         )
-        @test draw_num_events_per_segment(Xoshiro(1), 1u"minute", 0.5, 4u"s") ==
-            draw_num_events_per_segment(Xoshiro(1), 60.0, 0.5, 4.0)
+        e_qty = CrossCorrelationEstimator(
+            network,
+            f;
+            num_segments = 15,
+            segment_duration = 4u"s",
+        )
+        e_sec = CrossCorrelationEstimator(
+            network,
+            f;
+            num_segments = 15,
+            segment_duration = 4.0,
+        )
+        @test draw_num_events_per_segment(Xoshiro(1), e_qty, 0.5) ==
+            draw_num_events_per_segment(Xoshiro(1), e_sec, 0.5)
     end
 
     @testset "quantity-valued H₀ gives plain results" begin

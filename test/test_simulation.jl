@@ -159,9 +159,8 @@ using TestItems
         pop = _cbc_population()
         counts = draw_num_events_per_segment(
             rng,
-            estimator.observation_time,
+            estimator,
             observer_merger_rate(pop[:redshift]),
-            T,
         )
         timed = merge(pop, Population(; arrival_time = Uniform(-T / 2, T / 2)))
         events = _with_distances(rand(rng, timed, sum(counts)))
@@ -291,67 +290,50 @@ end
     end
 
     @testset "Poisson counts per segment" begin
+        network = Network([:H1, :L1])
         T = 4.0
-        observation_time = 5 * T
-        counts = draw_num_events_per_segment(Xoshiro(1), observation_time, 0.5, T)
+        est(num_segments; segment_duration = T, kwargs...) = CrossCorrelationEstimator(
+            network,
+            _FREQUENCIES;
+            num_segments,
+            segment_duration,
+            kwargs...,
+        )
+        estimator = est(5)
+        counts = draw_num_events_per_segment(Xoshiro(1), estimator, 0.5)
         @test counts isa Vector{Int}
         @test counts == rand(Xoshiro(1), Poisson(0.5 * T), 5)
-        @test draw_num_events_per_segment(Xoshiro(1), observation_time, 0.5, T) == counts
-        @test draw_num_events_per_segment(Xoshiro(2), observation_time, 0.5, T) != counts
+        @test draw_num_events_per_segment(Xoshiro(1), estimator, 0.5) == counts
+        @test draw_num_events_per_segment(Xoshiro(2), estimator, 0.5) != counts
 
-        many = draw_num_events_per_segment(Xoshiro(3), 20_000 * T, 0.75, T)
+        many = draw_num_events_per_segment(Xoshiro(3), est(20_000), 0.75)
         @test length(many) == 20_000
         @test mean(many) ≈ 0.75 * T rtol = 0.02
         @test std(many) ≈ sqrt(0.75 * T) rtol = 0.02
 
         # A zero rate keeps every segment, each empty, and draws no other value.
-        @test draw_num_events_per_segment(Xoshiro(1), observation_time, 0.0, T) ==
-            zeros(Int, 5)
-        @test draw_num_events_per_segment(Xoshiro(1), observation_time, 0, T) ==
-            zeros(Int, 5)
+        @test draw_num_events_per_segment(Xoshiro(1), estimator, 0.0) == zeros(Int, 5)
+        @test draw_num_events_per_segment(Xoshiro(1), estimator, 0) == zeros(Int, 5)
 
-        year_scale = draw_num_events_per_segment(Xoshiro(1), 15_409 * 2048, 1.0e-3, 2048)
-        @test length(year_scale) == 15_409
-        estimator = CrossCorrelationEstimator(
-            Network([:H1, :L1]),
-            _FREQUENCIES;
-            num_segments = 777,
-            segment_duration = 4.0,
-        )
-        @test length(draw_num_events_per_segment(
+        year_scale = draw_num_events_per_segment(
             Xoshiro(1),
-            estimator.observation_time,
-            0.5,
-            4.0,
-        )) ==
-            777
-        # One Julian year is not a whole number of 2048 s segments.
-        @test_throws ArgumentError draw_num_events_per_segment(
-            Xoshiro(1),
-            JULIAN_YEAR_SEC,
+            est(15_409; segment_duration = 2048.0),
             1.0e-3,
-            2048,
         )
-        @test_throws ArgumentError draw_num_events_per_segment(Xoshiro(1), 10.5 * T, 0.5, T)
-        @test_throws ArgumentError draw_num_events_per_segment(Xoshiro(1), T / 2, 0.5, T)
+        @test length(year_scale) == 15_409
 
-        for bad in (0.0, -1.0, Inf, NaN)
-            @test_throws ArgumentError draw_num_events_per_segment(Xoshiro(1), bad, 0.5, T)
-            @test_throws ArgumentError draw_num_events_per_segment(
-                Xoshiro(1),
-                observation_time,
-                0.5,
-                bad,
-            )
-        end
         for bad in (-1.0, Inf, NaN)
             @test_throws ArgumentError draw_num_events_per_segment(
                 Xoshiro(1),
-                observation_time,
+                estimator,
                 bad,
-                T,
             )
         end
+        @test_throws ArgumentError draw_num_events_per_segment(
+            Xoshiro(1),
+            est(5; overlap = 0.5),
+            0.5,
+        )
     end
 
     @testset "splitting events into segment views" begin
@@ -748,12 +730,12 @@ end
     @testset "bands and networks share one event realization" begin
         network = Network([:H1, :L1, :V1])
         kwargs = (; num_segments = 4, segment_duration = 4.0)
+        whole = CrossCorrelationEstimator(network, 30.0:10.0:70.0; kwargs...)
         pop = _cbc_population()
         counts = draw_num_events_per_segment(
             Xoshiro(5),
-            16.0,
+            whole,
             observer_merger_rate(pop[:redshift]),
-            4.0,
         )
         timed = merge(pop, Population(; arrival_time = Uniform(-2.0, 2.0)))
         events = _with_distances(rand(Xoshiro(6), timed, sum(counts)))
@@ -767,7 +749,6 @@ end
             options...,
         )
 
-        whole = CrossCorrelationEstimator(network, 30.0:10.0:70.0; kwargs...)
         split = vcat(
             CrossCorrelationEstimator(network, 30.0:10.0:50.0; kwargs...),
             CrossCorrelationEstimator(network, 60.0:10.0:70.0; kwargs...),
@@ -824,7 +805,7 @@ end
         @test 0.3 < rate < 0.7
 
         function staged(rng, timed; options...)
-            counts = draw_num_events_per_segment(rng, estimator.observation_time, rate, T)
+            counts = draw_num_events_per_segment(rng, estimator, rate)
             events = _with_distances(rand(rng, timed, sum(counts)))
             segments = split_events_into_segments(events, counts)
             return project_background(rng, estimator, segments, TaylorF2(); options...),
@@ -877,8 +858,7 @@ end
             segment_duration = T,
         )
         many = simulate(Xoshiro(23), long, pop, TaylorF2())
-        @test many.segment_counts ==
-            draw_num_events_per_segment(Xoshiro(23), long.observation_time, rate, T)
+        @test many.segment_counts == draw_num_events_per_segment(Xoshiro(23), long, rate)
         @test mean(many.segment_counts) ≈ rate * T rtol = 0.1
 
         # A zero rate gives a full observation of empty segments.
@@ -1136,7 +1116,6 @@ end
             rand(Xoshiro(7), proposal, 64);
             proposal,
             reference_redshift = window.minimum_redshift,
-            cosmology = factory(Λ),
         )
         mc = MonteCarlo(catalog; window..., num_redshift_nodes = 16)
         importance = ImportanceSampling(catalog; window..., num_redshift_nodes = 16)

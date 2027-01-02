@@ -207,13 +207,13 @@ _weighted_moments(background, observation, time_to_coalescence, weight) = throw(
 )
 
 function _prepare_prediction(strategy::ShotNoise.Segmented, background, observation)
-    (; num_segments, window, segment_overlap) = observation
+    (; num_segments, window, segment_overlap, time_to_coalescence) = observation
     _contiguous(window, segment_overlap) ||
         throw(ArgumentError(
             "ShotNoise.Segmented requires contiguous segments with TophatWindow()",
         ))
     weight = _LagWeight(num_segments, strategy.lags === :all ? num_segments - 1 : 0)
-    return _weighted_moments(background, observation, strategy.time_to_coalescence, weight)
+    return _weighted_moments(background, observation, time_to_coalescence, weight)
 end
 
 # The moments already carry the lag weights, so the covariance is assembled as for `Full`.

@@ -118,11 +118,11 @@ estimator = CrossCorrelationEstimator(network, 2.0:1.0:200.0;
 estimator.observation_time == 15_409 * 2048  # seconds, about one year
 
 rate = observer_merger_rate(pop[:redshift])       # observer-frame Hz
-counts = draw_num_events_per_segment(rng, estimator.observation_time, rate, T)
+counts = GWBackground.draw_num_events_per_segment(rng, estimator, rate)
 timed = :arrival_time in keys(pop) ? pop :
     merge(pop, Population(; arrival_time = Uniform(-T / 2, T / 2)))
-events = with_luminosity_distance(rand(rng, timed, sum(counts)), pop[:redshift]; distance_ratio)
-segments = split_events_into_segments(events, counts)
+events = GWBackground.with_luminosity_distance(rand(rng, timed, sum(counts)), pop[:redshift]; distance_ratio)
+segments = GWBackground.split_events_into_segments(events, counts)
 measurement = project_background(rng, estimator, segments, generator;
     detector_noise = true, outside = :zero)
 ```
@@ -305,7 +305,6 @@ catalog = ReferenceIntensityCatalog(
     (; source_frame_mass_1 = [1.8, 2.3], source_frame_mass_2 = [1.2, 1.8]);
     proposal = masses,
     reference_redshift = redshifts.minimum_redshift,
-    cosmology = FlatLCDM(Λ₀.H₀, Λ₀.Ωₘ),
 )
 
 models = (;
