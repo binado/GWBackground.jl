@@ -72,24 +72,22 @@ At low frequencies the spectrum follows the $f^{-7/3}$ inspiral power law. At hi
 
 A redshift node at $z$ reads the catalog at $f (1 + z) / (1 + z_{\mathrm{ref}})$, and the catalog counts as zero above its last frequency. It must therefore extend past the merger of its sources: 3 kHz is enough here, but not for binary black hole waveforms at these masses.
 
-[`spectrumplot`](@ref) shows $S_h$, or $\Omega_{\mathrm{GW}}$ when it is given `H₀`, and leaves bins without power empty.
+With TimeseriesTools loaded, `Spectrum` labels values with their frequencies. Bins without
+power become `NaN` below, which leaves them out of the logarithmic axes.
 
 ```@example spectrum
+using TimeseriesTools: Spectrum
+
+strain = Spectrum(freqs, S_h)
+energy = Spectrum(freqs, Ωgw(S_h, freqs, fiducials.H₀))
+
 fig = Figure(size = (900, 380))
-ax, _ = spectrumplot(
-    fig[1, 1],
-    freqs,
-    S_h;
-    label = "IMRPhenomXAS_NRTidalv3",
-    axis = (; title = "Strain spectral density"),
-)
-axislegend(ax)
-spectrumplot(
-    fig[1, 2],
-    freqs,
-    S_h;
-    H₀ = fiducials.H₀,
-    axis = (; title = "Energy density"),
-)
+for (column, title, ylabel, series) in (
+        (1, "Strain spectral density", L"S_h(f)\;(\mathrm{Hz}^{-1})", strain),
+        (2, "Energy density", L"\Omega_\mathrm{GW}(f)", energy),
+    )
+    ax = Axis(fig[1, column]; title, ylabel, xlabel = "Frequency (Hz)", xscale = log10, yscale = log10)
+    lines!(ax, collect(freqs), [x > 0 ? x : NaN for x in parent(series)])
+end
 fig
 ```

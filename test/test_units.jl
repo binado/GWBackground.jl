@@ -63,23 +63,16 @@ end
         @test kernel(H₀) isa Vector{Float64}
         @test kernel(H₀) ≈ kernel(67.0)
 
-        rate(z, Λ) = Λ.R₀
-        Λ = (; H₀ = 67.0, Ωₘ = 0.3, R₀ = 30.0)
-        inspiral = _inspiral_background(
-            rate;
-            minimum_redshift = 0.0,
-            maximum_redshift = 2.0,
-            minimum_component_mass = 1.0,
-            maximum_component_mass = 2.5,
-            num_redshift_nodes = 8,
-        )
-        spectrum = _spectrum(inspiral, f)
+        Λ = (; H₀ = 67.0, Ωₘ = 0.3, R₀ = 30.0, γ = 2.0)
+        spectrum = _spectrum(_projection_catalog(), f)
         @test spectrum(merge(Λ, (; H₀))) isa Vector{Float64}
         @test spectrum(merge(Λ, (; H₀))) ≈ spectrum(Λ)
 
         # Stripping units keeps the likelihood path inferable and differentiable.
         @test (@inferred spectrum(Λ)) isa Vector{Float64}
         gradient = ForwardDiff.derivative(h -> sum(spectrum(merge(Λ, (; H₀ = h)))), 67.0)
-        @test gradient ≈ -sum(spectrum(Λ)) / 67.0
+        total(h) = sum(spectrum(merge(Λ, (; H₀ = h))))
+        @test gradient ≈
+            (total(67.0 + 1.0e-4) - total(67.0 - 1.0e-4)) / 2.0e-4 rtol = 1.0e-6
     end
 end

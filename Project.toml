@@ -28,7 +28,7 @@ StructArrays = "09ab397b-f2b6-538f-b94a-2f83cf4a842a"
 [weakdeps]
 DynamicPPL = "366bfd00-2699-11ea-058f-f148b4cae6d8"
 ForwardDiff = "f6369f11-7733-5829-9624-2563aa707210"
-Makie = "ee78f7c6-11fb-53f2-987a-cfe4a2b5a57a"
+TimeseriesTools = "380cddd1-6ef2-46ca-b087-e7151fb095ff"
 
 [sources]
 AbstractWaveforms = {rev = "454b45d015237fa98a73b44ba840c10543806688", subdir = "packages/AbstractWaveforms", url = "https://github.com/binado/GravitationalWaves.jl"}
@@ -42,7 +42,7 @@ PhenomWaveforms = {rev = "454b45d015237fa98a73b44ba840c10543806688", subdir = "p
 [extensions]
 GWBackgroundDynamicPPLExt = "DynamicPPL"
 GWBackgroundForwardDiffExt = "ForwardDiff"
-GWBackgroundMakieExt = "Makie"
+GWBackgroundTimeseriesToolsExt = "TimeseriesTools"
 
 [compat]
 AbstractWaveforms = "0.9"
@@ -58,7 +58,7 @@ GWNoise = "0.3"
 GWSourceParameters = "0.3.1"
 Hubble = "0.8"
 LinearAlgebra = "1"
-Makie = "0.24"
+TimeseriesTools = "0.10"
 PDMats = "0.11"
 PhenomWaveforms = "0.2"
 Random = "1"

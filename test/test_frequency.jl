@@ -6,7 +6,6 @@ end
 
 @testitem "constants and spectral conversions" setup = [FrequenciesSetup] begin
     using GWBackground:
-        ISCO_ALPHA,
         ISOTROPIC_DETECTOR_RESPONSE,
         MEGAPARSEC,
         PARSEC,
@@ -17,7 +16,6 @@ end
     @testset "LAL constants" begin
         @test SPEED_OF_LIGHT == 299792458.0
         @test JULIAN_YEAR_SEC == 31557600.0
-        @test ISCO_ALPHA ≈ 1 / (π * 6^1.5)
         @test MEGAPARSEC == 1.0e6 * PARSEC
         @test SOLAR_MASS_IN_SECONDS > 0
     end

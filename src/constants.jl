@@ -28,6 +28,3 @@ const _RATE_UNIT_IN_MPC3_HZ = ustrip(
     u"Constants.Mpc^-3 * s^-1",
     u"Constants.Gpc^-3 * yr^-1",
 )
-
-"""ISCO frequency coefficient `1 / (π 6^{3/2})`. `f_isco = ISCO_ALPHA / (M_det * MTSUN)`."""
-const ISCO_ALPHA = 1 / (π * 6^1.5)
