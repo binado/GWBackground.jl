@@ -17,8 +17,7 @@ using GWDistributions:
     OrderedUniformSourceMassPair,
     Population,
     UniformAlignedSpin,
-    UniformTidal,
-    JULIAN_YEAR_SEC
+    UniformTidal
 using Hubble: FlatLCDM
 using QuasiMonteCarlo
 using Random: MersenneTwister
@@ -57,13 +56,7 @@ catalog = ReferenceIntensityCatalog(
 background = CBCBackground(merger_rate, MonteCarlo(catalog; window...))
 spectrum = BackgroundSpectrum(background, freqs)
 S_h = spectrum(fiducials)
-
-network = Network([:S1, :R1, :C1])
-estimator = CrossCorrelationEstimator(
-    network, freqs; num_segments = 1, segment_duration = JULIAN_YEAR_SEC
-)
-ρ = snr(S_h, estimator)
-(; network = network.names, one_year_snr = round(ρ; digits = 1))
+(; num_frequency_bins = length(S_h))
 ```
 
 ## Plotting $S_h(f)$ and $\Omega_{\mathrm{GW}}(f)$

@@ -68,7 +68,6 @@ include("detector/observation.jl")
 include("segment_overlap.jl")
 include("estimator.jl")
 include("simulation.jl")
-include("snr.jl")
 include("shot_noise.jl")
 include("segmented_shot_noise.jl")
 include("projected_shot_noise.jl")
@@ -129,7 +128,7 @@ export Network,
     frequencies
 
 # Spectral density
-export snr, Ωgw, characteristic_strain, characteristic_noise
+export Ωgw, characteristic_strain, characteristic_noise
 
 # Waveforms. The caller picks a generator from any waveform package; this package
 # stores the face-on intensity.

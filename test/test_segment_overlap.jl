@@ -57,7 +57,7 @@ end
 
 @testitem "windowed estimator" setup = [SegmentedSetup] begin
     using AbstractWaveforms: HannWindow, SineWindow, TophatWindow
-    using GWBackground: pair_correlation_uncertainty, snr, spectrum_uncertainty
+    using GWBackground: pair_correlation_uncertainty, spectrum_uncertainty
 
     network = Network([:H1, :L1])
     build(f; kwargs...) = CrossCorrelationEstimator(
@@ -80,7 +80,6 @@ end
         @test pair_correlation_uncertainty(sine) ≈ reference
         @test pair_correlation_uncertainty(hann) ≈ sqrt(19 / 18) .* reference
         @test spectrum_uncertainty(hann) ≈ sqrt(19 / 18) .* spectrum_uncertainty(contiguous)
-        @test snr(ones(11), hann) ≈ snr(ones(11), contiguous) / sqrt(19 / 18)
     end
 
     @testset "composition" begin
