@@ -13,11 +13,12 @@ or [`BackgroundMoments`](@ref). The network, frequency
 grid and exposure come from the estimator; shot-noise covariances use its total observing
 time `observation_time` in seconds, and its window and overlap.
 
-For uneven time weighting, `Full`, `Fixed` and `Projected` require `MonteCarlo`.
-By default `IMRPhenomD()` uses catalog masses and aligned spins to compute time to the
-merger-ringdown amplitude peak, zero thereafter. Alternatively supply a thread-safe
-`time_to_coalescence(f, m₁, m₂)` returning seconds for Hz and detector-frame solar masses.
-For `Segmented`, set the timing model on the strategy itself.
+For `ShotNoise.Segmented` and for uneven time weighting (`Full`, `Fixed` and `Projected`
+on windowed or overlapping segments), `MonteCarlo` is required and `time_to_coalescence`
+sets the crossing-time model. By default `IMRPhenomD()` uses catalog masses and aligned
+spins to compute time to the merger-ringdown amplitude peak, zero thereafter. Alternatively
+supply a thread-safe `time_to_coalescence(f, m₁, m₂)` returning seconds for Hz and
+detector-frame solar masses.
 
 The returned family is callable: `family(Λ)` is the multivariate Gaussian law of the
 length-`N` pair-major counted vector at hyperparameters `Λ`, so `rand(rng, family(Λ))`

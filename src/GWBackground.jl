@@ -100,20 +100,16 @@ Load `Turing` or `DynamicPPL` to activate this extension.
 
 # Catalogs, background predictions and observations
 export ReferenceIntensityCatalog,
-    QuadrupolarInclination,
     CrossCorrelationEstimator,
     CBCBackground,
     BackgroundSpectrum,
     BackgroundMoments,
     MonteCarlo,
     ImportanceSampling,
-    with_luminosity_distance,
     relative_ess,
     network_spectral_density_estimator,
     CrossCorrelationMeasurement,
     project_background,
-    draw_num_events_per_segment,
-    split_events_into_segments,
     simulate
 
 # Detector network. Detector geometry is GWDetectors.Detector and noise curves are
@@ -152,8 +148,14 @@ public SPEED_OF_LIGHT,
 # Extension point for prediction algorithms
 public AbstractCBCAlgorithm
 
-# Isotropic averages: documented API that `using` does not bring into scope
-public ISOTROPIC_DETECTOR_RESPONSE, inclination, inclination_moments
+# Isotropic averages and staged simulation helpers: documented API not exported by `using`
+public ISOTROPIC_DETECTOR_RESPONSE,
+    QuadrupolarInclination,
+    inclination,
+    inclination_moments,
+    draw_num_events_per_segment,
+    split_events_into_segments,
+    with_luminosity_distance
 
 # Gaussian likelihoods and Turing inference
 export ShotNoise,

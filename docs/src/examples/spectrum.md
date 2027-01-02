@@ -18,7 +18,6 @@ using GWDistributions:
     Population,
     UniformAlignedSpin,
     UniformTidal
-using Hubble: FlatLCDM
 using QuasiMonteCarlo
 using Random: MersenneTwister
 
@@ -49,8 +48,6 @@ catalog = ReferenceIntensityCatalog(
     generator,
     draws;
     proposal = population,
-    reference_redshift = 1.0e-4,
-    cosmology = FlatLCDM(fiducials.H₀, fiducials.Ωₘ),
 )
 
 background = CBCBackground(merger_rate, MonteCarlo(catalog; window...))

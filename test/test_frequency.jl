@@ -9,6 +9,7 @@ end
         ISOTROPIC_DETECTOR_RESPONSE,
         MEGAPARSEC,
         PARSEC,
+        QuadrupolarInclination,
         SOLAR_MASS_IN_SECONDS,
         SPEED_OF_LIGHT,
         inclination_moments

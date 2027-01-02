@@ -1,8 +1,6 @@
 """Preparation strategies for catalog shot noise in a Gaussian family from [`distribution`](@ref GWBackground.distribution)."""
 module ShotNoise
 
-using PhenomWaveforms: IMRPhenomD
-
 """Ignore catalog shot noise; include detector noise only."""
     struct None end
 
@@ -14,31 +12,23 @@ using PhenomWaveforms: IMRPhenomD
     struct Full end
 
 """
-        Segmented(; lags = :all, time_to_coalescence = IMRPhenomD())
+        Segmented(; lags = :all)
 
     Shot covariance for contiguous rectangular segments. `lags = :all` includes correlations
     across segments and accounts for the finite observation. `lags = :zero` treats segments
     as independent. Intermediate cutoffs can make the covariance indefinite.
 
-    By default `IMRPhenomD()` uses the catalog masses and aligned spins to compute seconds
-    to the merger-ringdown amplitude peak, with zero time thereafter. Alternatively pass a
-    thread-safe `time_to_coalescence(f, m₁, m₂)` returning seconds for frequency in Hz and
-    detector-frame masses in solar masses.
-
     Each source contributes at the instant it crosses a frequency, and crossings are uniform in
-    time within a frequency bin. Requires the `MonteCarlo` background and an estimator with
-    `TophatWindow()` and no overlap.
+    time within a frequency bin. The crossing-time model is set with the `time_to_coalescence`
+    keyword of [`distribution`](@ref GWBackground.distribution). Requires the `MonteCarlo`
+    background and an estimator with `TophatWindow()` and no overlap.
     """
-    struct Segmented{T}
+    struct Segmented
     lags::Symbol
-    time_to_coalescence::T
 
-    function Segmented(;
-        lags::Symbol = :all,
-        time_to_coalescence::T = IMRPhenomD(),
-    ) where {T}
+    function Segmented(; lags::Symbol = :all)
         lags in (:all, :zero) || throw(ArgumentError("lags must be :all or :zero"))
-        return new{T}(lags, time_to_coalescence)
+        return new(lags)
     end
 end
 

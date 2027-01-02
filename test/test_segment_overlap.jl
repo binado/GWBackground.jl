@@ -221,7 +221,6 @@ end
             (; mass_1 = [36.8], mass_2 = [29.7], spin_1z = [0.35], spin_2z = [-0.2]);
             proposal = _flat_proposal(:mass_1, :mass_2, :spin_1z, :spin_2z),
             reference_redshift = 0.05,
-            cosmology = FlatLCDM(67.66, 0.3),
         )
         background = _catalog_background(
             catalog;
@@ -267,8 +266,13 @@ end
             segment_duration = 1.0,
         )
         default = _shot(contiguous, background, ShotNoise.Segmented(; lags = :zero))
-        explicit = ShotNoise.Segmented(; lags = :zero, time_to_coalescence = direct)
-        @test default ≈ _shot(contiguous, background, explicit) rtol = 1.0e-11
+        explicit = _shot(
+            contiguous,
+            background,
+            ShotNoise.Segmented(; lags = :zero);
+            time_to_coalescence = direct,
+        )
+        @test default ≈ explicit rtol = 1.0e-11
 
         @test _shot(e, background, ShotNoise.Fixed(_SEGMENT_Λ)) ≈ full
         @test all(isfinite, _shot(e, background, ShotNoise.Projected(_SEGMENT_Λ; rank = 3)))

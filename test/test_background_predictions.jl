@@ -328,7 +328,6 @@ end
             masses;
             proposal = _flat_proposal(keys(masses)...),
             reference_redshift = 0.1,
-            cosmology = c,
         )
         bg = CBCBackground(
             _madau,

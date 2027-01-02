@@ -413,54 +413,33 @@ end
 # a flat vector of events is split into per-segment views without copying.
 
 """
-    draw_num_events_per_segment(rng, observation_time, observer_rate_hz, segment_duration) -> Vector{Int}
+    draw_num_events_per_segment(rng, estimator, observer_rate_hz) -> Vector{Int}
 
-Independent Poisson event counts, one per segment in segment order, drawn from `rng`.
+Independent Poisson event counts, one per segment of `estimator` in segment order, drawn
+from `rng`.
 
-`observation_time` and `segment_duration` are plain numbers in seconds or DynamicQuantities
-quantities, and `observer_rate_hz` is the observer-frame merger rate in Hz. The exposure
-must divide into a whole, positive number of segments: the ratio to `segment_duration` is
-compared to its nearest integer with absolute tolerance `8eps(Float64(ratio))` and zero
-relative tolerance. Each count has mean `observer_rate_hz * segment_duration`; a zero rate
-returns every segment with a zero count.
+`observer_rate_hz` is the observer-frame merger rate in Hz. Each count has mean
+`observer_rate_hz * estimator.segment_duration`; a zero rate returns every segment with a
+zero count.
 
-Throws an `ArgumentError` for a nonpositive or nonfinite duration, a nonfinite or negative
-rate, or a fractional or zero number of segments.
+Throws an `ArgumentError` for windowed or overlapping segments, or a nonfinite or negative
+rate.
 """
 function draw_num_events_per_segment(
     rng::AbstractRNG,
-    observation_time::_RealOrQuantity,
+    estimator::CrossCorrelationEstimator,
     observer_rate_hz::Real,
-    segment_duration::_RealOrQuantity,
 )::Vector{Int}
-    exposure = _seconds(observation_time)
-    duration = _seconds(segment_duration)
-    isfinite(exposure) && exposure > 0 ||
-        throw(ArgumentError(
-            "observation_time must be positive and finite, got $observation_time",
-        ))
-    isfinite(duration) && duration > 0 ||
-        throw(ArgumentError(
-            "segment_duration must be positive and finite, got $segment_duration",
-        ))
+    _check_contiguous(estimator)
     isfinite(observer_rate_hz) && observer_rate_hz >= 0 ||
         throw(ArgumentError(
             "observer_rate_hz must be nonnegative and finite, got $observer_rate_hz",
         ))
-    ratio = exposure / duration
-    isfinite(ratio) ||
-        throw(ArgumentError(
-            "observation_time / segment_duration must be finite, got $ratio",
-        ))
-    num_segments = round(ratio)
-    isapprox(ratio, num_segments; atol = 8eps(Float64(ratio)), rtol = 0) ||
-        throw(ArgumentError(
-            "observation_time must be a whole number of segments; got $ratio segments of " *
-                "$duration s",
-        ))
-    num_segments >= 1 ||
-        throw(ArgumentError("observation_time must contain at least one segment"))
-    return rand(rng, Poisson(observer_rate_hz * duration), Int(num_segments))
+    return rand(
+        rng,
+        Poisson(observer_rate_hz * estimator.segment_duration),
+        estimator.num_segments,
+    )
 end
 
 """
@@ -529,8 +508,8 @@ Simulate a compact-binary background measurement on `estimator` from the `GWDist
 `Population` `pop`, such as `merge(intrinsic, extrinsic(redshifts))`, with the
 frequency-domain waveform `generator`. It runs these stages:
 
-1. [`draw_num_events_per_segment`](@ref) with the estimator's `observation_time`, its
-   `segment_duration` `T` and the observer-frame rate `observer_merger_rate(pop[:redshift])`;
+1. [`draw_num_events_per_segment`](@ref) with `estimator` and the observer-frame rate
+   `observer_merger_rate(pop[:redshift])`;
 2. `rand(rng, timed, sum(counts))` with `timed = pop` when `pop` has an `arrival_time` entry
    and otherwise `pop` merged with `arrival_time = Uniform(-T / 2, T / 2)`;
 3. [`with_luminosity_distance`](@ref) with `pop[:redshift]` and `distance_ratio(z)`, so `pop`
@@ -554,12 +533,7 @@ function simulate(
     _check_contiguous(estimator)
     T = estimator.segment_duration
     redshifts = pop[:redshift]
-    counts = draw_num_events_per_segment(
-        rng,
-        estimator.observation_time,
-        observer_merger_rate(redshifts),
-        T,
-    )
+    counts = draw_num_events_per_segment(rng, estimator, observer_merger_rate(redshifts))
     timed = :arrival_time in keys(pop) ?
         pop :
         merge(pop, Population(; arrival_time = Uniform(-T / 2, T / 2)))

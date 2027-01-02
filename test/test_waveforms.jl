@@ -16,7 +16,6 @@ using TestItems
         IMRPhenomXAS_NRTidalv3,
         TaylorF2
     using Distributions: Uniform
-    using Hubble: FlatLCDM, luminosity_distance
     using GWBackground:
         GWBackground,
         QuadrupolarInclination,
@@ -211,7 +210,6 @@ end
                     batch;
                     proposal,
                     reference_redshift,
-                    cosmology = FlatLCDM(67.66, 0.3),
                 )
             catch exception
                 exception
@@ -224,7 +222,6 @@ end
             samples;
             proposal,
             reference_redshift,
-            cosmology = FlatLCDM(67.66, 0.3),
         )
         source = (;
             mass_1 = 1.2 * 1.5,
@@ -241,8 +238,7 @@ end
         @test catalog.intensity ≈ intensity(_FREQUENCIES, (source,), generator)
         @test catalog.intrinsic == samples
         @test catalog.proposal === proposal
-        @test catalog.reference_distance ≈
-            luminosity_distance(FlatLCDM(67.66, 0.3), reference_redshift)
+        @test catalog.reference_distance == 1.0
     end
 
     @testset "another quadrupolar generator can opt in" begin
@@ -254,7 +250,6 @@ end
             samples;
             proposal,
             reference_redshift = 0.2,
-            cosmology = FlatLCDM(67.66, 0.3),
         )
         catalog = build(_OptInGenerator())
         @test catalog.inclination === QuadrupolarInclination()
