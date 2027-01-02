@@ -22,6 +22,11 @@ end
         for name in (
                 :CrossCorrelationEstimator,
                 :CrossCorrelationMeasurement,
+                :NoShotNoise,
+                :FullShotNoise,
+                :FixedShotNoise,
+                :ProjectedShotNoise,
+                :SegmentedShotNoise,
                 :frequencies,
                 :detector_pairs,
                 :select_network,
@@ -49,6 +54,8 @@ end
 
     @testset "low-level helpers are public but not exported" begin
         for name in (
+                :AbstractCBCAlgorithm,
+                :AbstractShotNoise,
                 :QuadrupolarInclination,
                 :draw_num_events_per_segment,
                 :split_events_into_segments,
@@ -56,6 +63,15 @@ end
             )
             @test Base.ispublic(GWBackground, name)
             @test !Base.isexported(GWBackground, name)
+        end
+        for T in (
+                GWBackground.NoShotNoise,
+                GWBackground.FullShotNoise,
+                GWBackground.FixedShotNoise,
+                GWBackground.ProjectedShotNoise,
+                GWBackground.SegmentedShotNoise,
+            )
+            @test T <: GWBackground.AbstractShotNoise
         end
     end
 end

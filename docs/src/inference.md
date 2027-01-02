@@ -39,7 +39,7 @@ estimator = CrossCorrelationEstimator(
 
 background = CBCBackground(merger_rate, algorithm; cosmology, distance_ratio)
 measurement = simulate(rng, estimator, background, generator, Λ; detector_noise = true)
-family = distribution(estimator, background; shot_noise = ShotNoise.Full())
+family = distribution(estimator, background; shot_noise = FullShotNoise())
 ℒ = likelihood(family, measurement)
 loglikelihood(ℒ, Λ)
 ```
@@ -74,7 +74,7 @@ low  = CrossCorrelationEstimator(network, 5.0:1.0:200.0; num_segments, segment_d
 high = CrossCorrelationEstimator(network, 203.0:5.0:1023.0; num_segments, segment_duration)
 e = vcat(low, high)
 m = simulate(rng, e, background, generator, Λ; detector_noise = true)
-family = distribution(e, background; shot_noise = ShotNoise.Full())
+family = distribution(e, background; shot_noise = FullShotNoise())
 ℒ = likelihood(family, m)
 ```
 
@@ -139,7 +139,7 @@ measurement = project_background(rng, estimator, segments, generator;
 
 ## Shot-noise budget and amplitude weights
 
-[`shot_noise_components`](@ref)`(estimator, background, Λ; mask = nothing)` returns `(; count, intensity, linear, circular)`, the physical split of the `ShotNoise.Full()` shot covariance on the same counted entries. It is computed on demand and adds nothing to regular families. [`amplitude_weights`](@ref)`(family, Λ)` (or `amplitude_weights(μ, Σ)` for a mean and covariance already in hand) returns the minimum-variance weights for an overall amplitude for every shot-noise strategy, which `dot(w, x)` applies to a counted data vector.
+[`shot_noise_components`](@ref)`(estimator, background, Λ; mask = nothing)` returns `(; count, intensity, linear, circular)`, the physical split of the [`FullShotNoise`](@ref) shot covariance on the same counted entries. It is computed on demand and adds nothing to regular families. [`amplitude_weights`](@ref)`(family, Λ)` (or `amplitude_weights(μ, Σ)` for a mean and covariance already in hand) returns the minimum-variance weights for an overall amplitude for every shot-noise strategy, which `dot(w, x)` applies to a counted data vector.
 
 ## Migration from the single-grid layout
 
@@ -218,7 +218,7 @@ S_h = BackgroundSpectrum(background, frequencies)
 family = distribution(estimator, background)
 ```
 
-To support `ShotNoise.Full()` and `ShotNoise.Fixed`, also implement [`BackgroundMoments`](@ref)`(background, frequencies)` and [`inclination`](@ref)`(background)`.
+To support [`FullShotNoise`](@ref) and [`FixedShotNoise`](@ref), also implement [`BackgroundMoments`](@ref)`(background, frequencies)` and [`inclination`](@ref)`(background)`.
 
 For modified gravitational-wave propagation, pass `distance_ratio`, a function of redshift and `Λ` that returns the ratio of the gravitational-wave to the electromagnetic luminosity distance. [`CBCBackground`](@ref) takes it:
 
@@ -247,7 +247,7 @@ Positive overlap requires at least two segments. The long-run exposure is `num_s
 
 ## Pair-major counted mask ordering
 
-[`distribution`](@ref)`(estimator, background; mask = nothing, shot_noise = ShotNoise.None())` prepares the family once from the estimator's network, grid and exposure, an optional `mask` and a `shot_noise` strategy:
+[`distribution`](@ref)`(estimator, background; mask = nothing, shot_noise = NoShotNoise())` prepares the family once from the estimator's network, grid and exposure, an optional `mask` and a `shot_noise` strategy:
 
 - `mask` may be `nothing`, a `Bool` vector of length `F`, or a `Bool` matrix of size `(P, F)` in [`detector_pairs`](@ref) order.
 - Counted entries are those kept by `mask` that also have finite detector noise. The noise in each counted bin must be positive.
@@ -256,7 +256,7 @@ Positive overlap requires at least two segments. The long-run exposure is `num_s
 
 ## Shot-noise variants and likelihoods
 
-The default `ShotNoise.None()` uses detector noise alone. `ShotNoise.Full()` is the reference for proposal-dependent shot covariance. `ShotNoise.Fixed(Λ₀)` and `ShotNoise.Projected(Λ₀; rank = 40)` approximate it. `ShotNoise.Segmented()` accounts for finite observation edges, while `ShotNoise.Segmented(lags = :zero)` keeps only same-segment crossings. All four require a background with [`BackgroundMoments`](@ref) and [`inclination`](@ref). The projected and segmented variants require [`MonteCarlo`](@ref). Uneven time weighting also requires `MonteCarlo` for `Full` and `Fixed`, even for a Hann taper with zero overlap. `Segmented` accepts only contiguous rectangular segments.
+The default [`NoShotNoise`](@ref)`()` uses detector noise alone. [`FullShotNoise`](@ref)`()` is the reference for proposal-dependent shot covariance. [`FixedShotNoise`](@ref)`(Λ₀)` and [`ProjectedShotNoise`](@ref)`(Λ₀; rank = 40)` approximate it. [`SegmentedShotNoise`](@ref)`()` accounts for finite observation edges, while `SegmentedShotNoise(lags = :zero)` keeps only same-segment crossings. All five subtype [`AbstractShotNoise`](@ref). All four non-`NoShotNoise` strategies require a background with [`BackgroundMoments`](@ref) and [`inclination`](@ref). The projected and segmented variants require [`MonteCarlo`](@ref). Uneven time weighting also requires `MonteCarlo` for `FullShotNoise`, `FixedShotNoise`, and `ProjectedShotNoise`, even for a Hann taper with zero overlap. `SegmentedShotNoise` accepts only contiguous rectangular segments.
 
 Bind a measurement or a `(P, F)` cross-correlation matrix `X` to `family` with [`likelihood`](@ref)`(family, measurement)` or `likelihood(family, X)`, and score proposals with `loglikelihood(ℒ, Λ)`. See [Noise models and shot-noise variants](noise-models.md) for the mathematical details and automatic QR compression.
 
@@ -386,11 +386,10 @@ The table below maps removed transitional APIs to the current API. External call
 | `supports_tidal_parameters(generator)` | `AbstractWaveforms.supports_tides(generator)` | |
 | `cross_correlation_estimator(X, net, freqs)` | [`network_spectral_density_estimator`](@ref)`(X, net, freqs)` | Combines detector pairs into a single spectrum. |
 | `pair_cross_power_std(net, freqs; ...)` | [`pair_correlation_uncertainty`](@ref)`(net, freqs; ...)` | Returns detector-only standard deviations in `(P, F)` order. |
-| `DetectorNoise(net, freqs; ...)` | [`distribution`](@ref)`(estimator, background; shot_noise = ShotNoise.None(), ...)` | `estimator = CrossCorrelationEstimator(net, freqs; num_segments, segment_duration)` supplies network, grid and exposure; the family binds prediction, mask, and shot-noise strategy. |
-| `DetectorAndShotNoise(net, freqs, sky; ...)` | [`distribution`](@ref)`(estimator, background; shot_noise = ShotNoise.Full(), ...)` | Pass `ShotNoise.Fixed(Λ₀)` or `ShotNoise.Projected(Λ₀; rank)` directly. |
-| `ShotNoise.Fixed(model, Λ₀)` | `ShotNoise.Fixed(Λ₀)` | The prediction is already bound by `distribution`. |
-| `ShotNoise.Projected(model, Λ₀; rank)` | `ShotNoise.Projected(Λ₀; rank)` | The prediction is already bound by `distribution`. |
-| `fix_shot_noise(obs, bg, Λ₀)` | `ShotNoise.Fixed(Λ₀)` in `distribution` | Precompute fixed shot covariance when preparing the family. |
+| `DetectorNoise(net, freqs; ...)` | [`distribution`](@ref)`(estimator, background; shot_noise = NoShotNoise(), ...)` | `estimator = CrossCorrelationEstimator(net, freqs; num_segments, segment_duration)` supplies network, grid and exposure; the family binds prediction, mask, and shot-noise strategy. |
+| `DetectorAndShotNoise(net, freqs, sky; ...)` | [`distribution`](@ref)`(estimator, background; shot_noise = FullShotNoise(), ...)` | Pass [`FixedShotNoise`](@ref)`(Λ₀)` or [`ProjectedShotNoise`](@ref)`(Λ₀; rank)` directly. |
+| `ShotNoise.None()`, `ShotNoise.Full()`, `ShotNoise.Fixed(Λ₀)`, `ShotNoise.Projected(Λ₀; rank)`, `ShotNoise.Segmented(; lags)` | [`NoShotNoise`](@ref)`()`, [`FullShotNoise`](@ref)`()`, [`FixedShotNoise`](@ref)`(Λ₀)`, [`ProjectedShotNoise`](@ref)`(Λ₀; rank)`, [`SegmentedShotNoise`](@ref)`(; lags)` | Flat subtypes of [`AbstractShotNoise`](@ref); the `ShotNoise` submodule was removed. |
+| `fix_shot_noise(obs, bg, Λ₀)` | [`FixedShotNoise`](@ref)`(Λ₀)` in `distribution` | Precompute fixed shot covariance when preparing the family. |
 | `observation_vector(obs, X)` | [`cross_correlation_vector`](@ref)`(family, X)` | Extracts counted `(P, F)` entries in pair-major order. |
 | `mean_cross_power(obs, m)` | [`expected_cross_correlation`](@ref)`(family, Λ)` | Returns the `(P, F)` matrix; `cross_correlation_vector` extracts counted entries. |
 | `covariance(obs, m)` / `distribution(obs, m)` | `cov(family(Λ))` / `family(Λ)` | Parameterized directly by `Λ` rather than `BackgroundMoments`; `family(Λ)` is the Gaussian law of the counted vector. |

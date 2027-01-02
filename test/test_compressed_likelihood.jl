@@ -6,11 +6,14 @@ using TestItems
     using ForwardDiff
     using GWBackground:
         CrossCorrelationEstimator,
+        FixedShotNoise,
+        FullShotNoise,
         GWBackground,
         Network,
+        NoShotNoise,
+        ProjectedShotNoise,
         QuadrupolarInclination,
         ReferenceIntensityCatalog,
-        ShotNoise,
         cross_correlation_vector,
         expected_cross_correlation,
         likelihood,
@@ -79,28 +82,31 @@ end
         corr_fixed = _family(
             _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
             uniform_bg;
-            shot_noise = ShotNoise.Fixed(_COMP_Λ₀),
+            shot_noise = FixedShotNoise(_COMP_Λ₀),
         )
         corr_proj = _family(
             _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
             uniform_bg;
-            shot_noise = ShotNoise.Projected(_COMP_Λ₀; rank = 3),
+            shot_noise = ProjectedShotNoise(_COMP_Λ₀; rank = 3),
         )
         corr_full = _family(
             _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
             uniform_bg;
-            shot_noise = ShotNoise.Full(),
+            shot_noise = FullShotNoise(),
         )
 
         @test likelihood(corr_none, X) isa GWBackground._CompressedLikelihood
+        @test isnothing(likelihood(corr_none, X).projected)
         @test likelihood(corr_fixed, X) isa GWBackground._CompressedLikelihood
-        @test likelihood(corr_proj, X) isa GWBackground._CompressedProjectedLikelihood
+        @test isnothing(likelihood(corr_fixed, X).projected)
+        @test likelihood(corr_proj, X) isa GWBackground._CompressedLikelihood
+        @test !isnothing(likelihood(corr_proj, X).projected)
         @test likelihood(corr_full, X) isa GWBackground._DirectLikelihood
 
         for shot_noise in (
-                ShotNoise.None(),
-                ShotNoise.Fixed(merge(_COMP_Λ₀, (; μ = 32.0))),
-                ShotNoise.Full(),
+                NoShotNoise(),
+                FixedShotNoise(merge(_COMP_Λ₀, (; μ = 32.0))),
+                FullShotNoise(),
             )
             corr_rew = _family(
                 _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
@@ -152,9 +158,9 @@ end
         for cfg in configs
             @testset "$(cfg.label)" begin
                 shot_options = (
-                    ShotNoise.None(),
-                    ShotNoise.Fixed(_COMP_Λ₀),
-                    ShotNoise.Projected(_COMP_Λ₀; rank = cfg.rank),
+                    NoShotNoise(),
+                    FixedShotNoise(_COMP_Λ₀),
+                    ProjectedShotNoise(_COMP_Λ₀; rank = cfg.rank),
                 )
                 for shot_noise in shot_options
                     corr = _family(
@@ -207,7 +213,7 @@ end
         end
     end
 
-    @testset "Full-rank ShotNoise.Projected matches ShotNoise.Full" begin
+    @testset "Full-rank ProjectedShotNoise matches FullShotNoise" begin
         bg = _compressed_test_catalog()
         frequencies = [20.0, 45.0, 70.0]
         mask = Bool[1 0 1; 1 1 0; 0 1 1]
@@ -218,19 +224,20 @@ end
             _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
             bg;
             mask,
-            shot_noise = ShotNoise.Full(),
+            shot_noise = FullShotNoise(),
         )
         corr_proj = _family(
             _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
             bg;
             mask,
-            shot_noise = ShotNoise.Projected(Λ₀; rank = n_counted),
+            shot_noise = ProjectedShotNoise(Λ₀; rank = n_counted),
         )
         X = expected_cross_correlation(corr_full, Λ₀)
         ℒ_full = likelihood(corr_full, X)
         ℒ_proj = likelihood(corr_proj, X)
         @test ℒ_full isa GWBackground._DirectLikelihood
-        @test ℒ_proj isa GWBackground._CompressedProjectedLikelihood
+        @test ℒ_proj isa GWBackground._CompressedLikelihood
+        @test !isnothing(ℒ_proj.projected)
 
         params(x) = (; H₀ = x[1], Ωₘ = x[2], R₀ = x[3], γ = x[4])
         for xv in ([67.66, 0.3, 200.0, 1.8], [71.0, 0.28, 350.0, 2.2])
@@ -252,9 +259,9 @@ end
             merger_rate = (z, Λ) -> Λ.R₀ > 100 ? NaN : Λ.R₀ * (1 + z)^Λ.γ,
         )
         for shot_noise in (
-                ShotNoise.None(),
-                ShotNoise.Fixed(_COMP_Λ₀),
-                ShotNoise.Projected(_COMP_Λ₀; rank = 2),
+                NoShotNoise(),
+                FixedShotNoise(_COMP_Λ₀),
+                ProjectedShotNoise(_COMP_Λ₀; rank = 2),
             )
             corr = _family(
                 _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
@@ -271,7 +278,7 @@ end
         corr_proj = _family(
             _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
             _compressed_test_catalog();
-            shot_noise = ShotNoise.Projected(_COMP_Λ₀; rank = 2),
+            shot_noise = ProjectedShotNoise(_COMP_Λ₀; rank = 2),
         )
         ℒ_proj = likelihood(corr_proj, X)
         @test loglikelihood(ℒ_proj, merge(_COMP_Λ₀, (; R₀ = -1.0e30))) == -Inf
@@ -284,7 +291,7 @@ end
             merger_rate = (z, Λ) -> Λ.R₀ > 100 ? [1.0][2] : Λ.R₀ * (1 + z)^Λ.γ,
         )
         Λ_trigger = merge(_COMP_Λ₀, (; R₀ = 200.0))
-        for shot_noise in (ShotNoise.None(), ShotNoise.Projected(_COMP_Λ₀; rank = 2))
+        for shot_noise in (NoShotNoise(), ProjectedShotNoise(_COMP_Λ₀; rank = 2))
             ℒ_field = likelihood(
                 _family(
                     _compressed_estimator(_COMP_DETECTORS, frequencies, 0.5),
@@ -322,14 +329,11 @@ end
         corr_proj = _family(
             _compressed_estimator(_COMP_DETECTORS, frequencies, 1.0),
             bg;
-            shot_noise = ShotNoise.Projected(_COMP_Λ₀; rank = 8),
+            shot_noise = ProjectedShotNoise(_COMP_Λ₀; rank = 8),
         )
         X = expected_cross_correlation(corr_none, _COMP_Λ₀)
 
-        for (label, corr) in (
-                ("ShotNoise.None", corr_none),
-                ("ShotNoise.Projected", corr_proj),
-            )
+        for (label, corr) in (("NoShotNoise", corr_none), ("ProjectedShotNoise", corr_proj))
             ℒ_comp = likelihood(corr, X)
             ℒ_dir = GWBackground._direct_likelihood(corr, X)
 

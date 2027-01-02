@@ -9,11 +9,14 @@ using TestItems
     using GWBackground:
         CrossCorrelationEstimator,
         CrossCorrelationMeasurement,
+        FixedShotNoise,
+        FullShotNoise,
         GWBackground,
         Network,
+        NoShotNoise,
+        ProjectedShotNoise,
         QuadrupolarInclination,
         ReferenceIntensityCatalog,
-        ShotNoise,
         _direct_likelihood,
         amplitude_weights,
         covariance_components,
@@ -90,7 +93,7 @@ end
                 _integration_estimator(network, uniform_freqs, 1.0),
                 cbc;
                 mask,
-                shot_noise = ShotNoise.None(),
+                shot_noise = NoShotNoise(),
             )
             X_expected = expected_cross_correlation(template_corr, Λ)
             JLD2.save_object(
@@ -116,7 +119,7 @@ end
                         ),
                         bg;
                         mask,
-                        shot_noise = ShotNoise.None(),
+                        shot_noise = NoShotNoise(),
                     )
                     ℒ = likelihood(corr, X)
                     ℒ_dir = _direct_likelihood(corr, X)
@@ -134,7 +137,7 @@ end
                 _integration_estimator(network, GWBackground.frequencies(measurement), 1.0),
                 cbc;
                 mask,
-                shot_noise = ShotNoise.None(),
+                shot_noise = NoShotNoise(),
             )
             ℒ = likelihood(corr, X)
 
@@ -218,10 +221,10 @@ end
             sub = Bool[1, 1, 0, 1, 1, 1],
         )
         strategies = (
-            ShotNoise.None(),
-            ShotNoise.Full(),
-            ShotNoise.Fixed(Λ₀),
-            ShotNoise.Projected(Λ₀; rank = 3),
+            NoShotNoise(),
+            FullShotNoise(),
+            FixedShotNoise(Λ₀),
+            ProjectedShotNoise(Λ₀; rank = 3),
         )
         scored = (
             (union_estimator, masks.union, reloaded),
@@ -251,7 +254,7 @@ end
 
         # The physical shot-noise budget reconstructs the Full shot covariance on both networks.
         for (estimator, mask, _) in scored
-            full = _family(estimator, model; mask, shot_noise = ShotNoise.Full())
+            full = _family(estimator, model; mask, shot_noise = FullShotNoise())
             parts = _shot_noise_components(estimator, model, Λ; mask)
             total = sum(Matrix, values(parts))
             @test total ≈ Matrix(covariance_components(full, Λ).shot) rtol = 1.0e-10

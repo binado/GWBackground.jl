@@ -50,6 +50,19 @@ function _overlap_weight(window::AbstractWindow, stride)
     )
 end
 
+# Mean of `|x + s + t|` for `s` and `t` uniform on `[-a, a]` and `[-b, b]`.
+function _mean_abs(x, a, b)
+    abs(x) >= a + b && return abs(x)
+    a, b = max(a, b), min(a, b)
+    if b <= 1.0e-8 * a
+        antiderivative(y) = y * abs(y) / 2
+        return (antiderivative(x + a) - antiderivative(x - a)) / (2 * a)
+    end
+    second(y) = abs(y)^3 / 6
+    return (second(x + a + b) - second(x + a - b) - second(x - a + b) + second(x - a - b)) /
+        (4 * a * b)
+end
+
 # Coverage alternates between floor(1/h) and ceil(1/h). Its centered autocorrelation
 # is a periodic triangle minus its mean. Complementing the pulse leaves it unchanged.
 struct _RectangularWeight
@@ -85,19 +98,4 @@ function (g::_OverlapWeight)(x, a, b)
         total += power * cospi(u * x) * sinc(u * a) * sinc(u * b)
     end
     return total
-end
-
-# Moments for the shot covariance of `observation`. Uneven time weighting correlates two
-# frequencies by the time between their crossings, which only `MonteCarlo` tracks per source.
-function _observed_moments(background, observation)
-    isnothing(observation.weight) && return BackgroundMoments(
-        background,
-        observation.frequencies,
-    )
-    background isa CBCBackground{<:MonteCarlo} ||
-        throw(ArgumentError(
-            "uneven weighting with $(observation.window) and overlap $(observation.segment_overlap) requires MonteCarlo",
-        ))
-    (; weight, time_to_coalescence) = observation
-    return _weighted_moments(background, observation, time_to_coalescence, weight)
 end

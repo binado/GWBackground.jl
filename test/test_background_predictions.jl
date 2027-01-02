@@ -410,8 +410,8 @@ end
             num_segments = 1,
             segment_duration = JULIAN_YEAR_SEC,
         )
-        full = _family(estimator, toy; shot_noise = ShotNoise.Full())
-        fixed = _family(estimator, toy; shot_noise = ShotNoise.Fixed(Λ))
+        full = _family(estimator, toy; shot_noise = FullShotNoise())
+        fixed = _family(estimator, toy; shot_noise = FixedShotNoise(Λ))
         shot = covariance_components(full, Λ).shot
         @test !iszero(shot)
         @test covariance_components(fixed, Λ).shot ≈ shot
@@ -541,7 +541,7 @@ end
         @test_throws "got ImportanceSampling" _family(
             estimator,
             CBCBackground(rate, is; intrinsic = _prediction_target);
-            shot_noise = ShotNoise.Projected(_PREDICTION_Λ; rank = 1),
+            shot_noise = ProjectedShotNoise(_PREDICTION_Λ; rank = 1),
         )
 
         # Populations returned at Λ.

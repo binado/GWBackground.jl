@@ -99,7 +99,11 @@ end
 
 @testitem "windowed shot covariance" setup = [SegmentedSetup, BackgroundModels] begin
     using AbstractWaveforms: HannWindow, SineWindow
-    using GWBackground: project_background, shot_noise_components
+    using GWBackground:
+        FixedShotNoise,
+        ProjectedShotNoise,
+        project_background,
+        shot_noise_components
     using PhenomWaveforms: TaylorF2
     using LinearAlgebra: diag
 
@@ -117,30 +121,30 @@ end
         kwargs...,
     )
     hann(; kwargs...) = build(; window = HannWindow(), overlap = 0.5, kwargs...)
-    full = _shot(build(; num_segments = 200), background, ShotNoise.Full())
+    full = _shot(build(; num_segments = 200), background, FullShotNoise())
 
     @testset "even weighting leaves `Full` unchanged" begin
         sine = build(; window = SineWindow(), overlap = 0.5)
-        @test _shot(sine, background, ShotNoise.Full()) ≈ full
+        @test _shot(sine, background, FullShotNoise()) ≈ full
     end
 
     @testset "uneven weighting" begin
-        windowed = _shot(hann(), background, ShotNoise.Full())
+        windowed = _shot(hann(), background, FullShotNoise())
         ratio = diag(windowed) ./ diag(full)
         @test issymmetric(windowed)
         @test all(1 .<= ratio .<= 19 / 18 + 1.0e-9)
         # Low frequencies take many strides to cross a bin, high ones a fraction of one.
         @test ratio[1] < 1.005
         @test ratio[11] ≈ 19 / 18 rtol = 1.0e-3
-        long = _shot(hann(; segment_duration = 1.0e7), background, ShotNoise.Full())
+        long = _shot(hann(; segment_duration = 1.0e7), background, FullShotNoise())
         reference = build(; num_segments = 200, segment_duration = 1.0e7)
-        @test long ≈ 19 / 18 .* _shot(reference, background, ShotNoise.Full()) rtol = 1.0e-6
+        @test long ≈ 19 / 18 .* _shot(reference, background, FullShotNoise()) rtol = 1.0e-6
     end
 
     @testset "strategies agree" begin
-        windowed = _shot(hann(), background, ShotNoise.Full())
-        @test _shot(hann(), background, ShotNoise.Fixed(_SEGMENT_Λ)) ≈ windowed
-        projected = ShotNoise.Projected(_SEGMENT_Λ; rank = size(windowed, 1))
+        windowed = _shot(hann(), background, FullShotNoise())
+        @test _shot(hann(), background, FixedShotNoise(_SEGMENT_Λ)) ≈ windowed
+        projected = ProjectedShotNoise(_SEGMENT_Λ; rank = size(windowed, 1))
         @test _shot(hann(), background, projected) ≈ windowed
         @test sum(shot_noise_components(hann(), background, _SEGMENT_Λ)) ≈ windowed
     end
@@ -151,7 +155,7 @@ end
         family = _family(
             hann(),
             background;
-            shot_noise = ShotNoise.Full(),
+            shot_noise = FullShotNoise(),
             time_to_coalescence = timing,
         )
         observed = covariance_components(family, _SEGMENT_Λ).shot
@@ -164,11 +168,11 @@ end
         )) ≈
             observed
         rectangular = build(; overlap = 0.25)
-        reference = _shot(build(; num_segments = 300), background, ShotNoise.Full())
+        reference = _shot(build(; num_segments = 300), background, FullShotNoise())
         instant = _family(
             rectangular,
             background;
-            shot_noise = ShotNoise.Full(),
+            shot_noise = FullShotNoise(),
             time_to_coalescence = Returns(0.0),
         )
         @test covariance_components(instant, _SEGMENT_Λ).shot ≈ 1.125 .* reference
@@ -180,13 +184,13 @@ end
         @test_throws "requires MonteCarlo" _family(
             build(; window = HannWindow()),
             reweighted;
-            shot_noise = ShotNoise.Full(),
+            shot_noise = FullShotNoise(),
         )
         for estimator in (build(; window = HannWindow()), build(; overlap = 0.5))
             @test_throws "requires contiguous segments" _shot(
                 estimator,
                 background,
-                ShotNoise.Segmented(),
+                SegmentedShotNoise(),
             )
             @test_throws "requires contiguous segments" project_background(
                 Xoshiro(1),
@@ -198,7 +202,7 @@ end
         @test_throws "requires contiguous segments" _shot(
             hann(),
             background,
-            ShotNoise.Segmented(),
+            SegmentedShotNoise(),
         )
         segments = fill(NamedTuple[], 400)
         @test_throws "requires contiguous segments" project_background(
@@ -213,7 +217,7 @@ end
 @testitem "windowed BBH through merger" setup = [SegmentedSetup, BackgroundModels] begin
     using AbstractWaveforms: HannWindow
     using PhenomWaveforms: IMRPhenomD, chirp_time
-    using GWBackground: shot_noise_components
+    using GWBackground: FixedShotNoise, ProjectedShotNoise, shot_noise_components
     @testset "IMRPhenomD beyond ISCO" begin
         catalog = ReferenceIntensityCatalog(
             15.0:1.0:600.0,
@@ -237,7 +241,7 @@ end
             window = HannWindow(),
             overlap = 0.5,
         )
-        full = _shot(e, background, ShotNoise.Full())
+        full = _shot(e, background, FullShotNoise())
         @test full[178, 178] > 0
         # Independent checked evaluation with detector-frame masses at each node.
         function direct(f, mass_1, mass_2)
@@ -255,7 +259,7 @@ end
         checked = _family(
             e,
             background;
-            shot_noise = ShotNoise.Full(),
+            shot_noise = FullShotNoise(),
             time_to_coalescence = direct,
         )
         @test full ≈ covariance_components(checked, _SEGMENT_Λ).shot rtol = 1.0e-12
@@ -265,17 +269,17 @@ end
             num_segments = 5,
             segment_duration = 1.0,
         )
-        default = _shot(contiguous, background, ShotNoise.Segmented(; lags = :zero))
+        default = _shot(contiguous, background, SegmentedShotNoise(; lags = :zero))
         explicit = _shot(
             contiguous,
             background,
-            ShotNoise.Segmented(; lags = :zero);
+            SegmentedShotNoise(; lags = :zero);
             time_to_coalescence = direct,
         )
         @test default ≈ explicit rtol = 1.0e-11
 
-        @test _shot(e, background, ShotNoise.Fixed(_SEGMENT_Λ)) ≈ full
-        @test all(isfinite, _shot(e, background, ShotNoise.Projected(_SEGMENT_Λ; rank = 3)))
+        @test _shot(e, background, FixedShotNoise(_SEGMENT_Λ)) ≈ full
+        @test all(isfinite, _shot(e, background, ProjectedShotNoise(_SEGMENT_Λ; rank = 3)))
         @test sum(shot_noise_components(e, background, _SEGMENT_Λ)) ≈ full
     end
 end

@@ -2,7 +2,7 @@
 # and likelihood evaluation hooks.
 
 # `gram` is the equal-weight Gram matrix, a time-weighted node table from
-# `segmented_shot_noise.jl`, or `nothing` when draw weights depend on `Λ`.
+# `shot_noise/timing.jl`, or `nothing` when draw weights depend on `Λ`.
 struct _CatalogMomentsSolver{P <: _PreparedCatalog, G}
     prepared::P
     gram::G
@@ -78,7 +78,13 @@ function _second_moment_weights(prepared::_PreparedCatalog, state, sol)
 end
 
 # Add an interpolated node Gram, including the node's squared intensity scale.
-function _add_node_second_moment!(moment, prepared::_PreparedCatalog, gram, node, weight)
+function _add_node_second_moment!(
+    moment,
+    prepared::_PreparedCatalog,
+    gram::AbstractMatrix,
+    node,
+    weight,
+)
     nfreq = size(prepared.interp_index, 1)
     coeff = weight * prepared.intensity_scale[node]^2
     @inbounds for b2 in 1:nfreq
@@ -105,7 +111,11 @@ function _add_node_second_moment!(moment, prepared::_PreparedCatalog, gram, node
     return moment
 end
 
-function _second_moment(prepared::_PreparedCatalog, gram, second_moment_weights)
+function _second_moment(
+    prepared::_PreparedCatalog,
+    gram::AbstractMatrix,
+    second_moment_weights,
+)
     nfreq, nnode = size(prepared.interp_index)
     T = promote_type(eltype(gram), eltype(second_moment_weights))
     moment = zeros(T, nfreq, nfreq)

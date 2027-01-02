@@ -5,7 +5,7 @@ CurrentModule = GWBackground
 ```
 
 ```@autodocs
-Modules = [GWBackground, GWBackground.ShotNoise]
+Modules = [GWBackground]
 ```
 
 Cosmology helpers such as `FlatLCDM` and `solve` are provided by

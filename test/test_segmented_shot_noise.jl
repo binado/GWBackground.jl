@@ -4,11 +4,12 @@ using TestItems
     using ForwardDiff
     using GWBackground:
         CrossCorrelationEstimator,
+        FullShotNoise,
         GWBackground,
         Network,
         QuadrupolarInclination,
         ReferenceIntensityCatalog,
-        ShotNoise,
+        SegmentedShotNoise,
         covariance_components,
         cross_correlation_vector,
         expected_cross_correlation,
@@ -171,14 +172,14 @@ end
 
     @testset "all lags recover the full covariance in a long observation" begin
         estimator = _segmented_estimator(1_000_000, 512.0)
-        full = _shot(estimator, background, ShotNoise.Full())
-        @test _shot(estimator, background, ShotNoise.Segmented()) ≈ full rtol = 1.0e-5
+        full = _shot(estimator, background, FullShotNoise())
+        @test _shot(estimator, background, SegmentedShotNoise()) ≈ full rtol = 1.0e-5
         # Independent segments miss the pairs of crossings that fall in different segments.
-        independent = _shot(estimator, background, ShotNoise.Segmented(; lags = :zero))
+        independent = _shot(estimator, background, SegmentedShotNoise(; lags = :zero))
         @test _shot(
             estimator,
             _bns_background(; source_frame = true),
-            ShotNoise.Segmented(; lags = :zero),
+            SegmentedShotNoise(; lags = :zero),
         ) ≈
             independent
         @test independent[1, 5] / full[1, 5] < 0.5
@@ -187,7 +188,7 @@ end
         @test _shot(
             estimator,
             background,
-            ShotNoise.Segmented(; lags = :zero);
+            SegmentedShotNoise(; lags = :zero);
             time_to_coalescence = Returns(0.0),
         ) ≈
             full rtol = 1.0e-13
@@ -202,7 +203,6 @@ end
         prepared = GWBackground._prepare_catalog(background, f)
         node = 2
         s = (1 + prepared.redshift[node]) / (1 + catalog.reference_redshift)
-        grid = GWBackground._prepare_observation(estimator; mask = nothing)
         power_buffer, center, width = zeros(5), zeros(5), zeros(5)
         timing(f, m₁, m₂) = (m₁ + m₂) / f^2
         GWBackground._source_at_node!(
@@ -210,7 +210,9 @@ end
             center,
             width,
             prepared,
-            grid,
+            f,
+            δ,
+            τ,
             timing,
             [(1.4, 1.3)],
             1,
@@ -247,15 +249,14 @@ end
                 pn_time_to_coalescence,
                 GWBackground._LagWeight(N, L),
             )
-            @test nodes.values[:, :, node] ≈
-                total .* prepared.intensity_scale[node]^2 rtol = 0.01
+            @test nodes[:, :, node] ≈ total .* prepared.intensity_scale[node]^2 rtol = 0.01
         end
     end
 
     @testset "families, likelihoods and gradients" begin
         estimator = _segmented_estimator(20, 512.0)
         loud = _bns_background(; scale = 1.0e5)
-        family = _family(estimator, loud; shot_noise = ShotNoise.Segmented())
+        family = _family(estimator, loud; shot_noise = SegmentedShotNoise())
         Λ = merge(_SEGMENT_Λ, (; R₀ = 1.0e9))
         (; detector, shot) = covariance_components(family, Λ)
         @test maximum(shot[i, i] / detector[i, i] for i in axes(shot, 1)) > 1
@@ -291,16 +292,16 @@ end
         @test_throws "requires a CBCBackground with MonteCarlo" _family(
             estimator,
             reweighted;
-            shot_noise = ShotNoise.Segmented(),
+            shot_noise = SegmentedShotNoise(),
         )
         for timing in (Returns(NaN), Returns(Inf), (f, m₁, m₂) -> f)
             @test_throws "crossing time" _family(
                 estimator,
                 background;
-                shot_noise = ShotNoise.Segmented(),
+                shot_noise = SegmentedShotNoise(),
                 time_to_coalescence = timing,
             )
         end
-        @test_throws ArgumentError ShotNoise.Segmented(; lags = :some)
+        @test_throws ArgumentError SegmentedShotNoise(; lags = :some)
     end
 end
