@@ -99,7 +99,7 @@ et_data = select_network(m, et)        # the ET rows of the same draw
 
 [`likelihood`](@ref)`(family, measurement)` binds a measurement only when its pair labels and bands match the family and throws `ArgumentError` otherwise. `likelihood(family, X)` still binds an unlabeled matrix without checks.
 
-With TimeseriesTools loaded, `Spectrum(measurement)` labels the data by frequency and detector pair, and `Spectrum(estimator, pair_correlation_uncertainty(estimator))` does the same for its detector-noise standard deviation. `Timeseries(estimator, measurement)` holds the event count of every segment.
+With TimeseriesTools loaded, `Spectrum(measurement)` labels the data by frequency and detector pair, and `Spectrum(estimator, pair_correlation_uncertainty(estimator))` does the same for its detector-noise standard deviation.
 
 ## Simulating CBC observations
 

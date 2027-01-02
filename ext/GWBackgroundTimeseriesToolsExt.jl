@@ -7,7 +7,7 @@ using GWBackground:
     CrossCorrelationMeasurement,
     GWBackground,
     detector_pairs
-import TimeseriesTools: Spectrum, Timeseries
+import TimeseriesTools: Spectrum
 using TimeseriesTools: Var
 
 # A single band stays a range, which gives a `RegularSpectrum`.
@@ -54,25 +54,5 @@ Spectrum(e::CrossCorrelationEstimator, values::AbstractMatrix) = pair_spectrum(
 The measured cross-correlation over frequency and detector pair.
 """
 Spectrum(m::CrossCorrelationMeasurement) = pair_spectrum(m.bands, detector_pairs(m), m.X)
-
-"""
-    Timeseries(estimator::CrossCorrelationEstimator, values::AbstractVector)
-
-Label `values`, one per segment, with the GPS times in seconds of the segment centers.
-"""
-Timeseries(e::CrossCorrelationEstimator, values::AbstractVector) = Timeseries(
-    values,
-    GWBackground._segment_centers(e),
-)
-
-"""
-    Timeseries(estimator::CrossCorrelationEstimator, measurement::CrossCorrelationMeasurement)
-
-Number of events in every segment of `measurement`.
-"""
-Timeseries(e::CrossCorrelationEstimator, m::CrossCorrelationMeasurement) = Timeseries(
-    e,
-    m.segment_counts,
-)
 
 end
